@@ -1,0 +1,43 @@
+# Тег вида v0.7.4 → собирается UniConnect-windows-setup.exe и прикладывается к релизу.
+name: release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+      - name: Tests
+        working-directory: app
+        run: node --test
+      - name: Download Zapret bundle (Flowseal/zapret-discord-youtube)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          url=$(gh api repos/Flowseal/zapret-discord-youtube/releases/latest --jq '[.assets[] | select(.name | endswith(".zip"))][0].browser_download_url')
+          curl -fsSL "$url" -o /tmp/zapret.zip
+          mkdir -p /tmp/zapret && unzip -q /tmp/zapret.zip -d /tmp/zapret
+          src=$(dirname "$(find /tmp/zapret -path '*/bin/winws.exe' | head -1)")/..
+          cp -r "$src"/. zapret/
+          ls zapret
+      - name: Build installer
+        run: |
+          chmod +x installer/build.sh
+          ./installer/build.sh
+          cd dist && zip -9 "UniConnect-setup-${GITHUB_REF_NAME}.zip" UniConnect-windows-setup.exe
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/UniConnect-setup-*.zip
+          generate_release_notes: true

@@ -1,0 +1,21 @@
+# личные данные и скачанное программой — в репозиторий не попадают
+config/*
+!config/.keep
+runtime/*
+!runtime/.keep
+# сборка
+dist/
+UniConnect.exe
+installer/setup/payload.zip
+*.syso
+node_modules/
+# сборка Zapret (скачивается автоматически, см. zapret/README.md)
+zapret/*
+!zapret/README.md
+# прочее
+*.log
+.DS_Store
+Thumbs.db
+!app/test/fixtures/zapret/
+# временный архив для загрузки
+_upload.zip
