@@ -4,9 +4,8 @@ config/*
 runtime/*
 !runtime/.keep
 # сборка
-# своё ядро UniConnect Core собирается из core/ в GitHub Actions и кладётся сюда при упаковке
+# ядро UniConnect Core (из репозитория parewes/uniconnect-core) кладётся сюда при упаковке
 app/bin/
-core/dist/
 dist/
 UniConnect.exe
 installer/setup/payload.zip

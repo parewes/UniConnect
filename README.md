@@ -26,17 +26,7 @@ The core is already inside every installer — nothing else to download.
 
 ### UniConnect Core on its own
 
-The core is also published separately (for servers, routers, scripts): [all files in Releases](../../releases/latest).
-
-| System | File |
-|---|---|
-| Windows x64 | `uniconnect-core-windows-amd64.exe` |
-| Linux x64 / ARM64 | `uniconnect-core-linux-amd64`, `uniconnect-core-linux-arm64` |
-| Linux ARMv7 (Raspberry Pi, routers) | `uniconnect-core-linux-armv7` |
-| macOS Apple Silicon / Intel | `uniconnect-core-macos-arm64`, `uniconnect-core-macos-intel` |
-| OpenWrt MIPS (mipsle / mips) | `uniconnect-core-openwrt-mipsle`, `uniconnect-core-openwrt-mips` |
-
-Usage and config format: [core/README.md](core/README.md).
+The core is a separate project: **[parewes/uniconnect-core](https://github.com/parewes/uniconnect-core)** — sing-box + Xray + mihomo in one binary for Windows, macOS, Linux and OpenWrt (servers, routers, scripts). Downloads, usage and config format are there.
 
 ### Windows
 
@@ -95,15 +85,15 @@ Zapret, the kill switch and extra tunnels' routes are Windows-only for now. Sett
 
 ## Build from source
 
-Requirements: Node.js 20+ (tests), Go 1.27+ (core, installer and launcher), Python 3.
+Requirements: Node.js 20+ (tests), Go 1.24+ (installer and launcher), Python 3. The core is built in its own repository, [uniconnect-core](https://github.com/parewes/uniconnect-core).
 
 ```bash
 cd app && node --test          # tests
-cd core && go build -trimpath -tags "$(cat BUILD_TAGS)" -ldflags "$(cat BUILD_LDFLAGS)" -o ../app/bin/uniconnect-core .   # core (add .exe for Windows)
+# core: download uniconnect-core-<system> from github.com/parewes/uniconnect-core/releases into app/bin/uniconnect-core(.exe)
 ./installer/build.sh           # → dist/UniConnect-windows-setup.exe
 ```
 
-The installer can be built on Linux or Windows (Git Bash). For a full build put the Zapret bundle into `zapret/` first (see [zapret/README.md](zapret/README.md)). A GitHub Actions workflow builds everything when you push a tag like `v1.0.0`: UniConnect Core for all targets, then the Windows installer, macOS `.dmg` (arm64, x64) and Linux `.deb` / AppImage / `.tar.gz` (x64, arm64) with the core inside, and attaches the core binaries to the release as well.
+The installer can be built on Linux or Windows (Git Bash). For a full build put the Zapret bundle into `zapret/` first (see [zapret/README.md](zapret/README.md)). A GitHub Actions workflow builds everything when you push a tag like `v1.0.0`: it takes UniConnect Core from the latest [uniconnect-core](https://github.com/parewes/uniconnect-core/releases/latest) release and builds the Windows installer, macOS `.dmg` (arm64, x64) and Linux `.deb` / AppImage / `.tar.gz` (x64, arm64) with the core inside.
 
 macOS / Linux packages: `./packaging/package-unix.sh <darwin|linux> <arm64|x64>` (the `.dmg` has to be built on a Mac). For development you can also run `cd app && node server.js` and open http://127.0.0.1:17890 in a browser.
 
@@ -113,7 +103,6 @@ Portable run without installing: `Запустить.bat` (asks for admin rights
 
 ```
 app/          Node.js backend (routing, subscriptions, Zapret, WARP, stats) and the UI (renderer/)
-core/         UniConnect Core: sing-box + Xray + mihomo in one Go program
 launcher/     Electron shell and its download script
 packaging/    macOS and Linux packaging script
 installer/    Go sources: UniConnect-windows-setup.exe and the UniConnect.exe launcher
@@ -155,7 +144,7 @@ UniConnect is a client: it doesn't provide VPN servers. Use it in line with the 
 | **Ubuntu / Debian** ARM64 | [uniconnect-linux-arm64.deb](https://github.com/parewes/UniConnect/releases/latest/download/uniconnect-linux-arm64.deb) |
 | **Любой Linux** x64 | [uniconnect-linux-x64.AppImage](https://github.com/parewes/UniConnect/releases/latest/download/uniconnect-linux-x64.AppImage) |
 
-Ядро уже внутри установщика, отдельно ничего скачивать не нужно. **Ядро отдельно** (для серверов, роутеров OpenWrt, своих сборок) лежит в [Releases](../../releases/latest) файлами `uniconnect-core-…` под Windows, Linux (x64, ARM64, ARMv7), macOS и OpenWrt (mips, mipsle). Как пользоваться — в [core/README.md](core/README.md).
+Ядро уже внутри установщика, отдельно ничего скачивать не нужно. **Ядро отдельно** — это отдельный проект [parewes/uniconnect-core](https://github.com/parewes/uniconnect-core): файлы под Windows, Linux (x64, ARM64, ARMv7), macOS и OpenWrt (mips, mipsle) и инструкция там.
 
 **Windows:**
 
