@@ -336,6 +336,7 @@ pre.log .lline { color: var(--text); } pre.log .lline.l-err { color: var(--bad);
 .banner.info { border-color: color-mix(in srgb, var(--accent) 45%, transparent); background: color-mix(in srgb, var(--accent) 9%, transparent); }
 .tag.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, var(--border)); }
 .tag.bad { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 40%, var(--border)); }
+.tag.zap { white-space: nowrap; align-self: center; } .tag.zap.hi { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, var(--border)); }
 .tag.run { color: var(--ok); }
 .tag + .tag { margin-left: 4px; }
 .page.panel { max-width: 1060px; }

@@ -164,7 +164,7 @@ function dnsServer(d, tag, detour, warnings) {
   }
 }
 
-export function generateSingboxConfig({ profile, servers, selectedServerId, apps = [], settings = {}, ruleSetDir = 'rulesets', availableRuleSets = null, bindAddress = null, uni = false, serviceSets = [], tunnels = [] }) {
+export function generateSingboxConfig({ profile, servers, selectedServerId, apps = [], settings = {}, ruleSetDir = 'rulesets', availableRuleSets = null, bindAddress = null, uni = false, serviceSets = [] }) {
   const s = {
     mode: settings.mode ?? 'rules',
     tun: { enabled: true, name: 'tun_uniconnect', mtu: 1500, ...(settings.tun || {}) }, // свой адаптер, как tun_incy: виден в «Диспетчере задач»
@@ -277,13 +277,6 @@ export function generateSingboxConfig({ profile, servers, selectedServerId, apps
       auto_route: true, strict_route: true, stack: 'mixed',
       route_exclude_address: exclude.length ? exclude : undefined,
     });
-    // Дополнительные туннели: свой адаптер на каждый сервер (виден в «Диспетчере задач»).
-    // Маршрут по умолчанию у них не меняется: в такой туннель идут программы, привязанные к его адаптеру или IP
-    // (например, «Сетевой интерфейс» в qBittorrent). Всё, что вошло в туннель, уходит только на его сервер.
-    tunnels.forEach((t, i) => inbounds.push({
-      type: 'tun', tag: `tun-x${i + 1}`, ...(t.name ? { interface_name: t.name } : {}), mtu: s.tun.mtu,
-      address: [t.address], auto_route: false, stack: 'mixed',
-    }));
   }
   if (s.systemProxy.enabled) {
     inbounds.push(
@@ -301,16 +294,6 @@ export function generateSingboxConfig({ profile, servers, selectedServerId, apps
     { ip_is_private: true, outbound: TAGS.direct },
   ];
   if (s.probe) rules.unshift({ inbound: ['in-probe'], outbound: TAGS.proxy });
-  // трафик из дополнительного туннеля — только на его сервер, без правил профиля
-  if (s.tun.enabled) tunnels.forEach((t, i) => {
-    const srv = byId.get(t.serverId);
-    if (!srv) { warnings.push(`Туннель «${t.label ?? t.name}»: сервер не найден, туннель идёт через основной.`); rules.splice(rules.findIndex((r) => r.action === 'hijack-dns') + 1, 0, { inbound: [`tun-x${i + 1}`], outbound: TAGS.proxy }); return; }
-    let tag = srv.id === selected.id ? TAGS.proxy : `srv-${srv.id}`;
-    if (tag !== TAGS.proxy && ![...outbounds, ...endpoints].some((o) => o.tag === tag)) {
-      try { addChain(srv, tag); } catch (e) { warnings.push(`Туннель «${t.label ?? t.name}»: сервер «${srv.name}» не запускается (${e.message}).`); tag = TAGS.proxy; }
-    }
-    rules.splice(rules.findIndex((r) => r.action === 'hijack-dns') + 1, 0, { inbound: [`tun-x${i + 1}`], outbound: tag }); // сразу после снифинга и DNS
-  });
   const excl = profile.excludedRoutes.filter(isIpEntry).map(cidr);
   if (excl.length) rules.push({ ip_cidr: excl, outbound: TAGS.direct });
 

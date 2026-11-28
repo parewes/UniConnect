@@ -876,7 +876,6 @@ function pageApps() {
     return h('select', { class: 'appsrv', title: 'Через какой сервер пускать эту программу', onchange: (e) => setApp(r.exe, { server: e.target.value }) },
       h('option', { value: '' }, 'Сервер: как у основного'),
       h('optgroup', { label: 'По протоколу (берётся самый быстрый)' }, (S.protocols ?? []).map((p) => h('option', { value: 'proto:' + p, selected: cur.server === 'proto:' + p }, p.toUpperCase()))),
-      (S.tunnelPlan ?? []).length > 0 && h('optgroup', { label: 'Туннели' }, S.tunnelPlan.map((t) => h('option', { value: t.serverId, selected: false }, `${t.name ?? 'Туннель'} → ${plainName(t.label)}`))),
       h('optgroup', { label: 'Конкретный сервер' }, S.servers.map((x) => h('option', { value: x.id, selected: cur.server === x.id }, plainName(x.name)))));
   };
   // свой сервер для всей папки (Valorant + Riot, Discord…): ставится всем её процессам
@@ -902,6 +901,17 @@ function pageApps() {
     await call('setApps', next);
     toast(mode === 'default' ? `${f.name}: по правилам` : `${f.name}: ${APP_MODES.find((m) => m[0] === mode)[1]} для ${f.exes.length} процессов`);
   });
+  // программа отмечена во вкладке Zapret: пока режим не задан, она идёт мимо VPN и её обрабатывает Zapret
+  const zapSet = new Set((S.zapret?.custom ?? []).map((c) => exeKey(c.exe)));
+  const zapTag = (exes, sel) => {
+    const n = exes.filter((e) => zapSet.has(exeKey(e))).length;
+    if (!n) return null;
+    const own = sel && sel !== true ? sel.mode && sel.mode !== 'default' : !!sel;
+    return h('span', { class: 'tag zap' + (own ? '' : ' hi'), title: own
+      ? 'Отмечена во вкладке Zapret, но здесь для неё задан свой режим — он важнее'
+      : 'Отмечена во вкладке Zapret: идёт мимо VPN, обход блокировок делает Zapret. Чтобы пустить через VPN, выберите режим справа.' },
+    exes.length > 1 && n < exes.length ? `Zapret ${n}/${exes.length}` : 'Zapret');
+  };
   // добавленные файлы и вручную введённые программы по умолчанию идут через VPN; режим меняется в строке
   const addApps = async (rows) => {
     const next = S.apps.map(({ exe, mode, server }) => ({ exe, mode, server }));
@@ -921,8 +931,8 @@ function pageApps() {
       onAdd: addApps,
       onClear: () => call('setApps', []),
       exportData: () => S.apps.map(({ exe, mode, server }) => ({ exe, mode, server })),
-      control: (r, sel) => h('div', { class: 'flex appctl' }, serverPick(r), Seg(APP_MODES, sel?.mode ?? 'default', (m) => setMode(r.exe, m))),
-      folderControl: (f, sel) => h('div', { class: 'flex appctl' }, folderServerPick(f, sel), Seg(APP_MODES, folderState(f, sel, (x) => x?.mode ?? 'default'), (m) => setFolderMode(f, m))),
+      control: (r, sel) => h('div', { class: 'flex appctl' }, zapTag([r.exe], sel), serverPick(r), Seg(APP_MODES, sel?.mode ?? 'default', (m) => setMode(r.exe, m))),
+      folderControl: (f, sel) => h('div', { class: 'flex appctl' }, zapTag(f.exes, folderState(f, sel, (x) => x?.mode ?? 'default') === 'default' ? null : true), folderServerPick(f, sel), Seg(APP_MODES, folderState(f, sel, (x) => x?.mode ?? 'default'), (m) => setFolderMode(f, m))),
     })];
 }
 
@@ -1261,7 +1271,6 @@ function pageSettings() {
         h('button', { class: 'btn primary', disabled: !!progress, onclick: safe(() => installCore('all')) }, 'Скачать / обновить всё'),
         h('button', { class: 'btn', disabled: !!progress, onclick: safe(async () => { progress = { text: 'Начинаю…', p: 0 }; draw(); try { core = await call('updateGeo'); toast('Гео-базы обновлены'); } finally { progress = null; draw(); } }) }, 'Обновить гео-базы'),
         h('button', { class: 'btn', onclick: safe(() => call('openDataFolder')) }, 'Открыть папку данных'))),
-    tunnelsCard(),
     subsCard(),
     telegramCard(),
     updateCard(),
@@ -1339,26 +1348,6 @@ function pageWelcome() {
 }
 
 /* ---- Несколько туннелей: отдельный адаптер на каждый сервер ---- */
-function tunnelsCard() {
-  const list = S.settings.tunnels ?? [];
-  const plan = new Map((S.tunnelPlan ?? []).map((t) => [t.id, t]));
-  const save = (next) => patchSettings({ tunnels: next });
-  const srvSelect = (cur, onChange) => h('select', { style: 'width:220px', onchange: (e) => onChange(e.target.value) },
-    S.servers.map((x) => h('option', { value: x.id, selected: cur === x.id }, plainName(x.name))));
-  return h('div', { class: 'card' }, h('h2', {}, 'Туннели'),
-    h('div', { class: 'sub', style: 'margin-bottom:8px' }, 'Кроме основного TUN можно поднять сколько угодно дополнительных туннелей — у каждого свой сервер и свой сетевой адаптер (видно в «Диспетчере задач»). В такой туннель идут программы, которым указан его адаптер или IP: например, «Сетевой интерфейс» в qBittorrent. Обычным программам и играм сервер проще выбрать на вкладке «Приложения». Работает в режиме TUN, применяется при подключении.'),
-    list.map((t, i) => {
-      const p = plan.get(t.id);
-      return h('div', { class: 'row' },
-        h('div', { class: 'grow' }, h('div', { class: 'title' }, `Туннель ${i + 2}`), h('div', { class: 'meta' }, p ? `${p.name ?? 'адаптер'} · ${p.address}` : 'выберите сервер')),
-        srvSelect(t.serverId, (v) => save(list.map((x) => (x.id === t.id ? { ...x, serverId: v } : x)))),
-        h('button', { class: 'ibtn', title: 'Удалить туннель', onclick: () => save(list.filter((x) => x.id !== t.id)) }, icon('trash', 16)));
-    }),
-    h('div', { class: 'flex', style: 'margin-top:8px' },
-      h('button', { class: 'btn', disabled: !S.servers.length, onclick: () => save([...list, { id: 't' + Date.now().toString(36), serverId: S.servers.find((x) => x.id !== S.selectedServerId)?.id ?? S.servers[0]?.id }]) }, icon('plus', 16), ' Добавить туннель')));
-}
-
-/* ---- Подписки: автообновление, уведомления, HWID ---- */
 function subsCard() {
   const c = { autoUpdate: true, intervalMin: 120, onStart: true, pingOnStart: false, notify: false, expiryNotify: true, expiryDays: 3, ...(S.settings.subs ?? {}) };
   const set = (patch) => patchSettings({ subs: patch });

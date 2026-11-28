@@ -58,7 +58,6 @@ export const DEFAULT_SETTINGS = {
   subs: { autoUpdate: true, intervalMin: 120, onStart: true, pingOnStart: false, notify: false, expiryNotify: true, expiryDays: 3 },
   onboarded: false, // мастер первого запуска пройден
   geoUpdateDays: 7, // гео-базы и наборы правил обновляются раз в N дней (0 — не обновлять)
-  tunnels: [], // дополнительные туннели: [{ id, label, serverId }]
   remoteDirect: true, // удалённый доступ (SSH 22, RDP 3389, VNC 5900, AnyDesk, TeamViewer…) — мимо VPN
   serviceSets: {}, // наборы по сервисам: { openai: 'proxy', ru: 'direct', ads: 'block', riot: '<id сервера>' }
   sendHwid: true, // ID устройства в запросах подписки (панели с лимитом устройств)
@@ -289,7 +288,6 @@ export class Backend {
       }),
       subscriptions: s.subscriptions.map(({ url, ...rest }) => rest),
       serviceSetCatalog: ruleSetCatalog(),
-      tunnelPlan: this.tunnelPlan().map(({ id, label, name, address, serverId }) => ({ id, label, name, address: address.split('/')[0], serverId })),
       telegramProxies: (s.telegramProxies ?? []).map(({ secret, pass, ...rest }) => ({ ...rest, hasSecret: !!secret })),
       hwid: s.hwid ?? null,
       geoUpdatedAt: s.geoUpdatedAt ?? null,
@@ -378,32 +376,6 @@ export class Backend {
     return telegramLinkFor({ kind, port, user: auth?.user, pass: auth?.pass });
   }
 
-  // ---------- дополнительные туннели: свой адаптер на каждый сервер ----------
-  // settings.tunnels: [{ id, label, serverId }] → имена адаптеров и адреса 198.18.N.1/30 (основной TUN — 198.18.0.1/30)
-  tunnelPlan() {
-    const byId = new Map(this.state.servers.map((x) => [x.id, x]));
-    return (this.state.settings.tunnels ?? []).filter((t) => t?.serverId).slice(0, 200).map((t, i) => ({
-      id: t.id, label: t.label || byId.get(t.serverId)?.name || `Туннель ${i + 2}`, serverId: t.serverId,
-      name: process.platform === 'darwin' ? undefined : `uc_tunnel${i + 2}`,
-      address: `198.18.${i + 1}.1/30`, gateway: `198.18.${i + 1}.2`,
-    }));
-  }
-  // Windows: у адаптера туннеля маршрут по умолчанию с большой метрикой — им пользуются только программы,
-  // привязанные к этому адаптеру/IP, а весь остальной трафик идёт как раньше
-  async routeTunnels() {
-    if (process.platform !== 'win32') return;
-    const { execFile } = await import('node:child_process');
-    const run = (args) => new Promise((resolve) => execFile('netsh', args, { windowsHide: true, timeout: 10000 }, (e, out) => resolve(e ? '' : String(out))));
-    for (const t of this.tunnelPlan()) {
-      for (let attempt = 0; attempt < 10; attempt++) { // адаптер появляется не сразу
-        const r = await run(['interface', 'ipv4', 'add', 'route', 'prefix=0.0.0.0/0', `interface=${t.name}`, `nexthop=${t.gateway}`, 'metric=9000', 'store=active']);
-        if (r || attempt === 9) break;
-        await new Promise((ok) => setTimeout(ok, 500));
-      }
-    }
-    this.log(`Туннели: ${this.tunnelPlan().map((t) => `${t.name} (${t.address.split('/')[0]}) → «${t.label}»`).join(', ')}`);
-  }
-
   // сервер сменил id (обновление подписки, чистка дублей): переносим всё, что на него ссылалось
   remapServerIds(idMap) {
     if (!idMap.size) return;
@@ -413,7 +385,6 @@ export class Backend {
     if (s.settings?.auto?.ids?.length) s.settings.auto.ids = [...new Set(s.settings.auto.ids.map(m))];
     for (const [k, v] of Object.entries(s.settings?.serviceSets ?? {})) s.settings.serviceSets[k] = m(v);
     for (const b of s.profile?.serverBindings ?? []) b.server = m(b.server);
-    for (const t of s.settings?.tunnels ?? []) t.serverId = m(t.serverId);
   }
 
   // одна и та же подписка, добавленная дважды (до 0.9.4 так было можно): лишние копии убираем вместе с их серверами
@@ -800,7 +771,7 @@ export class Backend {
     }
     if (patch.auto && this.status.state === 'on') this.startWatchdog();
     await this.save(); this.pushState();
-    const netKeys = ['mode', 'tun', 'systemProxy', 'ipType', 'tlsFingerprint', 'serviceSets', 'remoteDirect', 'tunnels', 'sniffQuic', 'logLevel', 'core', 'lan', 'tunEngine'];
+    const netKeys = ['mode', 'tun', 'systemProxy', 'ipType', 'tlsFingerprint', 'serviceSets', 'remoteDirect', 'sniffQuic', 'logLevel', 'core', 'lan', 'tunEngine'];
     const changed = netKeys.filter((k) => k in patch && patch[k] !== old[k]);
     if (this.status.state === 'on' && changed.length) this.scheduleReconnect(400, `изменились настройки (${changed.join(', ')})`);
   }
@@ -1095,7 +1066,6 @@ export class Backend {
       if (s.settings.lan && this.ports.http) warnings.push(`LAN: другие устройства сети могут подключаться к ${lanAddresses()[0] ?? 'IP этого компьютера'}:${this.ports.http} (HTTP) или :${this.ports.socks} (SOCKS). Разрешите порты в брандмауэре${process.platform === 'win32' ? ' Windows' : ''}.`);
       const how = started.tun ? 'TUN' : s.settings.systemProxy ? 'системный прокси' : 'только локальный прокси';
       this.log(`Подключено: «${server.name}»${eff.via ? ` через «${eff.via.name}»` : ''}, ядро ${started.front ? 'sing-box + Xray (мост)' : CORES[started.kind].label}, ${how}`);
-      if (started.tun && ['uni', 'singbox'].includes(started.kind) && this.tunnelPlan().length) this.routeTunnels().catch((er) => this.log(`Туннели: ${er.message}`));
       this.killArmed = true;
       await this.releaseKill();
       this.setStatus('on', { since: Date.now(), warnings, tun: started.tun, serverName: eff.via ? `${server.name} через ${eff.via.name}` : server.name });
@@ -1262,7 +1232,6 @@ export class Backend {
     }
     const input = {
       serviceSets: activeRuleSets(s.settings.serviceSets),
-      tunnels: tun && (kind === 'uni' || kind === 'singbox') ? this.tunnelPlan() : [],
       profile: s.profile, servers: list, selectedServerId: server.id, apps: expandApps(this.withZapretApps(this.resolveApps(s.apps, kind)), s.apps.length ? await scanRunningProcesses().catch(() => []) : []), resolved,
       settings: {
         accessLog: s.settings.accessLog, bypassMesh: s.settings.bypassMesh, remoteDirect: s.settings.remoteDirect !== false,

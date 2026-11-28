@@ -171,6 +171,12 @@ test('Zapret: сервисы, свои программы, файл и вруч�
   await tick();
   assert.ok(b.state.zapret.custom.some((c) => c.exe === 'cs2.exe'));
 
+  // во вкладке «Приложения» программа из Zapret помечена меткой
+  t.setPage('apps'); t.draw(); await tick();
+  const csApp = all(main, (n) => hasCls(n, 'pitem') && !hasCls(n, 'pfolder') && n.textContent.includes('Counter-Strike 2'))[0];
+  assert.ok(csApp && all(csApp, (n) => hasCls(n, 'zap')).length === 1, 'метка Zapret у CS2 в «Приложениях»');
+  t.setPage('zapret'); t.draw(); await tick();
+
   // счётчик и фильтр «Выбрано»
   const sel = all(main, (n) => hasCls(n, 'chip') && n.textContent.startsWith('Выбрано'))[0];
   assert.match(sel.textContent, /3/);
