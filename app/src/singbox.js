@@ -301,7 +301,6 @@ export function generateSingboxConfig({ profile, servers, selectedServerId, apps
   };
 
   if (bindAddress) for (const o of outbounds) if (o.server) o.inet4_bind_address = bindAddress;
-  if (s.tun.enabled) warnings.push('TUN: нужны права администратора и wintun.dll рядом с ядром.');
   return {
     config: JSON.parse(JSON.stringify(config)),
     warnings,

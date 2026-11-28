@@ -102,6 +102,7 @@ const API = {
   importSettings: (text, o) => backend.importSettings(text, o),
   saveTextFile: (o) => backend.saveTextFile(o),
   webPanel: (id) => backend.webPanel(id),
+  grantTun: () => backend.grantTun(),
   killSwitchRelease: () => backend.killSwitchRelease(),
   setAppIcon: (o) => backend.setAppIcon(o),
   updateWebPanel: (id) => backend.updateWebPanel(id),
@@ -185,6 +186,10 @@ const server = http.createServer(async (req, res) => {
 
 /* ---------- окно ---------- */
 function browserCandidates() {
+  if (process.platform === 'darwin') {
+    return [['Chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'], ['Edge', '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge'], ['Chromium', '/Applications/Chromium.app/Contents/MacOS/Chromium']]
+      .filter(([, exe]) => fs.existsSync(exe)).map(([name, exe]) => ({ name, exe }));
+  }
   if (!win32) return ['microsoft-edge', 'google-chrome', 'chromium', 'chromium-browser'].map((n) => ({ name: n, exe: n }));
   const bases = [process.env['ProgramFiles(x86)'], process.env.ProgramFiles, process.env.LOCALAPPDATA].filter(Boolean);
   const rels = [['Edge', ['Microsoft', 'Edge', 'Application', 'msedge.exe']], ['Chrome', ['Google', 'Chrome', 'Application', 'chrome.exe']]];
@@ -201,7 +206,7 @@ function openWindow(attempt = 0) {
   if (attempt >= list.length) {
     // запасной вариант: браузер по умолчанию
     console.log(`Не нашёл Edge/Chrome. Открываю в браузере по умолчанию: ${URL_APP}`);
-    const cmd = win32 ? ['cmd', ['/c', 'start', '', URL_APP]] : ['xdg-open', [URL_APP]];
+    const cmd = win32 ? ['cmd', ['/c', 'start', '', URL_APP]] : process.platform === 'darwin' ? ['open', [URL_APP]] : ['xdg-open', [URL_APP]];
     spawn(cmd[0], cmd[1], { detached: true, stdio: 'ignore' }).on('error', () => {}).unref();
     return;
   }

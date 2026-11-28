@@ -1,6 +1,6 @@
 # UniConnect
 
-**One app for everything VPN on Windows**: Xray and sing-box cores, TUN mode, Zapret (Discord/YouTube unblocking without a server), Cloudflare WARP, a built-in traffic panel and per-app routing.
+**One app for everything VPN on Windows, macOS and Linux**: Xray and sing-box cores, TUN mode, Zapret (Discord/YouTube unblocking without a server), Cloudflare WARP, a built-in traffic panel and per-app routing.
 
 [Русский ниже](#русский)
 
@@ -13,15 +13,46 @@
 
 ## Download
 
-1. Open **[Releases](../../releases)** and download `UniConnect-setup-<version>.zip`.
-2. Unpack it and run `UniConnect-windows-setup.exe`.
-3. Windows SmartScreen may say *“Windows protected your PC”*: the installer is not code-signed. Click **More info → Run anyway**.
-4. In the app: **Settings → Cores → Download / update all** (once).
-5. Paste your subscription link or a `vless://` / `hysteria2://` / … link and press the connect button.
+| System | Download |
+|---|---|
+| **Windows 10/11** | [uniconnect-windows-setup.exe](https://github.com/parewes/UniConnect/releases/latest/download/uniconnect-windows-setup.exe) |
+| **macOS** Apple Silicon (M1–M4) | [uniconnect-macos-arm64.dmg](https://github.com/parewes/UniConnect/releases/latest/download/uniconnect-macos-arm64.dmg) |
+| **macOS** Intel | [uniconnect-macos-intel.dmg](https://github.com/parewes/UniConnect/releases/latest/download/uniconnect-macos-intel.dmg) |
+| **Ubuntu / Debian / Mint** x64 | [uniconnect-linux-x64.deb](https://github.com/parewes/UniConnect/releases/latest/download/uniconnect-linux-x64.deb) |
+| **Ubuntu / Debian** ARM64 | [uniconnect-linux-arm64.deb](https://github.com/parewes/UniConnect/releases/latest/download/uniconnect-linux-arm64.deb) |
+| **Any Linux** x64 | [uniconnect-linux-x64.AppImage](https://github.com/parewes/UniConnect/releases/latest/download/uniconnect-linux-x64.AppImage) |
+
+All files: **[Releases](../../releases/latest)**.
+
+### Windows
+
+1. Download and run `uniconnect-windows-setup.exe`.
+2. Windows SmartScreen may say *“Windows protected your PC”*: the installer is not code-signed. Click **More info → Run anyway**.
+3. In the app: **Settings → Cores → Download / update all** (once).
+4. Paste your subscription link or a `vless://` / `hysteria2://` / … link and press the connect button.
+
+### macOS (Apple Silicon and Intel)
+
+1. Download `uniconnect-macos-arm64.dmg` (M1–M4) or `uniconnect-macos-intel.dmg` (Intel), open it and drag **UniConnect** to **Applications**.
+2. The app is not notarized by Apple, so macOS says it *“is damaged”* or *“can't be opened”*. Run once in Terminal: `xattr -cr /Applications/UniConnect.app`, then open it normally.
+3. **Settings → Cores → Download / update all**. For TUN mode press **Allow TUN** on the home screen and enter your Mac password once (it gives the cores the rights to create the tunnel; repeat after updating cores).
+
+### Linux (x64 and arm64)
+
+- **.deb** (Ubuntu, Debian, Mint): double-click it or `sudo apt install ./uniconnect-linux-x64.deb`. UniConnect appears in the app menu.
+- **AppImage** (x64, any distro): `chmod +x uniconnect-linux-x64.AppImage && ./uniconnect-linux-x64.AppImage` (needs `libfuse2`).
+- **portable.tar.gz**: unpack anywhere and run `./uniconnect`.
+- System proxy is set for GNOME and KDE; on other desktops use TUN. **Allow TUN** asks for your password via `pkexec` and gives the cores `cap_net_admin`.
+
+On macOS and Linux the Zapret tab, kill switch and AmneziaWG are not available yet (they are Windows-only). Settings are stored in `~/Library/Application Support/UniConnect` (macOS) or `~/.config/uniconnect` (Linux).
+
+### Windows details
 
 The installer puts the app into `%LOCALAPPDATA%\Programs\UniConnect`, downloads the app window (Electron, ~110 MB) and creates Start menu and desktop shortcuts. Uninstall via *Settings → Apps* or `Uninstall UniConnect.exe`.
 
 ## Features
+
+- **Windows, macOS, Linux**: one code base; the same window, panel and settings everywhere.
 
 - **Protocols**: VLESS (REALITY, XHTTP, WS, gRPC), VMess, Trojan, Shadowsocks, Hysteria2, TUIC, WireGuard, AmneziaWG.
 - **Subscriptions**: plain link lists, base64, and **JSON subscriptions** (full Xray / sing-box configs, like v2rayN, Happ, INCY). Routing rules from a JSON subscription are saved as a separate profile.
@@ -54,7 +85,9 @@ cd app && node --test          # tests
 ./installer/build.sh           # → dist/UniConnect-windows-setup.exe
 ```
 
-The installer can be built on Linux or Windows (Git Bash). For a full build put the Zapret bundle into `zapret/` first (see [zapret/README.md](zapret/README.md)). A GitHub Actions workflow builds and publishes the installer automatically when you push a tag like `v0.7.4`.
+The installer can be built on Linux or Windows (Git Bash). For a full build put the Zapret bundle into `zapret/` first (see [zapret/README.md](zapret/README.md)). A GitHub Actions workflow builds and publishes the installer automatically when you push a tag like `v0.8.0`: the Windows installer, macOS `.dmg` (arm64, x64) and Linux `.deb` / AppImage / `.tar.gz` (x64, arm64).
+
+macOS / Linux packages: `./packaging/package-unix.sh <darwin|linux> <arm64|x64>` (the `.dmg` has to be built on a Mac). For development you can also run `cd app && node server.js` and open http://127.0.0.1:17890 in a browser.
 
 Portable run without installing: `Запустить.bat` (asks for admin rights and downloads the app window once).
 
@@ -63,6 +96,7 @@ Portable run without installing: `Запустить.bat` (asks for admin rights
 ```
 app/          Node.js backend (cores, routing, Zapret, WARP, stats) and the UI (renderer/)
 launcher/     Electron shell and its download script
+packaging/    macOS and Linux packaging script
 installer/    Go sources: UniConnect-windows-setup.exe and the UniConnect.exe launcher
 zapret/       Zapret bundle (downloaded, not in git)
 config/       your settings and servers (created on first run, not in git)
@@ -87,17 +121,35 @@ UniConnect is a client: it doesn't provide VPN servers. Use it in line with the 
 
 ## Русский
 
-**UniConnect — одно приложение для VPN в Windows**: ядра Xray и sing-box, режим TUN, Zapret (обход блокировок Discord и YouTube без сервера), Cloudflare WARP, встроенная панель трафика и маршрутизация по приложениям.
+**UniConnect — одно приложение для VPN в Windows, macOS и Linux**: ядра Xray и sing-box, режим TUN, Zapret (обход блокировок Discord и YouTube без сервера), Cloudflare WARP, встроенная панель трафика и маршрутизация по приложениям.
 
 > ⚠️ Ранняя тестовая версия. О найденных ошибках пишите в [Issues](../../issues): что делали, что ожидали, и журнал из программы (вкладка «Логи» → «Копировать»).
 
 ### Как установить
 
-1. Откройте **[Releases](../../releases)** и скачайте `UniConnect-setup-<версия>.zip`.
-2. Распакуйте и запустите `UniConnect-windows-setup.exe`.
-3. Если Windows покажет «Windows защитил ваш компьютер»: у установщика нет платной подписи. Нажмите **Подробнее → Выполнить в любом случае**.
-4. В программе один раз: **Настройки → Ядра → «Скачать / обновить всё»**.
-5. Вставьте ссылку подписки или ссылку `vless://`, `hysteria2://` и т. п. и нажмите кнопку подключения.
+| Система | Скачать |
+|---|---|
+| **Windows 10/11** | [uniconnect-windows-setup.exe](https://github.com/parewes/UniConnect/releases/latest/download/uniconnect-windows-setup.exe) |
+| **macOS** Apple Silicon (M1–M4) | [uniconnect-macos-arm64.dmg](https://github.com/parewes/UniConnect/releases/latest/download/uniconnect-macos-arm64.dmg) |
+| **macOS** Intel | [uniconnect-macos-intel.dmg](https://github.com/parewes/UniConnect/releases/latest/download/uniconnect-macos-intel.dmg) |
+| **Ubuntu / Debian / Mint** x64 | [uniconnect-linux-x64.deb](https://github.com/parewes/UniConnect/releases/latest/download/uniconnect-linux-x64.deb) |
+| **Ubuntu / Debian** ARM64 | [uniconnect-linux-arm64.deb](https://github.com/parewes/UniConnect/releases/latest/download/uniconnect-linux-arm64.deb) |
+| **Any Linux** x64 | [uniconnect-linux-x64.AppImage](https://github.com/parewes/UniConnect/releases/latest/download/uniconnect-linux-x64.AppImage) |
+
+Все файлы: **[Releases](../../releases/latest)**.
+
+**Windows:**
+
+1. Скачайте и запустите `uniconnect-windows-setup.exe`.
+2. Если Windows покажет «Windows защитил ваш компьютер»: у установщика нет платной подписи. Нажмите **Подробнее → Выполнить в любом случае**.
+3. В программе один раз: **Настройки → Ядра → «Скачать / обновить всё»**.
+4. Вставьте ссылку подписки или ссылку `vless://`, `hysteria2://` и т. п. и нажмите кнопку подключения.
+
+**macOS:** скачайте `.dmg` (`arm64` — для M1–M4, `intel` — для Intel), перетащите UniConnect в «Программы». Программа не заверена Apple, поэтому один раз выполните в Терминале `xattr -cr /Applications/UniConnect.app`. Для TUN нажмите на главной **«Разрешить TUN»** и введите пароль Mac.
+
+**Linux:** `.deb` для Ubuntu/Debian/Mint (двойной щелчок или `sudo apt install ./uniconnect-linux-x64.deb`), AppImage для любого дистрибутива (`chmod +x` и запустить) или `portable.tar.gz` (распаковать, запустить `./uniconnect`). Системный прокси ставится в GNOME и KDE, в остальных средах используйте TUN; «Разрешить TUN» спросит пароль через `pkexec`.
+
+На macOS и Linux пока нет вкладки Zapret, аварийного отключения и AmneziaWG — они только для Windows.
 
 Язык меняется в **Настройки → Оформление** (по умолчанию английский).
 

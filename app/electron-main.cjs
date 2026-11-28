@@ -6,14 +6,27 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
 const APP_DIR = __dirname;
+const os = require('node:os');
 process.env.VPN_ROOT = process.env.VPN_ROOT || path.dirname(APP_DIR); // config/ и runtime/ рядом с app/
+// macOS и Linux: программа лежит внутри UniConnect.app или AppImage (только чтение или подпись пакета),
+// поэтому настройки и ядра хранятся в папке пользователя
+if (process.platform !== 'win32' && !process.env.VPN_DATA_DIR) {
+  const base = process.platform === 'darwin'
+    ? path.join(os.homedir(), 'Library', 'Application Support', 'UniConnect')
+    : path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'uniconnect');
+  process.env.VPN_DATA_DIR = path.join(base, 'config');
+  process.env.VPN_RUNTIME_DIR = path.join(base, 'runtime');
+}
+// Linux: песочница Chromium в AppImage требует setuid-помощника; окно показывает только локальную страницу программы
+if (process.platform === 'linux') app.commandLine?.appendSwitch('no-sandbox');
 process.env.UNICONNECT_SHELL = 'electron';
 if (!process.argv.includes('--no-window')) process.argv.push('--no-window'); // сервер сам браузер не открывает
 const MINIMIZED = process.argv.includes('--minimized'); // автозапуск вместе с Windows: окно сразу прячется в трей
 
 app.setAppUserModelId('com.uniconnect.app');
 nativeTheme.themeSource = 'dark';
-Menu.setApplicationMenu(null);
+// на macOS без меню не работают Cmd+C / Cmd+V / Cmd+Q, поэтому там стандартное меню, в остальных системах — без меню
+Menu.setApplicationMenu(process.platform === 'darwin' ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }]) : null);
 
 let win = null;
 let quitting = false;
@@ -129,7 +142,7 @@ function createWindow(url) {
   win = new BrowserWindow({
     width: 1180, height: 800, minWidth: 940, minHeight: 640,
     show: false, backgroundColor: '#0b0c10', title: 'UniConnect', autoHideMenuBar: true,
-    icon: path.join(APP_DIR, 'assets', 'icon.ico'),
+    icon: path.join(APP_DIR, 'assets', process.platform === 'win32' ? 'icon.ico' : 'icon.png'),
     webPreferences: { contextIsolation: true, sandbox: true, spellcheck: false, backgroundThrottling: false },
   });
   win.removeMenu();
@@ -177,7 +190,9 @@ async function start() {
       const o = {
         title: String(opts.title ?? 'Выберите файл'),
         properties: ['openFile', ...(opts.multi === false ? [] : ['multiSelections'])],
-        filters: [{ name: 'Программы', extensions: ['exe'] }, { name: 'Все файлы', extensions: ['*'] }],
+        // Windows: .exe; macOS: пакеты .app; Linux: любой исполняемый файл
+        filters: process.platform === 'win32' ? [{ name: 'Программы', extensions: ['exe'] }, { name: 'Все файлы', extensions: ['*'] }]
+          : process.platform === 'darwin' ? [{ name: 'Программы', extensions: ['app'] }, { name: 'Все файлы', extensions: ['*'] }] : [],
       };
       const r = win && !win.isDestroyed?.() ? await dialog.showOpenDialog(win, o) : await dialog.showOpenDialog(o);
       return r.canceled ? [] : r.filePaths;
@@ -208,6 +223,7 @@ async function start() {
   }
   // окно действительно закрыто (трей выключен или «Выход») → корректно останавливаем ядро и системный прокси
   app.on('window-all-closed', () => finish(0));
+  app.on('activate', showWindow); // macOS: щелчок по значку в Dock возвращает окно
   app.on('before-quit', (e) => { if (!quitting) { e.preventDefault(); finish(0); } });
 }
 

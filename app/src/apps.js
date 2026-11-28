@@ -35,7 +35,7 @@ export async function scanRunningProcesses() {
     names = stdout.split(/\r?\n/).map((l) => l.match(/^"([^"]+)"/)?.[1]).filter(Boolean);
   } else {
     const { stdout } = await run('ps', ['-eo', 'comm=']);
-    names = stdout.split('\n').map((l) => l.trim()).filter(Boolean);
+    names = stdout.split('\n').map((l) => l.trim().split('/').pop()).filter(Boolean); // macOS отдаёт полный путь
   }
   return [...new Set(names)].sort((a, b) => a.localeCompare(b)).map((exe) => ({ exe, known: labelFor(exe) }));
 }

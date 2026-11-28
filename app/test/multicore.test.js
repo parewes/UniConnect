@@ -61,7 +61,7 @@ test('sing-box: конфиг для VLESS+Reality с мостом, TUN, прок
   assert.ok(config.dns.servers.every((s) => s.type), 'у всех DNS-серверов есть type (формат 1.12+)');
   assert.equal(config.dns.servers.find((s) => s.tag === 'dns-remote').detour, 'proxy');
   assert.ok(!JSON.stringify(config).includes('undefined'));
-  assert.ok(warnings.some((w) => w.startsWith('TUN')));
+  assert.ok(!warnings.some((w) => /wintun/i.test(w)), 'про wintun больше не предупреждаем: драйвер ставит установщик');
 });
 
 test('sing-box: Hysteria2, TUIC и WARP как endpoint', () => {

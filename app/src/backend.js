@@ -4,6 +4,7 @@ import { promises as fs } from 'node:fs';
 import { defaultProfile, importIncyRouting, normalizeEntry } from './profile.js';
 import { WEB_PANELS, API_PORT, ensureUiRoot, installPanel, panelUrl } from './webpanel.js';
 import { KillSwitch } from './killswitch.js';
+import { tunRights, grantTunRights, hint, OS_NAME } from './platform.js';
 import { presetInfo, makePreset, normalizeProfile, parseBackup, BACKUP_KIND } from './presets.js';
 import { randomUUID } from 'node:crypto';
 import { parseServerLink } from './links.js';
@@ -22,6 +23,8 @@ import { CoreManager, download, unzip } from './coremgr.js';
 import { ZapretManager, normalizeZapret, ZAPRET_PRESETS, updateBundle } from './zapret.js';
 import { StatsCollector } from './stats.js';
 import { scanInstalled, pickFilesDialog, filesToApps } from './appscan.js';
+import { scanMac, scanLinux, unixFileToApp } from './appscan-unix.js';
+import { mergeApps } from './appscan.js';
 import { setAutostart, isAutostart } from './autostart.js';
 import crypto from 'node:crypto';
 import net from 'node:net';
@@ -56,12 +59,12 @@ export const DEFAULT_SETTINGS = {
   accessLog: false, // подробный лог каждого соединения (засоряет журнал)
   bypassMesh: true, // Tailscale, Radmin, рассылки и STUN всегда мимо VPN
   awgPath: '', // путь к amneziawg.exe, если установлен не по умолчанию
-  autostart: false, // запускаться вместе с Windows (задача планировщика с высшими правами)
+  autostart: false, // запускаться вместе с системой: Windows — планировщик, macOS — LaunchAgent, Linux — ~/.config/autostart
   lang: 'en', // язык интерфейса: en, ru, uk, pl, de, es, tr, zh или system
   appIcon: 'classic', // иконка приложения (окно, трей, кнопка подключения)
   killSwitch: false, // аварийное отключение: VPN упал сам — интернет блокируется до переподключения
   webPanel: 'zashboard', // веб-панель в браузере: zashboard | metacubexd | yacd
-  trayOnClose: true, // крестик окна прячет UniConnect в трей, VPN продолжает работать
+  trayOnClose: true, // крестик прячет в трей
   trayOnMinimize: false, // кнопка «свернуть» тоже прячет в трей, а не на панель задач
   auto: { mode: 'selected', ids: [], failover: true }, // автоподключение: какой сервер брать и из каких
   warp: { on: false, mode: 'chain' }, // кнопка WARP: chain — поверх выбранного сервера, solo — только WARP
@@ -141,7 +144,8 @@ export class Backend {
       apiSecret: saved.apiSecret ?? crypto.randomBytes(12).toString('hex'), // постоянный пароль API: вкладка веб-панели не отваливается после переподключения
     };
     this.admin = await isAdmin();
-    if (process.platform === 'win32') this.state.settings.autostart = await isAutostart().catch(() => !!this.state.settings.autostart);
+    this.tunInfo = await this.tunRightsInfo().catch(() => null);
+    this.state.settings.autostart = await isAutostart().catch(() => !!this.state.settings.autostart);
     if (this.state.proxyOwned) { // прошлый запуск закрылся аварийно
       await clearSystemProxy().catch(() => {});
       this.state.proxyOwned = false;
@@ -238,6 +242,7 @@ export class Backend {
       settings: s.settings,
       status: this.status,
       admin: this.admin,
+      tunReady: process.platform === 'win32' ? this.admin : !!this.tunInfo?.ready,
       pings: this.pings,
       pingAt: this.pingAt,
       health: this.health,
@@ -529,8 +534,12 @@ export class Backend {
     }
     add('net', 'Физический адаптер (для точного пинга при TUN)', physicalAddress() ? 'ok' : 'warn', physicalAddress() ?? 'не найден: пинг при включённом TUN может быть неточным');
     this.admin = await isAdmin();
+    if (process.platform !== 'win32') {
+      const tr = await this.tunRightsInfo();
+      add('admin', `Права для TUN (${OS_NAME})`, tr.ready ? 'ok' : (s.settings.tun ? 'warn' : 'ok'), tr.ready ? (tr.how === 'root' ? 'программа запущена от root' : 'выданы ядрам') : hint('noAdmin'));
+    }
     if (process.platform === 'win32') {
-      add('admin', 'Права администратора', this.admin ? 'ok' : (s.settings.tun ? 'warn' : 'ok'), this.admin ? 'есть' : 'нет: TUN недоступен, работает системный прокси. Запускайте UniConnect.exe или «Запустить.bat».');
+      add('admin', 'Права администратора', this.admin ? 'ok' : (s.settings.tun ? 'warn' : 'ok'), this.admin ? 'есть' : hint('noAdmin'));
       add('wintun', 'wintun.dll (для TUN)', cs.wintun ? 'ok' : (s.settings.tun ? 'warn' : 'ok'), cs.wintun ? 'найден' : 'не найден: скачайте ядра в Настройки → Ядра');
     }
     const portsOk = [];
@@ -813,7 +822,7 @@ export class Backend {
 
       this.admin = await isAdmin();
       let tun = s.settings.tun;
-      if (tun && !this.admin) { tun = false; warnings.push('Приложение запущено без прав администратора: TUN отключён, работает только системный прокси.'); }
+      if (tun && !(await this.canTun())) { tun = false; warnings.push(hint('tunOff')); }
       if (tun && !cs.wintun) { tun = false; warnings.push('Нет wintun.dll: TUN отключён. Скачайте ядро в Настройки → Ядра.'); }
       if (tun && this.tunBroken) { tun = false; warnings.push('TUN в этой сессии вызвал падение ядра и отключён. Работает системный прокси.'); }
       if (!tun && !s.settings.systemProxy) {
@@ -847,12 +856,13 @@ export class Backend {
       warnings.push(...started.warnings);
       if (s.settings.systemProxy && started.meta.httpPort) {
         s.proxyOwned = true; await this.save();
-        await setSystemProxy('127.0.0.1', started.meta.httpPort);
+        const sp = await setSystemProxy('127.0.0.1', started.meta.httpPort, started.meta.socksPort);
+        if (sp?.note) warnings.push(sp.note);
       }
       this.httpPort = started.meta.httpPort;
       this.apiInfo = { kind: started.kind, apiPort: started.meta.apiPort, probePort: started.meta.probePort, secret: started.secret, accessFile: started.accessFile };
       this.ports = { socks: started.meta.socksPort, http: started.meta.httpPort, lan: !!s.settings.lan };
-      if (s.settings.lan && this.ports.http) warnings.push(`LAN: другие устройства сети могут подключаться к ${lanAddresses()[0] ?? 'IP этого компьютера'}:${this.ports.http} (HTTP) или :${this.ports.socks} (SOCKS). Разрешите порты в брандмауэре Windows.`);
+      if (s.settings.lan && this.ports.http) warnings.push(`LAN: другие устройства сети могут подключаться к ${lanAddresses()[0] ?? 'IP этого компьютера'}:${this.ports.http} (HTTP) или :${this.ports.socks} (SOCKS). Разрешите порты в брандмауэре${process.platform === 'win32' ? ' Windows' : ''}.`);
       const how = started.tun ? 'TUN' : s.settings.systemProxy ? 'системный прокси' : 'только локальный прокси';
       this.log(`Подключено: «${server.name}»${eff.via ? ` через «${eff.via.name}»` : ''}, ядро ${CORES[started.kind].label}, ${how}`);
       this.killArmed = true;
@@ -1149,6 +1159,31 @@ export class Backend {
     } finally { this.wdBusy = false; }
   }
 
+  // ---------- права для TUN (macOS / Linux: выдаются ядрам, Windows: права самой программы) ----------
+  async coreBins() {
+    const cs = await this.core.status();
+    return [cs.xray && this.core.xrayPath, cs.singbox && this.core.singboxPath].filter(Boolean);
+  }
+
+  async tunRightsInfo() {
+    if (process.platform === 'win32') return { ready: this.admin, how: 'admin' };
+    return tunRights(await this.coreBins());
+  }
+
+  async canTun() { return (await this.tunRightsInfo()).ready; }
+
+  async grantTun() {
+    if (process.platform === 'win32') throw new Error('В Windows TUN работает, когда UniConnect запущен с правами администратора (UniConnect.exe просит их сам).');
+    const bins = await this.coreBins();
+    if (!bins.length) throw new Error('Сначала скачайте ядра: Настройки → Ядра → «Скачать / обновить всё».');
+    await grantTunRights(bins);
+    this.tunInfo = await this.tunRightsInfo();
+    this.log(this.tunInfo.ready ? 'Права для TUN выданы ядрам.' : 'Права выданы не всем ядрам: попробуйте ещё раз.');
+    this.pushState();
+    if (this.tunInfo.ready && this.status.state === 'on' && this.state.settings.tun && !this.status.tun) this.scheduleReconnect(300, 'выданы права для TUN');
+    return this.tunInfo;
+  }
+
   // иконка окна и трея (PNG рисует интерфейс), только в своём окне Electron
   setAppIcon(icons = {}) {
     const hook = globalThis.__uniconnect?.setIcons;
@@ -1275,10 +1310,18 @@ export class Backend {
   // ---------- выбор программ ----------
   async pickFiles(opts = {}) {
     const hook = globalThis.__uniconnect?.pickFiles; // родное окно Electron, если есть
+    if (process.platform !== 'win32') {
+      if (!hook) throw new Error('Окно выбора файлов есть только в окне UniConnect. Добавьте программу вручную по имени процесса.');
+      return (await Promise.all((await hook(opts)).map((p) => unixFileToApp(p)))).filter(Boolean);
+    }
     return filesToApps(hook ? await hook(opts) : await pickFilesDialog(opts));
   }
 
-  scanInstalledApps(force) { return scanInstalled({ force: !!force }); }
+  async scanInstalledApps(force) {
+    if (process.platform === 'darwin') return mergeApps(await scanMac());
+    if (process.platform === 'linux') return mergeApps(await scanLinux());
+    return scanInstalled({ force: !!force });
+  }
 
   // ---------- ядро ----------
   async coreStatus() { const cs = await this.core.status(); cs.awg = !!(await this.awg.find()); this.coreInfo = cs; return cs; }
@@ -1292,6 +1335,8 @@ export class Backend {
       }
     } finally { this.emit('progress', null); }
     this.coreInfo = await this.core.status();
+    this.tunInfo = await this.tunRightsInfo().catch(() => null);
+    if (process.platform !== 'win32' && this.state.settings.tun && !this.tunInfo?.ready) this.log('Ядра обновлены: права для TUN нужно выдать заново (кнопка «Разрешить TUN» на главной).');
     this.pushState();
     return this.coreInfo;
   }

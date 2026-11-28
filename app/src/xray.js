@@ -259,7 +259,6 @@ export function generateXrayConfig({ profile, servers, selectedServerId, apps = 
     routing: { domainStrategy: profile.domainStrategy, rules },
   };
 
-  if (s.tun.enabled) warnings.push('TUN: нужны права администратора и wintun.dll рядом с xray.exe.');
   if (apps.some((a) => a.mode !== 'default')) warnings.push('Правила по процессам: проверьте на вашей версии Xray на Windows, в некоторых релизах сопоставление ломалось при включённом снифинге.');
 
   // для проверки серверов: исходящие привязываются к физическому адаптеру, чтобы не попасть в чужой TUN

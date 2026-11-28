@@ -161,13 +161,13 @@ test('автоподключение: при сбое переходит к сл
   await assert.rejects(() => b.autoConnect(), /нет подходящих серверов/);
 });
 
-test('автозапуск и автоподключение: настройки сохраняются, автозапуск вне Windows честно отказывает', async () => {
+test('автозапуск и автоподключение: настройки сохраняются, автозапуск из исходников честно отказывает', async () => {
   const { b, dir } = await fresh();
   await b.setSettings({ autoConnect: true, auto: { mode: 'order', ids: [idOf(b, 'TCP-1')], failover: false } });
   const st = b.publicState().settings;
   assert.equal(st.autoConnect, true); assert.deepEqual(st.auto, { mode: 'order', ids: [idOf(b, 'TCP-1')], failover: false });
   if (process.platform !== 'win32') {
-    await assert.rejects(() => b.setSettings({ autostart: true }), /только в Windows/);
+    await assert.rejects(() => b.setSettings({ autostart: true }), /установленной программе/, 'из исходников автозапуск не включается');
     assert.equal(b.state.settings.autostart, false);
   }
   const b2 = new Backend({ dataDir: dir, emit: () => {} });

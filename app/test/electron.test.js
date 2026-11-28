@@ -40,7 +40,7 @@ const app = Object.assign(new EventEmitter(), { setAppUserModelId: (id) => log.p
 process.on('exit', () => console.log(JSON.stringify(log)));
 const dialog = {
   showErrorBox: (t, m) => { console.log('ERR ' + m); process.exit(2); },
-  showOpenDialog: async (...a) => { const o = a[a.length - 1]; log.push(['dialog', o.title, o.properties, o.filters[0].extensions[0]]); return { canceled: false, filePaths: ['C:\\\\Games\\\\a.exe', 'C:\\\\Games\\\\b.exe'] }; },
+  showOpenDialog: async (...a) => { const o = a[a.length - 1]; log.push(['dialog', o.title, o.properties, o.filters?.[0]?.extensions[0] ?? null]); return { canceled: false, filePaths: ['C:\\\\Games\\\\a.exe', 'C:\\\\Games\\\\b.exe'] }; },
 };
 const fake = { app, BrowserWindow: WinTracked, Tray, nativeImage, Menu: { setApplicationMenu: (m) => log.push(['menu', m]), buildFromTemplate: (t) => t }, nativeTheme: {}, shell: {}, dialog };
 const orig = Module._load; Module._load = function (req, ...r) { return req === 'electron' ? fake : orig.call(this, req, ...r); };
@@ -59,7 +59,7 @@ setTimeout(() => app.emit('window-all-closed'), 2500);`}
 test('electron-main: поднимает сервер, открывает окно UniConnect и корректно завершает работу', () => {
   const log = runShell({ port: 17931 });
   assert.deepEqual(log.find((x) => x[0] === 'load'), ['load', 'http://127.0.0.1:17931/']);
-  assert.deepEqual(log.find((x) => x[0] === 'win'), ['win', 'UniConnect', 940, 'icon.ico']);
+  assert.deepEqual(log.find((x) => x[0] === 'win'), ['win', 'UniConnect', 940, process.platform === 'win32' ? 'icon.ico' : 'icon.png']);
   assert.ok(log.some((x) => x[0] === 'aumid' && x[1] === 'com.uniconnect.app'));
   assert.ok(log.some((x) => x[0] === 'show'), 'окно показано');
   assert.ok(!log.some((x) => x[0] === 'minimize'), 'обычный запуск не сворачивает окно');
@@ -68,7 +68,7 @@ test('electron-main: поднимает сервер, открывает окн�
 
 test('electron-main: «Добавить файл…» открывает системное окно выбора и возвращает пути', () => {
   const log = runShell({ port: 17932 });
-  assert.deepEqual(log.find((x) => x[0] === 'dialog'), ['dialog', 'Выбор', ['openFile', 'multiSelections'], 'exe']);
+  assert.deepEqual(log.find((x) => x[0] === 'dialog'), ['dialog', 'Выбор', ['openFile', 'multiSelections'], { win32: 'exe', darwin: 'app' }[process.platform] ?? null]);
   assert.deepEqual(log.find((x) => x[0] === 'picked')[1], ['C:\\Games\\a.exe', 'C:\\Games\\b.exe']);
 });
 

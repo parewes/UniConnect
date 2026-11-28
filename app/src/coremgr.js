@@ -14,6 +14,7 @@ const XRAY_BIN = win ? 'xray.exe' : 'xray';
 const SB_BIN = win ? 'sing-box.exe' : 'sing-box';
 const CORE_NAMES = { xray: 'Xray', singbox: 'sing-box' };
 const arm = process.arch === 'arm64';
+import { coreAssets } from './platform.js';
 
 const exists = (p) => fs.access(p).then(() => true, () => false);
 
@@ -31,7 +32,14 @@ export async function download(url, dest, onProgress) {
 export async function unzip(zip, dir) {
   await fs.mkdir(dir, { recursive: true });
   if (/\.tar\.gz$/.test(zip)) { await run('tar', ['-xzf', zip, '-C', dir]); return; }
-  await run(win ? 'tar.exe' : 'unzip', win ? ['-xf', zip, '-C', dir] : ['-o', zip, '-d', dir]);
+  if (win) { await run('tar.exe', ['-xf', zip, '-C', dir]); return; }
+  // macOS: unzip есть всегда; на минимальном Linux его может не быть — тогда python3 или bsdtar
+  const tries = [['unzip', ['-o', '-q', zip, '-d', dir]], ['python3', ['-m', 'zipfile', '-e', zip, dir]], ['bsdtar', ['-xf', zip, '-C', dir]]];
+  let last;
+  for (const [cmd, args] of tries) {
+    try { await run(cmd, args); return; } catch (e) { last = e; if (e.code !== 'ENOENT') break; }
+  }
+  throw new Error(last?.code === 'ENOENT' ? 'Нечем распаковать zip: установите пакет unzip.' : `Распаковка ${path.basename(zip)}: ${last?.message}`);
 }
 
 async function walk(dir) {
@@ -92,10 +100,11 @@ export class CoreManager {
   async installXray(tmp, onProgress) {
     onProgress?.('Ищу последнюю версию Xray…', 0);
     const rel = await (await fetch('https://api.github.com/repos/XTLS/Xray-core/releases/latest', { headers: { 'User-Agent': 'vpn-client' } })).json();
-    const want = win ? (arm ? 'Xray-windows-arm64-v8a.zip' : 'Xray-windows-64.zip') : 'Xray-linux-64.zip';
+    const want = coreAssets().xray; // Windows, macOS (Apple Silicon / Intel), Linux (x64 / arm64)
     const asset = rel.assets?.find((a) => a.name === want);
     if (!asset) throw new Error(`В релизе Xray ${rel.tag_name ?? '?'} нет файла ${want}`);
     const zip = path.join(tmp, 'xray.zip');
+    await fs.rm(this.xrayPath, { force: true }); // на macOS у старого файла может быть владелец root (права для TUN)
     await download(asset.browser_download_url, zip, (p) => onProgress?.(`Скачиваю Xray ${rel.tag_name}…`, p));
     await unzip(zip, this.dir);
     if (!win) await fs.chmod(this.xrayPath, 0o755);
@@ -106,8 +115,7 @@ export class CoreManager {
     const res = await fetch('https://api.github.com/repos/SagerNet/sing-box/releases/latest', { headers: { 'User-Agent': 'vpn-client' } });
     const rel = await res.json();
     const ver = String(rel.tag_name ?? '').replace(/^v/, '');
-    const plat = win ? `windows-${arm ? 'arm64' : 'amd64'}` : `linux-${arm ? 'arm64' : 'amd64'}`;
-    const want = `sing-box-${ver}-${plat}.${win ? 'zip' : 'tar.gz'}`;
+    const want = coreAssets().singbox(ver);
     const asset = rel.assets?.find((a) => a.name === want);
     if (!asset) throw new Error(`В релизе sing-box ${rel.tag_name ?? '?'} нет файла ${want}`);
     const arc = path.join(tmp, want);
@@ -117,7 +125,7 @@ export class CoreManager {
     // в архиве есть папка sing-box-<версия>-<платформа>/: берём sing-box и все .dll рядом
     for (const f of await walk(out)) {
       const base = path.basename(f);
-      if (base === SB_BIN || (win && /\.dll$/i.test(base))) await fs.copyFile(f, path.join(this.dir, base));
+      if (base === SB_BIN || (win && /\.dll$/i.test(base))) { await fs.rm(path.join(this.dir, base), { force: true }); await fs.copyFile(f, path.join(this.dir, base)); }
     }
     if (!(await exists(this.singboxPath))) throw new Error('В архиве sing-box не нашёлся исполняемый файл.');
     if (!win) await fs.chmod(this.singboxPath, 0o755);

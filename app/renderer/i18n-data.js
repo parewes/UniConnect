@@ -645,7 +645,16 @@ const I18N = {
 "Норма": "Normal",
 "Много": "High",
 "Очень много": "Very high",
-"Память, которую занимает ядро VPN": "Memory used by the VPN core"
+"Память, которую занимает ядро VPN": "Memory used by the VPN core",
+"Режиму TUN нужны права": "TUN mode needs permission",
+"Чтобы весь трафик шёл через VPN, ядрам нужно один раз разрешить создавать сетевой адаптер. macOS спросит пароль администратора. Пока работает системный прокси.": "To send all traffic through the VPN, the cores need a one-time permission to create a network adapter. macOS will ask for an administrator password. Until then the system proxy is used.",
+"Чтобы весь трафик шёл через VPN, ядрам нужно один раз разрешить создавать сетевой адаптер (cap_net_admin). Система спросит пароль. Пока работает системный прокси.": "To send all traffic through the VPN, the cores need a one-time permission to create a network adapter (cap_net_admin). The system will ask for your password. Until then the system proxy is used.",
+"Жду пароль…": "Waiting for password…",
+"Разрешить TUN": "Allow TUN",
+"Права для TUN выданы": "TUN permission granted",
+"Права выданы не полностью": "Permission was only partly granted",
+"Запускать вместе с системой": "Start with the system",
+"При входе в систему UniConnect запускается сразу в трей": "UniConnect starts in the tray when you sign in"
 },
 "uk": {
 "Вручную": "Вручну",

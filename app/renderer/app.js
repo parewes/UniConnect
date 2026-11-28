@@ -189,6 +189,15 @@ const srvTags = (s) => [
 
 /* ================= боковая панель ================= */
 const NAV = [['home', 'shield', 'Главная'], ['panel', 'chart', 'Панель: трафик и серверы'], ['servers', 'servers', 'Серверы'], ['apps', 'apps', 'Приложения'], ['zapret', 'bolt', 'Zapret'], ['routing', 'routing', 'Маршрутизация'], ['bridges', 'chain', 'Мосты и WARP'], ['logs', 'logs', 'Логи']];
+/* ---- права для TUN на macOS / Linux ---- */
+let tunGranting = false;
+async function grantTunRun() {
+  tunGranting = true; render();
+  try { const r = await call('grantTun'); toast(r?.ready ? 'Права для TUN выданы' : 'Права выданы не полностью', !r?.ready); }
+  finally { tunGranting = false; render(); }
+}
+const grantTun = () => safe(grantTunRun)();
+
 /* ---- иконка приложения: окно, трей, кнопка подключения ---- */
 const APP_ICONS = [['classic', 'Классика', '/icon.png'], ['aurora', 'Аврора', 'icons/aurora.svg'], ['neon', 'Неон', 'icons/neon.svg'],
   ['shield', 'Щит', 'icons/shield.svg'], ['orbit', 'Орбита', 'icons/orbit.svg'], ['prism', 'Призма', 'icons/prism.svg'],
@@ -265,7 +274,7 @@ function drawSide() {
     id === 'zapret' && S.zapret?.runtime?.running && h('i', { class: 'badge on' }));
   document.getElementById('side').replaceChildren(
     h('div', { class: 'logo' }, h('img', { class: 'appicon', src: iconSrc(S.settings.appIcon), alt: 'UniConnect' })),
-    ...NAV.map(navBtn),
+    ...NAV.filter(([id]) => id !== 'zapret' || !S.platform || S.platform === 'win32').map(navBtn), // Zapret (WinDivert) есть только в Windows
     h('button', { class: 'nav' + (webOpening ? ' busy' : ''), title: 'Веб-панель в браузере (zashboard и др.): трафик, соединения, правила', onclick: openWebPanel }, icon('globe', 22)),
     h('div', { class: 'grow' }),
     navBtn(['settings', 'gear', 'Настройки']),
@@ -540,7 +549,7 @@ function refreshHome() {
   sec('diag', diag === 'run' ? 'run' : JSON.stringify(diag), diagCard);
 
   // уведомления стоят ПОД кнопкой: так при подключении кнопка не прыгает вниз-вверх
-  sec('banners', JSON.stringify([S.killSwitch?.active, S.killSwitch?.reason, core && [core.xray, core.singbox, core.awg], progress?.text, S.admin, win && s.tun, st.state === 'error' ? st.error : '', st.warnings, server && [server.id, server.engines, server.hybrid], S.warp?.on && S.warp.mode]), () => {
+  sec('banners', JSON.stringify([S.killSwitch?.active, S.killSwitch?.reason, core && [core.xray, core.singbox, core.awg], progress?.text, S.admin, S.tunReady, tunGranting, win && s.tun, st.state === 'error' ? st.error : '', st.warnings, server && [server.id, server.engines, server.hybrid], S.warp?.on && S.warp.mode]), () => {
     const kids = [];
     if (S.killSwitch?.active) kids.push(h('div', { class: 'banner bad' },
       h('div', { class: 'title' }, 'Интернет заблокирован аварийным отключением'),
@@ -569,6 +578,13 @@ function refreshHome() {
       } else kids.push(coreBanner(`Для этого сервера нужно ядро ${ENGINE_LABEL[server.engines[0]]}`, 'Скачайте его, это займёт около минуты.', server.engines[0]));
     }
     if (win && s.tun && !S.admin) kids.push(h('div', { class: 'banner warn' }, 'Нет прав администратора: TUN работать не будет, останется системный прокси. Запускайте через UniConnect.exe.'));
+    // macOS / Linux: права для TUN выдаются ядрам один раз (окно пароля системы)
+    if (!win && S.platform && s.tun && !S.tunReady && (core?.xray || core?.singbox)) kids.push(h('div', { class: 'banner warn' },
+      h('div', { class: 'title' }, 'Режиму TUN нужны права'),
+      h('div', { class: 'sub' }, S.platform === 'darwin'
+        ? 'Чтобы весь трафик шёл через VPN, ядрам нужно один раз разрешить создавать сетевой адаптер. macOS спросит пароль администратора. Пока работает системный прокси.'
+        : 'Чтобы весь трафик шёл через VPN, ядрам нужно один раз разрешить создавать сетевой адаптер (cap_net_admin). Система спросит пароль. Пока работает системный прокси.'),
+      h('div', { class: 'flex', style: 'margin-top:10px' }, h('button', { class: 'btn primary', disabled: tunGranting, onclick: grantTun }, tunGranting ? 'Жду пароль…' : 'Разрешить TUN'))));
     for (const w of st.warnings ?? []) kids.push(h('div', { class: 'banner warn small' }, w));
     return kids;
   });
@@ -896,7 +912,7 @@ function autoCard() {
   const rows = ordered.filter((x) => !q || x.name.toLowerCase().includes(q));
   return h('div', { class: 'card stack' }, h('h2', {}, 'Автоподключение'),
     Row('Подключаться при запуске приложения', 'UniConnect сам подключится по правилам ниже, как только откроется', Switch(s.autoConnect, (v) => patchSettings({ autoConnect: v }))),
-    S.platform === 'win32' && Row('Запускать вместе с Windows', S.shell === 'electron' ? 'При входе в систему UniConnect запускается сразу в трей, с правами администратора и без окна UAC (через планировщик заданий)' : 'Программа стартует свёрнутой при входе в систему, с правами администратора и без окна UAC (через планировщик заданий)',
+    Row(S.platform === 'win32' ? 'Запускать вместе с Windows' : 'Запускать вместе с системой', S.platform !== 'win32' ? 'При входе в систему UniConnect запускается сразу в трей' : S.shell === 'electron' ? 'При входе в систему UniConnect запускается сразу в трей, с правами администратора и без окна UAC (через планировщик заданий)' : 'Программа стартует свёрнутой при входе в систему, с правами администратора и без окна UAC (через планировщик заданий)',
       Switch(!!s.autostart, safe(async (v) => {
         try { await call('setSettings', { autostart: v }); toast(v ? 'Автозапуск включён' : 'Автозапуск выключен'); } catch (e) { draw(); throw e; }
       }))),
