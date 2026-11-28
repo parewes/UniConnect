@@ -1,4 +1,5 @@
-# Тег вида v0.8.0 → собираются установщики для Windows (.exe), macOS (.dmg) и Linux (.deb, AppImage, tar.gz) и прикладываются к релизу.
+# Тег вида v1.0.0 → собирается своё ядро UniConnect Core (core/) под все системы, затем установщики для
+# Windows (.exe), macOS (.dmg) и Linux (.deb, AppImage, tar.gz). Ядро кладётся внутрь программы и отдельно прикладывается к релизу.
 name: release
 on:
   push:
@@ -7,10 +8,55 @@ on:
 permissions:
   contents: write
 jobs:
+  core:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - { goos: windows, goarch: amd64, out: uniconnect-core-windows-amd64.exe }
+          - { goos: linux, goarch: amd64, out: uniconnect-core-linux-amd64 }
+          - { goos: linux, goarch: arm64, out: uniconnect-core-linux-arm64 }
+          - { goos: darwin, goarch: arm64, out: uniconnect-core-macos-arm64 }
+          - { goos: darwin, goarch: amd64, out: uniconnect-core-macos-intel }
+          - { goos: linux, goarch: arm, goarm: '7', out: uniconnect-core-linux-armv7 }
+          - { goos: linux, goarch: mipsle, gomips: softfloat, out: uniconnect-core-openwrt-mipsle }
+          - { goos: linux, goarch: mips, gomips: softfloat, out: uniconnect-core-openwrt-mips }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: core/go.mod
+          cache-dependency-path: core/go.sum
+      - name: Build UniConnect Core (sing-box + Xray + mihomo)
+        working-directory: core
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          GOARM: ${{ matrix.goarm }}
+          GOMIPS: ${{ matrix.gomips }}
+          CGO_ENABLED: '0'
+        run: |
+          VER="${GITHUB_REF_NAME#v}"; [ "$GITHUB_REF_TYPE" = tag ] || VER=dev
+          LDF="$(sed "s/main.version=[^ ]*/main.version=$VER/" BUILD_LDFLAGS)"
+          mkdir -p ../out
+          go build -trimpath -tags "$(cat BUILD_TAGS)" -ldflags "$LDF" -o "../out/${{ matrix.out }}" .
+          ls -la ../out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: core-${{ matrix.out }}
+          path: out/${{ matrix.out }}
+
   windows:
+    needs: core
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: core-uniconnect-core-windows-amd64.exe
+          path: /tmp/core
+      - name: Put UniConnect Core into the app
+        run: mkdir -p app/bin && cp /tmp/core/uniconnect-core-windows-amd64.exe app/bin/uniconnect-core.exe
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -41,12 +87,19 @@ jobs:
           path: dist/uniconnect-windows-setup.exe
 
   linux:
+    needs: core
     runs-on: ubuntu-latest
     strategy:
       matrix:
         arch: [x64, arm64]
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: core-uniconnect-core-linux-${{ matrix.arch == 'x64' && 'amd64' || 'arm64' }}
+          path: /tmp/core
+      - name: Put UniConnect Core into the app
+        run: mkdir -p app/bin && cp /tmp/core/uniconnect-core-linux-* app/bin/uniconnect-core && chmod +x app/bin/uniconnect-core
       - name: Package
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq libfuse2 >/dev/null || true
@@ -61,12 +114,19 @@ jobs:
             dist/*.AppImage
 
   macos:
+    needs: core
     runs-on: macos-latest
     strategy:
       matrix:
         arch: [arm64, x64]
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: core-uniconnect-core-macos-${{ matrix.arch == 'x64' && 'intel' || 'arm64' }}
+          path: /tmp/core
+      - name: Put UniConnect Core into the app
+        run: mkdir -p app/bin && cp /tmp/core/uniconnect-core-macos-* app/bin/uniconnect-core && chmod +x app/bin/uniconnect-core
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -84,7 +144,7 @@ jobs:
           path: dist/*.dmg
 
   release:
-    needs: [windows, linux, macos]
+    needs: [core, windows, linux, macos]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     steps:
@@ -111,6 +171,18 @@ jobs:
             | Ubuntu / Debian (ARM64) | `uniconnect-linux-arm64.deb` |
             | Any Linux (x64) | `uniconnect-linux-x64.AppImage` |
             | Linux without install | `uniconnect-linux-*-portable.tar.gz` |
+
+            **UniConnect Core** — the core on its own (sing-box + Xray + mihomo in one binary), already included in the installers above. Separately for servers, routers and your own setups:
+
+            | System | File |
+            |---|---|
+            | Windows x64 | `uniconnect-core-windows-amd64.exe` |
+            | Linux x64 / ARM64 | `uniconnect-core-linux-amd64`, `uniconnect-core-linux-arm64` |
+            | Linux ARMv7 (Raspberry Pi, routers) | `uniconnect-core-linux-armv7` |
+            | macOS Apple Silicon / Intel | `uniconnect-core-macos-arm64`, `uniconnect-core-macos-intel` |
+            | OpenWrt MIPS (mipsle / mips, softfloat) | `uniconnect-core-openwrt-mipsle`, `uniconnect-core-openwrt-mips` |
+
+            Usage: `uniconnect-core run -c config.json` (sing-box config format; outbounds `xray` and `clash` added). See `core/README.md`.
 
             macOS: after copying to Applications run once `xattr -cr /Applications/UniConnect.app` (the app is not notarized by Apple).
           generate_release_notes: true
