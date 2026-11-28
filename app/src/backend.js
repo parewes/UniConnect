@@ -559,8 +559,8 @@ export class Backend {
       try { const r = await requestViaProxy({ proxyPort: this.httpPort, url: 'http://cp.cloudflare.com/generate_204', timeout: 8000 }); add('internet', 'Интернет через VPN', r.status < 500 ? 'ok' : 'warn', `ответ за ${r.ms} мс`); }
       catch (e) { add('internet', 'Интернет через VPN', 'fail', `запрос через туннель не прошёл: ${e.message}. Попробуйте другой сервер или режим без TUN.`); }
     } else add('internet', 'Интернет через VPN', 'warn', 'проверка доступна после подключения');
-    const warp = await tcpPing('api.cloudflareclient.com', 443, 4000);
-    add('warp', 'Регистрация WARP (api.cloudflareclient.com)', warp == null ? 'warn' : 'ok', warp == null ? 'недоступен напрямую: UniConnect зарегистрирует WARP через ваш сервер (подключитесь или выберите рабочий сервер)' : `доступен, ${warp} мс`);
+    const warp = s.settings.warp?.on ? await tcpPing('api.cloudflareclient.com', 443, 4000) : undefined;
+    if (warp !== undefined) add('warp', 'Регистрация WARP (api.cloudflareclient.com)', warp == null ? 'warn' : 'ok', warp == null ? 'недоступен напрямую: UniConnect зарегистрирует WARP через ваш сервер (подключитесь или выберите рабочий сервер)' : `доступен, ${warp} мс`);
     if (this.tunBroken) add('tun', 'TUN в этой сессии', 'warn', 'ранее вызвал падение ядра, поэтому временно отключён. Перезапустите приложение, чтобы попробовать снова.');
     this.log('Диагностика: ' + out.map((r) => `${r.id}=${r.level}`).join(' '));
     return out;
@@ -1421,6 +1421,33 @@ export class Backend {
   }
 
   getLogs() { return this.logs; }
+
+  /* Полный сброс: отключаемся, снимаем всё, что программа меняла в системе, и стираем настройки, серверы, подписки, профили и WARP.
+     Журнал (server.log) остаётся. Скачанные ядра, гео-базы и сборка Zapret удаляются только с withDownloads. */
+  async resetAll({ withDownloads = false } = {}) {
+    clearTimeout(this.reconnectTimer);
+    await this.zapret.shutdown().catch(() => {});
+    await this.queue(() => this._disconnect());
+    await this.kill.release({ quiet: true }).catch(() => {});
+    await clearSystemProxy().catch(() => {});
+    if (await isAutostart().catch(() => false)) await setAutostart(false, this.rootDir).catch((e) => this.log('Сброс: автозапуск не убран: ' + e.message));
+    const keep = new Set(['server.log', ...(withDownloads ? [] : ['zapret-bundle'])]);
+    for (const name of await fs.readdir(this.dataDir).catch(() => [])) {
+      if (keep.has(name)) continue;
+      await fs.rm(path.join(this.dataDir, name), { recursive: true, force: true }).catch((e) => this.log(`Сброс: не удалось удалить ${name}: ${e.message}`));
+    }
+    if (withDownloads) {
+      for (const f of [this.core.binPath('xray'), this.core.binPath('singbox'), path.join(this.core.dir, 'geoip.dat'), path.join(this.core.dir, 'geosite.dat')])
+        await fs.rm(f, { force: true }).catch(() => {});
+    }
+    const apiSecret = this.state.apiSecret; // открытая веб-панель и окно программы не теряют доступ
+    await saveJson(this.file, { apiSecret });
+    this.pings = {}; this.pingAt = {}; this.health = {}; this.autoBad = new Map(); this.tunBroken = false; this.killArmed = false;
+    await this.init();
+    this.log(withDownloads ? 'Полный сброс: настройки, серверы и скачанные ядра удалены.' : 'Полный сброс: настройки, серверы, подписки и WARP удалены. Ядра оставлены.');
+    this.pushState();
+    return true;
+  }
 
   async shutdown() {
     clearTimeout(this.reconnectTimer);

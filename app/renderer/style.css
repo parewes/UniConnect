@@ -448,3 +448,7 @@ pre.log.zlog { height: auto; max-height: 220px; min-height: 0; }
 .speedrow:not(.on) .spdv b { color: var(--muted); }
 .memline { font-family: Consolas, "Cascadia Mono", monospace; font-size: .85em; display: inline-flex; align-items: center; gap: 4px; min-height: 1.2em; }
 .memline.ok { color: #3ddc84; } .memline.mid { color: #f0b429; } .memline.bad { color: var(--bad); }
+/* сброс приложения — в самом низу настроек */
+.card.danger-zone { border-color: color-mix(in srgb, var(--bad) 45%, transparent); }
+.card.danger-zone .btn.danger { border-color: color-mix(in srgb, var(--bad) 55%, transparent); }
+.card.danger-zone .btn.danger:hover { background: color-mix(in srgb, var(--bad) 14%, transparent); }

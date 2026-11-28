@@ -66,6 +66,7 @@ The installer puts the app into `%LOCALAPPDATA%\Programs\UniConnect`, downloads 
 - **Kill switch**: blocks traffic through Windows Firewall if the VPN drops on its own.
 - **Real ping** for UDP servers (Hysteria2, TUIC, WireGuard).
 - **Settings backup**: export and import everything to one file.
+- **Reset app**: one button at the bottom of Settings returns UniConnect to a fresh install.
 - **8 languages** (English, Русский, Українська, Polski, Deutsch, Español, Türkçe, 中文), 9 app icons, themes.
 
 <p align="center"><img src="docs/screenshots/panel.png" width="80%" alt="Panel"></p>
@@ -161,7 +162,7 @@ UniConnect is a client: it doesn't provide VPN servers. Use it in line with the 
 - Готовые профили маршрутизации и свои профили; правила для отдельных программ и игр.
 - Вкладка Zapret с автоподбором стратегии, кнопка WARP, автоподключение, запуск вместе с Windows в трей.
 - Встроенная панель (скорость, соединения, правила, журнал) и веб-панель в браузере.
-- Аварийное отключение (kill switch), честный пинг UDP-серверов, резервная копия настроек.
+- Аварийное отключение (kill switch), честный пинг UDP-серверов, резервная копия настроек и полный сброс приложения.
 
 ### Конфиденциальность
 

@@ -279,6 +279,33 @@ test('Мосты и WARP: переключатель и режим WARP', async 
   assert.ok(calls.some((c) => c[0] === 'setWarp' && c[2] === 'solo'));
 });
 
+test('WARP: при выключенном WARP режим «Выкл», им же WARP и выключается', async () => {
+  const { t, main, calls, b } = await boot();
+  t.setPage('bridges'); t.draw();
+  const seg = () => all(main, (n) => n.tag === 'button' && hasCls(n, 'on') && ['Выкл', 'Поверх сервера', 'Только WARP'].includes(n.textContent.trim()))[0]?.textContent.trim();
+  assert.equal(seg(), 'Выкл', 'WARP выключен — «Поверх сервера» не подсвечивается');
+  assert.match(main.textContent, /Выключен: трафик идёт только через ваш сервер/);
+  fire(button(main, 'Выкл', true), 'click'); await tick();
+  assert.ok(!calls.some((c) => c[0] === 'setWarp'), 'уже выключен — ничего не дёргаем');
+  b.state.servers.push({ id: 'w', name: 'WARP', protocol: 'wireguard', warp: true, address: '162.159.192.1', port: 2408 });
+  b.state.settings.warp = { on: true, mode: 'chain' };
+  t.S.warp = b.publicState().warp; t.draw();
+  assert.equal(seg(), 'Поверх сервера');
+  fire(button(main, 'Выкл', true), 'click'); await tick();
+  assert.ok(calls.some((c) => c[0] === 'setWarp' && c[1] === false), '«Выкл» выключает WARP');
+});
+
+test('Настройки: «Сброс приложения» — последняя карточка, вызывает resetAll', async () => {
+  const { t, main, calls } = await boot();
+  t.setPage('settings'); t.draw();
+  const cards = all(main, (n) => hasCls(n, 'card') && n.children?.[0]?.tag === 'h2');
+  assert.equal(cards.at(-1).children[0].textContent, 'Сброс приложения', 'в самом низу');
+  const row = all(main, (n) => n.textContent?.startsWith?.('Удалить и скачанные ядра') && hasCls(n, 'row'))[0];
+  const box = checkbox(row); box.checked = true; fire(box, 'change');
+  fire(button(main, 'Сбросить всё', true), 'click'); await tick();
+  assert.equal(JSON.stringify(calls.find((c) => c[0] === 'resetAll')), JSON.stringify(['resetAll', { withDownloads: true }]));
+});
+
 test('Настройки: «Окно и трей» видно только в своём окне и меняет настройки', async () => {
   const { t, main, b } = await boot();
   t.setPage('settings'); t.draw();

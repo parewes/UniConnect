@@ -225,3 +225,29 @@ test('sing-box: SOCKS-узел как звено цепочки не ломае�
   assert.equal(r.config.outbounds.find((o) => o.type === 'socks').server_port, 1080);
   assert.equal(r.config.endpoints[0].detour, r.config.outbounds.find((o) => o.type === 'socks').tag);
 });
+
+test('полный сброс: серверы, подписки и настройки удалены, журнал и пароль API на месте', async () => {
+  const { b, dir } = await fresh();
+  const { writeFile, readdir, mkdir } = await import('node:fs/promises');
+  await writeFile(path.join(dir, 'server.log'), 'log');
+  await mkdir(path.join(dir, 'browser-chrome'), { recursive: true });
+  await b.setSettings({ autoConnect: true, theme: { preset: 'light' } });
+  b.state.settings.warp = { on: true, mode: 'solo' };
+  const secret = b.state.apiSecret;
+  assert.ok(b.state.servers.length > 0);
+  assert.equal(await b.resetAll(), true);
+  assert.equal(b.state.servers.length, 0);
+  assert.equal(b.state.subscriptions.length, 0);
+  assert.equal(b.state.settings.autoConnect, false);
+  assert.equal(b.state.settings.theme.preset, 'dark');
+  assert.deepEqual(b.state.settings.warp, { on: false, mode: 'chain' });
+  assert.equal(b.state.apiSecret, secret, 'окно и веб-панель не теряют доступ');
+  assert.deepEqual((await readdir(dir)).sort(), ['server.log', 'state.json']);
+  const b2 = new Backend({ dataDir: dir, emit: () => {} }); await b2.init();
+  assert.equal(b2.state.servers.length, 0, 'после перезапуска тоже пусто');
+});
+
+test('диагностика: проверка WARP только когда WARP включён', async () => {
+  const { b } = await fresh([TCP]);
+  assert.ok(!(await b.diagnose()).some((r) => r.id === 'warp'));
+});

@@ -654,7 +654,17 @@ const I18N = {
 "Права для TUN выданы": "TUN permission granted",
 "Права выданы не полностью": "Permission was only partly granted",
 "Запускать вместе с системой": "Start with the system",
-"При входе в систему UniConnect запускается сразу в трей": "UniConnect starts in the tray when you sign in"
+"При входе в систему UniConnect запускается сразу в трей": "UniConnect starts in the tray when you sign in",
+"Выключен: трафик идёт только через ваш сервер, без Cloudflare WARP": "Off: traffic goes only through your server, without Cloudflare WARP",
+"WARP поверх сервера": "WARP over server",
+"Сброс приложения": "Reset app",
+"Возвращает UniConnect к состоянию сразу после установки: VPN отключится, удалятся все серверы, подписки, WARP, профили маршрутизации, правила программ, настройки Zapret и оформления. Системный прокси, аварийная блокировка и автозапуск будут сняты. Перед сбросом можно сохранить резервную копию (карточка выше).": "Returns UniConnect to a fresh install: VPN disconnects, and all servers, subscriptions, WARP, routing profiles, app rules, Zapret and appearance settings are deleted. System proxy, kill switch block and autostart are removed. You can save a backup first (card above).",
+"Удалить и скачанные ядра": "Also delete downloaded cores",
+"Xray, sing-box, гео-базы и сборка Zapret тоже удалятся, потом их нужно будет скачать заново": "Xray, sing-box, geo databases and the Zapret bundle are deleted too and must be downloaded again",
+"Ядра и гео-базы останутся, заново скачивать не придётся": "Cores and geo databases stay, no need to download them again",
+"Сбросить всё": "Reset everything",
+"Сбрасываю…": "Resetting…",
+"UniConnect сброшен": "UniConnect has been reset"
 },
 "uk": {
 "Вручную": "Вручну",
@@ -826,7 +836,7 @@ const I18N = {
 "WARP: включение и режим": "WARP: увімкнення і режим",
 "Включить WARP": "Увімкнути WARP",
 "Поверх сервера": "Поверх сервера",
-"Только WARP": "Тільки WARP",
+"Только WARP": "Лише WARP",
 "Создать WARP": "Створити WARP",
 "Убрать": "Прибрати",
 "Добавить мост": "Додати міст",
@@ -855,7 +865,18 @@ const I18N = {
 "всего": "усього",
 "Норма": "Норма",
 "Много": "Багато",
-"Очень много": "Дуже багато"
+"Очень много": "Дуже багато",
+"Выкл": "Вимк",
+"Выключен: трафик идёт только через ваш сервер, без Cloudflare WARP": "Вимкнено: трафік іде лише через ваш сервер, без Cloudflare WARP",
+"WARP поверх сервера": "WARP поверх сервера",
+"Сброс приложения": "Скидання застосунку",
+"Возвращает UniConnect к состоянию сразу после установки: VPN отключится, удалятся все серверы, подписки, WARP, профили маршрутизации, правила программ, настройки Zapret и оформления. Системный прокси, аварийная блокировка и автозапуск будут сняты. Перед сбросом можно сохранить резервную копию (карточка выше).": "Повертає UniConnect до стану одразу після встановлення: VPN вимкнеться, видаляться всі сервери, підписки, WARP, профілі маршрутизації, правила програм, налаштування Zapret і оформлення. Системний проксі, аварійне блокування й автозапуск буде знято. Перед скиданням можна зберегти резервну копію (картка вище).",
+"Удалить и скачанные ядра": "Видалити й завантажені ядра",
+"Xray, sing-box, гео-базы и сборка Zapret тоже удалятся, потом их нужно будет скачать заново": "Xray, sing-box, геобази та збірку Zapret теж буде видалено, потім їх треба завантажити знову",
+"Ядра и гео-базы останутся, заново скачивать не придётся": "Ядра й геобази залишаться, завантажувати знову не доведеться",
+"Сбросить всё": "Скинути все",
+"Сбрасываю…": "Скидаю…",
+"UniConnect сброшен": "UniConnect скинуто"
 },
 "pl": {
 "Вручную": "Ręcznie",
@@ -1056,7 +1077,18 @@ const I18N = {
 "всего": "razem",
 "Норма": "Norma",
 "Много": "Dużo",
-"Очень много": "Bardzo dużo"
+"Очень много": "Bardzo dużo",
+"Выкл": "Wył.",
+"Выключен: трафик идёт только через ваш сервер, без Cloudflare WARP": "Wyłączony: ruch idzie tylko przez Twój serwer, bez Cloudflare WARP",
+"WARP поверх сервера": "WARP przez serwer",
+"Сброс приложения": "Reset aplikacji",
+"Возвращает UniConnect к состоянию сразу после установки: VPN отключится, удалятся все серверы, подписки, WARP, профили маршрутизации, правила программ, настройки Zapret и оформления. Системный прокси, аварийная блокировка и автозапуск будут сняты. Перед сбросом можно сохранить резервную копию (карточка выше).": "Przywraca UniConnect do stanu zaraz po instalacji: VPN się rozłączy, zostaną usunięte wszystkie serwery, subskrypcje, WARP, profile routingu, reguły programów, ustawienia Zapret i wyglądu. Proxy systemowe, blokada awaryjna i autostart zostaną zdjęte. Przed resetem możesz zapisać kopię zapasową (karta wyżej).",
+"Удалить и скачанные ядра": "Usuń też pobrane rdzenie",
+"Xray, sing-box, гео-базы и сборка Zapret тоже удалятся, потом их нужно будет скачать заново": "Xray, sing-box, bazy geo i pakiet Zapret też zostaną usunięte i trzeba będzie pobrać je ponownie",
+"Ядра и гео-базы останутся, заново скачивать не придётся": "Rdzenie i bazy geo zostaną, nie trzeba pobierać ich ponownie",
+"Сбросить всё": "Zresetuj wszystko",
+"Сбрасываю…": "Resetuję…",
+"UniConnect сброшен": "UniConnect zresetowany"
 },
 "de": {
 "Вручную": "Manuell",
@@ -1257,7 +1289,18 @@ const I18N = {
 "всего": "gesamt",
 "Норма": "Normal",
 "Много": "Hoch",
-"Очень много": "Sehr hoch"
+"Очень много": "Sehr hoch",
+"Выкл": "Aus",
+"Выключен: трафик идёт только через ваш сервер, без Cloudflare WARP": "Aus: Der Verkehr läuft nur über Ihren Server, ohne Cloudflare WARP",
+"WARP поверх сервера": "WARP über Server",
+"Сброс приложения": "App zurücksetzen",
+"Возвращает UniConnect к состоянию сразу после установки: VPN отключится, удалятся все серверы, подписки, WARP, профили маршрутизации, правила программ, настройки Zapret и оформления. Системный прокси, аварийная блокировка и автозапуск будут сняты. Перед сбросом можно сохранить резервную копию (карточка выше).": "Setzt UniConnect auf den Zustand nach der Installation zurück: VPN wird getrennt, alle Server, Abos, WARP, Routing-Profile, App-Regeln, Zapret- und Design-Einstellungen werden gelöscht. Systemproxy, Notabschaltung und Autostart werden entfernt. Vorher können Sie eine Sicherung speichern (Karte oben).",
+"Удалить и скачанные ядра": "Auch heruntergeladene Kerne löschen",
+"Xray, sing-box, гео-базы и сборка Zapret тоже удалятся, потом их нужно будет скачать заново": "Xray, sing-box, Geo-Datenbanken und das Zapret-Paket werden ebenfalls gelöscht und müssen neu geladen werden",
+"Ядра и гео-базы останутся, заново скачивать не придётся": "Kerne und Geo-Datenbanken bleiben erhalten, kein erneuter Download nötig",
+"Сбросить всё": "Alles zurücksetzen",
+"Сбрасываю…": "Setze zurück…",
+"UniConnect сброшен": "UniConnect wurde zurückgesetzt"
 },
 "es": {
 "Вручную": "Manual",
@@ -1458,7 +1501,18 @@ const I18N = {
 "всего": "total",
 "Норма": "Normal",
 "Много": "Alto",
-"Очень много": "Muy alto"
+"Очень много": "Muy alto",
+"Выкл": "Apagado",
+"Выключен: трафик идёт только через ваш сервер, без Cloudflare WARP": "Apagado: el tráfico va solo por tu servidor, sin Cloudflare WARP",
+"WARP поверх сервера": "WARP sobre el servidor",
+"Сброс приложения": "Restablecer la app",
+"Возвращает UniConnect к состоянию сразу после установки: VPN отключится, удалятся все серверы, подписки, WARP, профили маршрутизации, правила программ, настройки Zapret и оформления. Системный прокси, аварийная блокировка и автозапуск будут сняты. Перед сбросом можно сохранить резервную копию (карточка выше).": "Devuelve UniConnect al estado recién instalado: la VPN se desconecta y se eliminan todos los servidores, suscripciones, WARP, perfiles de enrutamiento, reglas de apps y ajustes de Zapret y apariencia. Se quitan el proxy del sistema, el bloqueo de emergencia y el inicio automático. Antes puedes guardar una copia (tarjeta de arriba).",
+"Удалить и скачанные ядра": "Borrar también los núcleos descargados",
+"Xray, sing-box, гео-базы и сборка Zapret тоже удалятся, потом их нужно будет скачать заново": "Xray, sing-box, las bases geo y el paquete de Zapret también se borran y habrá que descargarlos de nuevo",
+"Ядра и гео-базы останутся, заново скачивать не придётся": "Los núcleos y bases geo se conservan, no hará falta descargarlos",
+"Сбросить всё": "Restablecer todo",
+"Сбрасываю…": "Restableciendo…",
+"UniConnect сброшен": "UniConnect restablecido"
 },
 "tr": {
 "Вручную": "Elle",
@@ -1659,7 +1713,18 @@ const I18N = {
 "всего": "toplam",
 "Норма": "Normal",
 "Много": "Yüksek",
-"Очень много": "Çok yüksek"
+"Очень много": "Çok yüksek",
+"Выкл": "Kapalı",
+"Выключен: трафик идёт только через ваш сервер, без Cloudflare WARP": "Kapalı: trafik yalnızca sunucunuzdan geçer, Cloudflare WARP olmadan",
+"WARP поверх сервера": "Sunucu üzerinden WARP",
+"Сброс приложения": "Uygulamayı sıfırla",
+"Возвращает UniConnect к состоянию сразу после установки: VPN отключится, удалятся все серверы, подписки, WARP, профили маршрутизации, правила программ, настройки Zapret и оформления. Системный прокси, аварийная блокировка и автозапуск будут сняты. Перед сбросом можно сохранить резервную копию (карточка выше).": "UniConnect’i kurulumdan hemen sonraki haline döndürür: VPN kesilir; tüm sunucular, abonelikler, WARP, yönlendirme profilleri, uygulama kuralları, Zapret ve görünüm ayarları silinir. Sistem proxy’si, acil engelleme ve otomatik başlatma kaldırılır. Önce yedek alabilirsiniz (yukarıdaki kart).",
+"Удалить и скачанные ядра": "İndirilen çekirdekleri de sil",
+"Xray, sing-box, гео-базы и сборка Zapret тоже удалятся, потом их нужно будет скачать заново": "Xray, sing-box, coğrafi veritabanları ve Zapret paketi de silinir, yeniden indirilmeleri gerekir",
+"Ядра и гео-базы останутся, заново скачивать не придётся": "Çekirdekler ve coğrafi veritabanları kalır, yeniden indirmeye gerek yok",
+"Сбросить всё": "Her şeyi sıfırla",
+"Сбрасываю…": "Sıfırlanıyor…",
+"UniConnect сброшен": "UniConnect sıfırlandı"
 },
 "zh": {
 "Вручную": "手动",
@@ -1860,6 +1925,17 @@ const I18N = {
 "всего": "总计",
 "Норма": "正常",
 "Много": "偏高",
-"Очень много": "很高"
+"Очень много": "很高",
+"Выкл": "关",
+"Выключен: трафик идёт только через ваш сервер, без Cloudflare WARP": "关闭：流量只经过你的服务器，不使用 Cloudflare WARP",
+"WARP поверх сервера": "WARP 叠加在服务器上",
+"Сброс приложения": "重置应用",
+"Возвращает UniConnect к состоянию сразу после установки: VPN отключится, удалятся все серверы, подписки, WARP, профили маршрутизации, правила программ, настройки Zapret и оформления. Системный прокси, аварийная блокировка и автозапуск будут сняты. Перед сбросом можно сохранить резервную копию (карточка выше).": "将 UniConnect 恢复到刚安装时的状态：VPN 断开，删除所有服务器、订阅、WARP、路由配置、程序规则、Zapret 和外观设置。系统代理、断网保护封锁和开机自启也会被移除。重置前可以先保存备份（上方卡片）。",
+"Удалить и скачанные ядра": "同时删除已下载的内核",
+"Xray, sing-box, гео-базы и сборка Zapret тоже удалятся, потом их нужно будет скачать заново": "Xray、sing-box、地理数据库和 Zapret 包也会被删除，之后需要重新下载",
+"Ядра и гео-базы останутся, заново скачивать не придётся": "内核和地理数据库保留，无需重新下载",
+"Сбросить всё": "全部重置",
+"Сбрасываю…": "正在重置…",
+"UniConnect сброшен": "UniConnect 已重置"
 }
 };

@@ -452,6 +452,18 @@ const toggleWarp = safe(async () => {
   if (on && !S.warp?.configured) toast('Создаю WARP в Cloudflare, это займёт несколько секунд…');
   try { await call('setWarp', on); toast(on ? 'WARP включён' : 'WARP выключен'); } finally { warpToggling = false; render(); }
 });
+/* режим WARP одной кнопкой: Выкл / Поверх сервера / Только WARP */
+const setWarpMode = safe(async (v) => {
+  if (warpToggling) return;
+  const w = S.warp ?? {};
+  if (v === 'off' ? !w.on : w.on && w.mode === v) return;
+  warpToggling = true; render();
+  if (v !== 'off' && !w.configured) toast('Создаю WARP в Cloudflare, это займёт несколько секунд…');
+  try {
+    if (v === 'off') { await call('setWarp', false); toast('WARP выключен'); }
+    else { await call('setWarp', true, v); toast(v === 'solo' ? 'Только WARP' : 'WARP поверх сервера'); }
+  } finally { warpToggling = false; render(); }
+});
 const toggleZapretHome = safe(async () => { await call('zapretToggle', !S.zapret?.enabled); });
 const autoNow = safe(async () => {
   toast('Ищу лучший сервер…');
@@ -1042,7 +1054,23 @@ function pageSettings() {
       h('div', { class: 'flex', style: 'margin-top:10px' },
         h('button', { class: 'btn primary', disabled: !!progress, onclick: safe(() => installCore('all')) }, 'Скачать / обновить всё'),
         h('button', { class: 'btn', disabled: !!progress, onclick: safe(async () => { progress = { text: 'Начинаю…', p: 0 }; draw(); try { core = await call('updateGeo'); toast('Гео-базы обновлены'); } finally { progress = null; draw(); } }) }, 'Обновить гео-базы'),
-        h('button', { class: 'btn', onclick: safe(() => call('openDataFolder')) }, 'Открыть папку данных')))];
+        h('button', { class: 'btn', onclick: safe(() => call('openDataFolder')) }, 'Открыть папку данных'))),
+    resetCard()];
+}
+
+let resetDownloads = false;
+let resetting = false;
+function resetCard() {
+  return h('div', { class: 'card stack danger-zone' }, h('h2', {}, 'Сброс приложения'),
+    h('div', { class: 'sub' }, 'Возвращает UniConnect к состоянию сразу после установки: VPN отключится, удалятся все серверы, подписки, WARP, профили маршрутизации, правила программ, настройки Zapret и оформления. Системный прокси, аварийная блокировка и автозапуск будут сняты. Перед сбросом можно сохранить резервную копию (карточка выше).'),
+    Row('Удалить и скачанные ядра', resetDownloads ? 'Xray, sing-box, гео-базы и сборка Zapret тоже удалятся, потом их нужно будет скачать заново' : 'Ядра и гео-базы останутся, заново скачивать не придётся', Switch(resetDownloads, (v) => { resetDownloads = v; draw(); })),
+    h('div', { class: 'flex' },
+      h('button', { class: 'btn danger', disabled: resetting, onclick: safe(async () => {
+        if (!confirm('Сбросить UniConnect полностью?\nВсе серверы, подписки, WARP и настройки будут удалены. Отменить это нельзя.')) return;
+        resetting = true; draw();
+        try { await call('resetAll', { withDownloads: resetDownloads }); resetDownloads = false; toast('UniConnect сброшен'); setTimeout(() => globalThis.location?.reload(), 600); }
+        finally { resetting = false; draw(); }
+      }) }, resetting ? 'Сбрасываю…' : 'Сбросить всё')));
 }
 
 /* ================= Мосты и WARP ================= */
@@ -1052,8 +1080,10 @@ function warpModeCard() {
   return h('div', { class: 'card' }, h('h2', {}, 'WARP: включение и режим'),
     Row('Включить WARP', w.configured ? 'Переключатель на главной делает то же самое. Изменение применяется сразу, VPN переподключится сам' : 'WARP ещё не создан. При включении UniConnect сам зарегистрирует его в Cloudflare, это займёт несколько секунд',
       Switch(!!w.on, () => toggleWarp())),
-    Row('Режим', w.mode === 'solo' ? 'Только WARP: трафик идёт прямо в Cloudflare, без вашего сервера' : 'Поверх сервера: вы → ваш сервер → Cloudflare WARP → интернет. Сайты видят адрес Cloudflare, а ваш сервер скрыт от них',
-      Seg([['chain', 'Поверх сервера'], ['solo', 'Только WARP']], w.mode, safe((v) => call('setWarp', w.on, v)))),
+    Row('Режим', !w.on ? 'Выключен: трафик идёт только через ваш сервер, без Cloudflare WARP'
+      : w.mode === 'solo' ? 'Только WARP: трафик идёт прямо в Cloudflare, без вашего сервера'
+      : 'Поверх сервера: вы → ваш сервер → Cloudflare WARP → интернет. Сайты видят адрес Cloudflare, а ваш сервер скрыт от них',
+      Seg([['off', 'Выкл'], ['chain', 'Поверх сервера'], ['solo', 'Только WARP']], w.on ? w.mode : 'off', (v) => setWarpMode(v))),
     w.on && w.mode === 'chain' && !server && h('div', { class: 'banner warn small' }, 'Выберите обычный сервер на главной: WARP пойдёт поверх него. Пока сервера нет, WARP не подключится.'),
     server?.hybrid && h('div', { class: 'sub' }, 'Выбранный сервер работает по XHTTP, а WARP умеет только sing-box, поэтому UniConnect запускает оба ядра цепочкой (Xray → sing-box). Нужны оба ядра, они скачиваются на главной.'));
 }

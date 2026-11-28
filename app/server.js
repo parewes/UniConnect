@@ -104,6 +104,7 @@ const API = {
   webPanel: (id) => backend.webPanel(id),
   grantTun: () => backend.grantTun(),
   killSwitchRelease: () => backend.killSwitchRelease(),
+  resetAll: (o) => backend.resetAll(o),
   setAppIcon: (o) => backend.setAppIcon(o),
   updateWebPanel: (id) => backend.updateWebPanel(id),
   scanInstalledApps: (force) => backend.scanInstalledApps(force),
