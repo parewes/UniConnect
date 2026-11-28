@@ -251,3 +251,66 @@ test('диагностика: проверка WARP только когда WARP
   const { b } = await fresh([TCP]);
   assert.ok(!(await b.diagnose()).some((r) => r.id === 'warp'));
 });
+
+test('TUN: адаптер от прошлого запуска ещё «занят» — повтор с другим именем, TUN не отключается', async () => {
+  const { b } = await fresh([TCP]);
+  clearInterval(b.healthTimer);
+  b.state.selectedServerId = idOf(b, 'TCP-1');
+  b.state.settings.tun = true; b.state.settings.systemProxy = false;
+  b.core.status = async () => ({ xray: true, singbox: true, wintun: true, geo: true });
+  b.awg.find = async () => null;
+  b.canTun = async () => true;
+  const tries = [];
+  b._startCore = async (step) => {
+    tries.push([step.tun, b.tunSlot]);
+    if (step.tun && b.tunSlot === 0) throw new Error('Xray сразу завершился (код 1).\nFATAL configure tun interface: (create adapter: Cannot create a file when that file already exists. | open existing adapter: Element not found.)');
+    return { kind: step.kind, tun: step.tun, warnings: [], meta: {}, secret: 's' };
+  };
+  b.startWatchdog = () => {};
+  await b._connect();
+  assert.deepEqual(tries, [[true, 0], [true, 1]], 'вторая попытка — тоже TUN, но с адаптером tun_uniconnect2');
+  assert.equal(b.status.tun, true);
+  assert.equal(b.tunBroken, false, 'TUN не отключён до перезапуска программы');
+  await b.queue(() => b._disconnect());
+});
+
+test('TUN держит sing-box, а сервер на Xray работает за ним мостом; при отказе — TUN в самом Xray', async () => {
+  const { b } = await fresh([XH]);
+  clearInterval(b.healthTimer);
+  b.state.selectedServerId = idOf(b, 'XH-Bridge');
+  b.state.settings.tun = true; b.state.settings.systemProxy = true;
+  b.core.status = async () => ({ xray: true, singbox: true, wintun: true, geo: true });
+  b.awg.find = async () => null;
+  b.canTun = async () => true;
+  b.startWatchdog = () => {};
+  const steps = [];
+  b._startCore = async (step) => { steps.push({ kind: step.kind, tun: step.tun, front: !!step.front }); return { kind: step.kind, tun: step.tun, warnings: [], meta: {}, secret: 's', front: step.front }; };
+  await b._connect();
+  assert.deepEqual(steps, [{ kind: 'singbox', tun: true, front: true }]);
+  await b.queue(() => b._disconnect());
+  steps.length = 0;
+  b._startCore = async (step) => { steps.push({ kind: step.kind, tun: step.tun, front: !!step.front }); if (step.front) throw new Error('sing-box: что-то сломалось'); return { kind: step.kind, tun: step.tun, warnings: [], meta: {}, secret: 's' }; };
+  await b._connect();
+  assert.deepEqual(steps, [{ kind: 'singbox', tun: true, front: true }, { kind: 'xray', tun: true, front: false }], 'запасной вариант — TUN в Xray');
+  await b.queue(() => b._disconnect());
+  steps.length = 0;
+  b.state.settings.tunEngine = 'xray';
+  b._startCore = async (step) => { steps.push({ kind: step.kind, tun: step.tun, front: !!step.front }); return { kind: step.kind, tun: step.tun, warnings: [], meta: {}, secret: 's' }; };
+  await b._connect();
+  assert.deepEqual(steps, [{ kind: 'xray', tun: true, front: false }], 'по выбору пользователя TUN держит Xray');
+  await b.queue(() => b._disconnect());
+});
+
+test('одну подписку дважды не добавить: старые повторы убираются при запуске', async () => {
+  const { subKey, Backend } = await import('../src/backend.js');
+  assert.equal(subKey('https://Sub.Example.com/abc/?b=2&a=1#x'), subKey('https://sub.example.com/abc?a=1&b=2'));
+  assert.notEqual(subKey('https://sub.example.com/abc'), subKey('https://sub.example.com/abd'));
+  const b = Object.create(Backend.prototype);
+  b.log = () => {};
+  b.state = { subscriptions: [{ id: 's1', url: 'https://x.io/sub' }, { id: 's2', url: 'https://x.io/sub/' }],
+    servers: [{ id: 'a', subId: 's1', protocol: 'vless', address: 'h', port: 1, name: 'n' }, { id: 'b', subId: 's2', protocol: 'vless', address: 'h', port: 1, name: 'n' }], selectedServerId: 'b' };
+  assert.equal(b.dropDuplicateSubs(), 1);
+  assert.deepEqual(b.state.subscriptions.map((x) => x.id), ['s1']);
+  assert.deepEqual(b.state.servers.map((x) => x.id), ['a']);
+  assert.equal(b.state.selectedServerId, 'a');
+});

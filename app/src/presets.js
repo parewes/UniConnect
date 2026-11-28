@@ -3,45 +3,48 @@
 import { defaultProfile, normalizeEntry } from './profile.js';
 
 const d = (...list) => list.map((x) => `domain:${x}`);
+const g = (...list) => list.map((x) => `geosite:${x}`);
 const PRIVATE = ['geoip:private'];
+// Гео-базы runetfreedom (как в v2rayN для России): одни и те же категории в Xray (geosite.dat/geoip.dat) и sing-box (.srs).
+//  geosite:ru-blocked — заблокированное в России (antifilter + re:filter), geoip:ru-blocked — их адреса,
+//  geosite:ru-available-only-inside — российские сервисы, которые открываются только из России,
+//  geosite:category-ru — российские сайты вне зоны .ru, geoip:ru / geoip:pl — адреса стран.
 
-// Российские сайты, которые не лежат в зоне .ru (CDN, приложения)
-const RU_EXTRA = d('yandex.net', 'yandex.com', 'yastatic.net', 'yandexcloud.net', 'vk.com', 'vk.me', 'vkuser.net', 'userapi.com', 'vk-cdn.net',
-  'mycdn.me', 'mail.ru', 'sberbank.com', 'sber.ru', 'tbank.ru', 'wbstatic.net', 'wbbasket.ru', 'ozone.ru', 'avito.st', 'kinopoisk.ru', 'rutube.ru', 'dzen.ru');
+// Российские сайты: зоны .ru/.su/.рф + списки, плюс крупные сервисы с CDN вне .ru (на случай, если их нет в базе)
+const RU_DIRECT = {
+  domains: [...g('category-ru', 'ru-available-only-inside'), ...d('ru', 'su', 'xn--p1ai', 'yandex.net', 'yandex.com', 'yastatic.net', 'vk.com', 'vk.me', 'userapi.com', 'mycdn.me', 'mail.ru', 'wbstatic.net', 'wbbasket.ru')],
+  ips: ['geoip:ru', ...PRIVATE],
+};
+// Заблокированное в России — всегда через VPN, даже если оно в зоне .ru
+const RU_BLOCKED = { domains: g('ru-blocked'), ips: ['geoip:ru-blocked'] };
 
-// Сервисы, которые обычно приходится открывать через VPN
-const BLOCKED = d(
-  // YouTube
-  'youtube.com', 'youtu.be', 'googlevideo.com', 'ytimg.com', 'ggpht.com', 'youtube-nocookie.com', 'youtubei.googleapis.com', 'yt3.ggpht.com',
-  // Instagram, Facebook, WhatsApp, Threads
-  'instagram.com', 'cdninstagram.com', 'facebook.com', 'fbcdn.net', 'fb.com', 'messenger.com', 'whatsapp.com', 'whatsapp.net', 'threads.net',
-  // X / Twitter
-  'twitter.com', 'x.com', 'twimg.com', 't.co',
-  // Discord
-  'discord.com', 'discord.gg', 'discordapp.com', 'discordapp.net', 'discord.media', 'discordcdn.com',
-  // ИИ
-  'openai.com', 'chatgpt.com', 'oaistatic.com', 'oaiusercontent.com', 'claude.ai', 'anthropic.com', 'gemini.google.com', 'aistudio.google.com', 'perplexity.ai',
-  // Telegram
-  'telegram.org', 't.me', 'telegram.me', 'telesco.pe', 'tdesktop.com',
-  // прочее
-  'linkedin.com', 'licdn.com', 'medium.com', 'soundcloud.com', 'patreon.com', 'notion.so', 'canva.com', 'spotify.com', 'scdn.co', 'netflix.com', 'nflxvideo.net', 'twitch.tv', 'ttvnw.net', 'jtvnw.net');
+// Что обычно открывают через VPN, но в списке блокировок РКН этого может не быть (ИИ сами закрыты для России и т. п.)
+const NEEDS_VPN = [
+  ...g('youtube', 'discord', 'telegram', 'twitter', 'facebook', 'instagram', 'openai', 'anthropic'),
+  ...d('gemini.google.com', 'aistudio.google.com', 'perplexity.ai', 'whatsapp.com', 'whatsapp.net', 'threads.net', 'linkedin.com', 'licdn.com',
+    'medium.com', 'soundcloud.com', 'patreon.com', 'notion.so', 'canva.com', 'spotify.com', 'scdn.co', 'netflix.com', 'nflxvideo.net', 'twitch.tv', 'ttvnw.net', 'jtvnw.net'),
+];
 
-// Игровые сервисы: напрямую ради пинга
-const GAMES = d('steampowered.com', 'steamcommunity.com', 'steamcontent.com', 'steamserver.net', 'steamstatic.com', 'steam-chat.com', 'valvesoftware.com',
-  'epicgames.com', 'epicgames.dev', 'unrealengine.com', 'riotgames.com', 'leagueoflegends.com', 'playvalorant.com', 'battle.net', 'blizzard.com',
-  'ea.com', 'origin.com', 'ubisoft.com', 'ubi.com', 'rockstargames.com', 'faceit.com', 'roblox.com', 'rbxcdn.com', 'minecraft.net', 'mojang.com',
-  'xboxlive.com', 'playstation.net', 'wargaming.net', 'lesta.ru', 'pubg.com', 'garena.com', 'hoyoverse.com', 'mihoyo.com');
+// Игры: базы category-games и roblox + лаунчеры, которых в базе может не быть, и сеть игровых серверов Roblox
+const GAMES = {
+  domains: [...g('category-games', 'roblox', 'steam'), ...d('steamserver.net', 'steamcontent.com', 'epicgames.dev', 'riotgames.com', 'playvalorant.com', 'faceit.com',
+    'battle.net', 'rbxcdn.com', 'xboxlive.com', 'playstation.net', 'wargaming.net', 'lesta.ru', 'hoyoverse.com', 'mihoyo.com')],
+  ips: ['128.116.0.0/17', ...PRIVATE], // Roblox (AS22697): игра и голос — UDP на эти адреса
+};
 
-const ADS = ['geosite:category-ads-all'];
+const ADS = g('category-ads-all');
 
-function build({ name, globalProxy = true, direct = { domains: [], ips: [] }, proxy = { domains: [], ips: [] }, block = { domains: [], ips: [] }, localDns }) {
+function build({ name, globalProxy = true, direct = { domains: [], ips: [] }, proxy = { domains: [], ips: [] }, block = { domains: [], ips: [] }, localDns, routeOrder }) {
   const p = defaultProfile();
   p.name = name;
   p.globalProxy = globalProxy;
   p.rules = { direct: { domains: [], ips: [], ...direct }, proxy: { domains: [], ips: [], ...proxy }, block: { domains: [], ips: [], ...block } };
   if (localDns) p.localDns = localDns;
+  if (routeOrder) p.routeOrder = routeOrder;
   return p;
 }
+// заблокированное проверяется раньше «напрямую»: заблокированный сайт в зоне .ru всё равно пойдёт через VPN
+const BLOCKED_FIRST = ['block', 'proxy', 'direct'];
 
 export const ROUTING_PRESETS = [
   {
@@ -49,28 +52,28 @@ export const ROUTING_PRESETS = [
     make: () => build({ name: 'Стандартный', direct: { ips: PRIVATE } }),
   },
   {
-    id: 'ru-direct', name: 'Россия напрямую', hint: 'Сайты .ru, .su, .рф, Яндекс, VK, банки и российские IP идут напрямую (быстрее, без капчи), остальное через VPN.',
-    make: () => build({ name: 'Россия напрямую', direct: { domains: [...d('ru', 'su', 'xn--p1ai'), ...RU_EXTRA], ips: ['geoip:ru', ...PRIVATE] } }),
+    id: 'ru-direct', name: 'Россия напрямую', hint: 'Российские сайты и IP напрямую по гео-базам (geosite:category-ru, ru-available-only-inside, geoip:ru, зоны .ru/.su/.рф): быстрее, без капчи. Заблокированное в России (ru-blocked) — через VPN, остальное тоже через VPN.',
+    make: () => build({ name: 'Россия напрямую', direct: RU_DIRECT, proxy: RU_BLOCKED, routeOrder: BLOCKED_FIRST }),
   },
   {
-    id: 'pl-direct', name: 'Польша напрямую', hint: 'Польские сайты (.pl) и польские IP напрямую: банки, госуслуги и магазины видят ваш настоящий адрес. Остальное через VPN.',
+    id: 'pl-direct', name: 'Польша напрямую', hint: 'Польские сайты (.pl) и польские IP (geoip:pl) напрямую: банки, госуслуги и магазины видят ваш настоящий адрес. Остальное через VPN.',
     make: () => build({ name: 'Польша напрямую', direct: { domains: d('pl'), ips: ['geoip:pl', ...PRIVATE] }, localDns: { type: 'DoU', address: '1.1.1.1' } }),
   },
   {
-    id: 'blocked-only', name: 'Только заблокированное', hint: 'Через VPN идут только YouTube, Instagram, X, Discord, ChatGPT, Claude, Telegram и подобные. Всё остальное напрямую, VPN почти не тратит трафик.',
-    make: () => build({ name: 'Только заблокированное', globalProxy: false, proxy: { domains: BLOCKED } }),
+    id: 'blocked-only', name: 'Только заблокированное', hint: 'Через VPN идёт только заблокированное в России по гео-базам (geosite:ru-blocked, geoip:ru-blocked), а ещё YouTube, Discord, Telegram, X, Instagram, ChatGPT, Claude и подобные. Всё остальное напрямую, VPN почти не тратит трафик.',
+    make: () => build({ name: 'Только заблокированное', globalProxy: false, proxy: { domains: [...RU_BLOCKED.domains, ...NEEDS_VPN], ips: RU_BLOCKED.ips } }),
   },
   {
-    id: 'games', name: 'Игры напрямую', hint: 'Steam, Epic, Riot, Battle.net, FACEIT, Roblox и другие идут напрямую ради низкого пинга, остальное через VPN. Саму игру ещё отметьте «Напрямую» на странице «Приложения».',
-    make: () => build({ name: 'Игры напрямую', direct: { domains: GAMES, ips: PRIVATE } }),
+    id: 'games', name: 'Игры напрямую', hint: 'Игры по гео-базам (geosite:category-games, roblox, steam) и серверы Roblox (128.116.0.0/17) напрямую ради низкого пинга, остальное через VPN. Саму игру ещё отметьте «Напрямую» на странице «Приложения».',
+    make: () => build({ name: 'Игры напрямую', direct: GAMES }),
   },
   {
-    id: 'no-ads', name: 'Без рекламы', hint: 'Как «Стандартный», но рекламные и следящие домены блокируются.',
+    id: 'no-ads', name: 'Без рекламы', hint: 'Как «Стандартный», но рекламные и следящие домены (geosite:category-ads-all) блокируются.',
     make: () => build({ name: 'Без рекламы', direct: { ips: PRIVATE }, block: { domains: ADS } }),
   },
   {
-    id: 'ru-no-ads', name: 'Россия напрямую + без рекламы', hint: 'Российские сайты напрямую, остальное через VPN, реклама блокируется.',
-    make: () => build({ name: 'Россия напрямую + без рекламы', direct: { domains: [...d('ru', 'su', 'xn--p1ai'), ...RU_EXTRA], ips: ['geoip:ru', ...PRIVATE] }, block: { domains: ADS } }),
+    id: 'ru-no-ads', name: 'Россия напрямую + без рекламы', hint: 'Российские сайты и IP напрямую по гео-базам, заблокированное в России — через VPN, остальное тоже через VPN, реклама блокируется.',
+    make: () => build({ name: 'Россия напрямую + без рекламы', direct: RU_DIRECT, proxy: RU_BLOCKED, block: { domains: ADS }, routeOrder: BLOCKED_FIRST }),
   },
 ];
 

@@ -38,18 +38,27 @@ func installDir() string {
 }
 
 func main() {
+	auto := false
 	for _, a := range os.Args[1:] {
 		if strings.EqualFold(a, "/uninstall") || strings.EqualFold(a, "--uninstall") {
 			uninstall()
 			return
 		}
+		if strings.EqualFold(a, "/update") || strings.EqualFold(a, "--update") {
+			auto = true // кнопка «Обновить» в программе: ставим сразу, без вопросов, и запускаем UniConnect
+		}
 	}
-	install()
+	// «Uninstall UniConnect.exe», запущенный двойным щелчком (без ключа), — тоже удаление, а не установка
+	if exe, err := os.Executable(); err == nil && strings.Contains(strings.ToLower(filepath.Base(exe)), "uninstall") {
+		uninstall()
+		return
+	}
+	install(auto)
 }
 
 /* ---------------- установка ---------------- */
 
-func install() {
+func install(auto bool) {
 	dir := installDir()
 	_, statErr := os.Stat(filepath.Join(dir, "app", "server.js"))
 	update := statErr == nil
@@ -60,6 +69,7 @@ func install() {
 		st.text = win.L("UniConnect уже установлен. Программа обновится, ваши серверы и настройки останутся на месте.\n\nПапка:\n", "UniConnect is already installed. It will be updated, your servers and settings stay in place.\n\nFolder:\n") + dir
 		st.button = win.L("Обновить", "Update")
 	}
+	st.auto = auto
 	var u *ui
 	onInstall := func() {
 		u = theUI
@@ -85,6 +95,10 @@ func install() {
 				s.status = ""
 				s.button = win.L("Готово", "Finish")
 			})
+			if err == nil && auto {
+				time.Sleep(700 * time.Millisecond)
+				pPostMessage.Call(u.hwnd, wmCommand, idInstall, 0) // «Готово»: запустить UniConnect и закрыть окно
+			}
 			if err != nil {
 				win.MessageBox(u.hwnd, win.L("Установка не завершена:\n\n", "Installation did not finish:\n\n")+err.Error(), "UniConnect", win.MB_OK|win.MB_ICONERROR)
 			}
@@ -207,7 +221,7 @@ func uninstall() {
 	if win.MessageBox(0, win.L("Удалить UniConnect с этого компьютера?\n\n", "Remove UniConnect from this computer?\n\n")+dir, win.L("Удаление UniConnect", "Uninstall UniConnect"), win.MB_YESNO|win.MB_ICONQUESTION) != win.IDYES {
 		return
 	}
-	wipe := win.MessageBox(0, win.L("Удалить и ваши настройки, серверы и подписки (папка config)?\n\n«Нет» — оставить их, чтобы после переустановки всё вернулось.", "Also remove your settings, servers and subscriptions (config folder)?\n\n“No” keeps them, so everything comes back after reinstalling."), win.L("Удаление UniConnect", "Uninstall UniConnect"), win.MB_YESNO|win.MB_ICONQUESTION|win.MB_DEFBUTTON2) == win.IDYES
+	wipe := win.MessageBox(0, win.L("Удалить и ваши настройки, серверы и подписки (папка config)?\n\n«Нет» — оставить их, чтобы после переустановки всё вернулось.", "Also remove your settings, servers and subscriptions (config folder)?\n\n“No” keeps them, so everything comes back after reinstalling."), win.L("Удаление UniConnect", "Uninstall UniConnect"), win.MB_YESNO|win.MB_ICONQUESTION) == win.IDYES
 
 	// закрыть программу и вернуть то, что она могла оставить: блокировку брандмауэра, системный прокси, автозапуск
 	win.PowerShell(`$d = ` + win.PSQuote(dir) + `
@@ -222,6 +236,12 @@ if (Test-Path $st) {
   } catch {}
 }
 netsh advfirewall firewall delete rule name=UniConnect-KillSwitch | Out-Null
+# Zapret: драйвер WinDivert, который запускал winws.exe
+Get-Process winws -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+sc.exe stop WinDivert 2>$null | Out-Null
+sc.exe delete WinDivert 2>$null | Out-Null
+# кэш и данные окна приложения (Electron)
+foreach ($n in 'uniconnect', 'UniConnect') { Remove-Item (Join-Path $env:APPDATA $n) -Recurse -Force -ErrorAction SilentlyContinue }
 schtasks /Delete /TN UniConnect /F 2>$null | Out-Null
 Remove-Item (Join-Path ([Environment]::GetFolderPath('Programs')) 'UniConnect.lnk') -Force -ErrorAction SilentlyContinue
 Remove-Item (Join-Path ([Environment]::GetFolderPath('Desktop')) 'UniConnect.lnk') -Force -ErrorAction SilentlyContinue

@@ -31,7 +31,16 @@ function xrayStream(ss = {}) {
     host: pick.host || pick.headers?.Host || pick.headers?.host || '',
     mode: x.mode || '',
     serviceName: ss.grpcSettings?.serviceName || '',
+    authority: ss.grpcSettings?.authority || '',
     ...(net === 'xhttp' && x.extra ? { extra: x.extra } : {}),
+    ...(net === 'xdrive' ? { extra: ss.xdriveSettings ?? {} } : {}),
+    ...(['kcp', 'mkcp'].includes(net) ? { seed: (ss.kcpSettings ?? {}).seed || '', headerType: ss.kcpSettings?.header?.type || '' } : {}),
+    ...(net === 'tcp' && (ss.rawSettings ?? ss.tcpSettings)?.header?.type === 'http' ? (() => {
+      const r = (ss.rawSettings ?? ss.tcpSettings).header.request ?? {};
+      return { headerType: 'http', path: csv(r.path), host: csv(r.headers?.Host ?? r.headers?.host) };
+    })() : {}),
+    // настройки из подписки целиком: Xray получит их без потерь (finalmask, sockopt и всё, чего нет в полях выше)
+    xray: ss,
   };
 }
 
@@ -42,7 +51,7 @@ function xrayServer(o) {
   const base = { address: v.address, port: Number(v.port) };
   switch (o.protocol) {
     case 'vless':
-      return { ...base, protocol: 'vless', uuid: user.id, flow: user.flow || '', stream: xrayStream(o.streamSettings) };
+      return { ...base, protocol: 'vless', uuid: user.id, flow: user.flow || '', encryption: user.encryption && user.encryption !== 'none' ? user.encryption : undefined, stream: xrayStream(o.streamSettings) };
     case 'vmess':
       return { ...base, protocol: 'vmess', uuid: user.id, security: user.security || 'auto', stream: xrayStream(o.streamSettings) };
     case 'trojan':
@@ -96,7 +105,8 @@ function sbServer(o) {
     case 'vless': return { ...base, protocol: 'vless', uuid: o.uuid, flow: o.flow || '', stream: sbStream(o) };
     case 'vmess': return { ...base, protocol: 'vmess', uuid: o.uuid, security: o.security || 'auto', stream: sbStream(o) };
     case 'trojan': return { ...base, protocol: 'trojan', password: o.password, stream: sbStream(o) };
-    case 'shadowsocks': return { ...base, protocol: 'shadowsocks', method: o.method, password: o.password };
+    case 'shadowsocks': return { ...base, protocol: 'shadowsocks', method: o.method, password: o.password,
+      ...(o.plugin ? { plugin: { name: o.plugin, opts: o.plugin_opts || '' } } : {}), ...(o._shadowTls ? { shadowTls: o._shadowTls } : {}) };
     case 'hysteria2':
       return { ...base, protocol: 'hysteria2', password: o.password ?? '', sni: tls.server_name || '', insecure: !!tls.insecure,
         alpn: csv(tls.alpn), obfs: o.obfs?.type ?? '', obfsPassword: o.obfs?.password ?? '' };
@@ -134,6 +144,37 @@ export function xrayRouting(cfg) {
   return { rules: out, globalProxy };
 }
 
+/* ---------- автовыбор: конфиг Xray с балансировщиком → один сервер «авто», как в INCY ---------- */
+// Из конфига берём только то, что нужно для автовыбора: серверы, балансировщик и наблюдатель (пинг узлов).
+// Входящие, DNS и правила остаются нашими (TUN, прокси, профиль маршрутизации).
+export function xrayGroup(cfg) {
+  const bals = Array.isArray(cfg?.routing?.balancers) ? cfg.routing.balancers.filter((b) => b?.tag && Array.isArray(b.selector) && b.selector.length) : [];
+  if (!bals.length) return null;
+  const rules = Array.isArray(cfg.routing.rules) ? cfg.routing.rules : [];
+  // основной балансировщик — тот, куда уходит «всё остальное»; иначе первый
+  const catchAll = [...rules].reverse().find((r) => r.balancerTag && !list(r.domain).length && !list(r.ip).length);
+  const bal = bals.find((b) => b.tag === catchAll?.balancerTag) ?? bals[0];
+  const outs = (cfg.outbounds ?? []).filter((o) => o?.tag && !SERVICE.has(o.protocol));
+  const members = outs.filter((o) => bal.selector.some((p) => String(o.tag).startsWith(p)));
+  if (members.length < 2) return null;
+  // мосты участников (dialerProxy / proxySettings) тоже нужны
+  const need = new Set(members.map((o) => o.tag));
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const o of outs) {
+      const via = o.streamSettings?.sockopt?.dialerProxy ?? o.proxySettings?.tag;
+      if (need.has(o.tag) && via && !need.has(via) && outs.some((x) => x.tag === via)) { need.add(via); grew = true; }
+    }
+  }
+  const obs = cfg.observatory ?? cfg.burstObservatory ?? null;
+  return {
+    outbounds: outs.filter((o) => need.has(o.tag)),
+    balancer: { selector: bal.selector, strategy: bal.strategy ?? { type: 'leastPing' }, fallbackTag: bal.fallbackTag },
+    observatory: { probeUrl: obs?.probeURL ?? obs?.probeUrl ?? obs?.pingConfig?.destination ?? 'https://www.gstatic.com/generate_204', probeInterval: obs?.probeInterval ?? obs?.pingConfig?.interval ?? '1m' },
+    members: members.map((o) => o.tag),
+  };
+}
+
 /* ---------- разбор ---------- */
 export function looksLikeJson(text) {
   const t = String(text).trim();
@@ -155,7 +196,35 @@ export function parseJsonSubscription(text) {
     const sb = outs.some((o) => o?.type && !o.protocol);
     const proxies = outs.filter((o) => o && !SERVICE.has(sb ? o.type : o.protocol));
     const title = String(cfg.remarks ?? cfg.name ?? '').trim();
+    const group = sb ? null : xrayGroup(cfg);
+    if (group) {
+      // один сервер «авто»: для пинга и значков берём первый узел, а запускается весь балансировщик в Xray
+      let first = null;
+      for (const o of group.outbounds) { try { first = xrayServer(o); } catch { first = null; } if (first?.address && first.port) break; }
+      if (first?.address && first.port) {
+        const protocols = [...new Set(group.outbounds.filter((o) => group.members.includes(o.tag)).map((o) => (o.protocol === 'hysteria' ? 'hysteria2' : o.protocol)))];
+        let id = hash(`jsongroup|${title}|${group.members.join(',')}|${first.address}`);
+        while (seen.has(id)) id = hash(id + ci);
+        seen.add(id);
+        servers.push({ id, name: title || 'Авто', ...first, json: true, group: { count: group.members.length, protocols, strategy: group.balancer.strategy?.type ?? 'leastPing', xray: group } });
+        if (!routing) routing = xrayRouting(cfg);
+        return;
+      }
+    }
     let n = 0;
+    if (sb) {
+      // Shadowsocks поверх ShadowTLS: в sing-box это два outbound'а (ss с detour на shadowtls) — склеиваем в один сервер
+      const byTag = new Map(outs.filter((o) => o?.tag).map((o) => [o.tag, o]));
+      const used = new Set();
+      for (const o of proxies) {
+        const d = o.type === 'shadowsocks' && o.detour ? byTag.get(o.detour) : null;
+        if (d?.type !== 'shadowtls') continue;
+        used.add(d.tag);
+        Object.assign(o, { server: d.server, server_port: d.server_port, detour: undefined,
+          _shadowTls: { password: d.password || '', host: d.tls?.server_name || '', version: d.version || 3, fp: d.tls?.utls?.fingerprint || '' } });
+      }
+      for (let i = proxies.length - 1; i >= 0; i--) if (used.has(proxies[i].tag) || proxies[i].type === 'shadowtls') proxies.splice(i, 1);
+    }
     for (const o of proxies) {
       let s = null;
       try { s = sb ? sbServer(o) : xrayServer(o); } catch { s = null; }

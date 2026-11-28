@@ -96,11 +96,11 @@ test('sing-box: профиль incy → наборы правил, resolve пе�
   assert.ok(!JSON.stringify(none.config.route.rules).includes('rule_set'));
 });
 
-test('sing-box: приложения (process_name) и режим «Глобально»', () => {
+test('sing-box: приложения (имя процесса без учёта регистра) и режим «Глобально»', () => {
   const a = vless(1);
   const apps = [{ exe: 'a.exe', mode: 'direct' }, { exe: 'b.exe', mode: 'vpn' }, { exe: 'c.exe', mode: 'proxy' }];
   const { config } = generateSingboxConfig({ profile: defaultProfile(), servers: [a], selectedServerId: a.id, apps, settings: { ...settings, mode: 'global' } });
-  const pr = config.route.rules.filter((r) => r.process_name);
+  const pr = config.route.rules.filter((r) => r.process_path_regex);
   assert.deepEqual(pr.map((r) => r.outbound), ['direct', 'proxy', 'proxy', 'direct']);
   assert.equal(config.route.final, 'proxy');
 });
@@ -133,4 +133,38 @@ test('WARP: регистрация перебирает версии API и со
   assert.deepEqual(srv.reserved, [1, 2, 3]);
   assert.equal(Buffer.from(srv.privateKey, 'base64').length, 32);
   await assert.rejects(registerWarp('1.1.1.1:2408', async () => ({ ok: false, status: 500 })), /Не удалось зарегистрировать WARP/);
+});
+
+test('sing-box для веб-панели: «proxy» — группа со всеми серверами по именам, выбранный по умолчанию', () => {
+  const a = vless(1), b = parseServerLink('trojan://pw@b.example.com:443?sni=b.example.com#🇫🇮 Финляндия');
+  const xh = parseServerLink('vless://00000000-0000-4000-8000-000000000009@x.example.com:443?security=reality&pbk=K&sid=ab&sni=x.com&type=xhttp#XH');
+  const { config } = generateSingboxConfig({ profile: defaultProfile(), servers: [a, b, xh], selectedServerId: a.id, settings: { ...settings, api: { port: 9090, secret: 's' } } });
+  const sel = config.outbounds.find((o) => o.tag === 'proxy');
+  assert.equal(sel.type, 'selector');
+  assert.deepEqual(sel.outbounds, [a.name, '🇫🇮 Финляндия'], 'XHTTP sing-box не умеет — в группу не попадает');
+  assert.equal(sel.default, a.name);
+  assert.ok(config.outbounds.some((o) => o.tag === '🇫🇮 Финляндия' && o.type === 'trojan'));
+  const plain = generateSingboxConfig({ profile: defaultProfile(), servers: [a, b], selectedServerId: a.id, settings }).config;
+  assert.equal(plain.outbounds.find((o) => o.tag === 'proxy').type, 'vless', 'без панели — как раньше');
+});
+
+test('своё ядро UniConnect Core: выбирается первым, XHTTP и «авто» — встроенным Xray, остальное — как sing-box', async () => {
+  const { pickCore, setUniAvailable, enginesFor } = await import('../src/cores.js');
+  const xh = parseServerLink('vless://00000000-0000-4000-8000-000000000009@x.example.com:443?security=reality&pbk=K&sid=ab&sni=x.com&type=xhttp#XH');
+  const hy = parseServerLink('hysteria2://pw@c.example.com:443?sni=c.example.com#Hy');
+  const byId = new Map([xh, hy].map((x) => [x.id, x]));
+  const all = { xray: true, singbox: true, uni: true };
+  assert.equal(pickCore(xh, byId, 'auto', all), 'uni');
+  assert.equal(pickCore(hy, byId, 'auto', all), 'uni');
+  assert.equal(pickCore(xh, byId, 'auto', { xray: true, singbox: true }), 'xray', 'без своего ядра — как раньше');
+  assert.equal(pickCore(xh, byId, 'xray', all), 'xray', 'явный выбор ядра уважается');
+  setUniAvailable(false); assert.ok(!enginesFor(xh, byId).includes('uni'));
+  setUniAvailable(true); assert.ok(enginesFor(xh, byId).includes('uni')); setUniAvailable(false);
+  const { config } = generateSingboxConfig({ profile: defaultProfile(), servers: [xh, hy], selectedServerId: xh.id, settings: { ...settings, api: { port: 9090, secret: 's' } }, uni: true });
+  const node = config.outbounds.find((o) => o.tag === xh.name);
+  assert.equal(node.type, 'xray');
+  assert.equal(node.outbounds[0].streamSettings.network, 'xhttp');
+  assert.equal(config.outbounds.find((o) => o.tag === hy.name).type, 'hysteria2', 'Hysteria2 — сам sing-box');
+  assert.deepEqual(config.outbounds.find((o) => o.tag === 'proxy').outbounds, [xh.name, hy.name], 'в панели видны оба');
+  assert.deepEqual(config.dns.rules[0], { domain: ['x.example.com', 'c.example.com'], server: 'dns-local' }, 'адреса серверов — напрямую');
 });

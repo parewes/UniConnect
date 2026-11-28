@@ -1,7 +1,7 @@
 {
   "name": "uniconnect",
   "productName": "UniConnect",
-  "version": "0.8.1",
+  "version": "1.0.0",
   "description": "UniConnect: VPN-клиент на ядрах Xray и sing-box (TUN, системный прокси, LAN, проверка серверов, мосты, WARP)",
   "type": "module",
   "main": "server.js",

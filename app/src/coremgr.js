@@ -7,12 +7,16 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import path from 'node:path';
 import os from 'node:os';
+import { fileURLToPath } from 'node:url';
 
 const run = promisify(execFile);
 const win = process.platform === 'win32';
 const XRAY_BIN = win ? 'xray.exe' : 'xray';
 const SB_BIN = win ? 'sing-box.exe' : 'sing-box';
-const CORE_NAMES = { xray: 'Xray', singbox: 'sing-box' };
+const CORE_NAMES = { xray: 'Xray', singbox: 'sing-box', uni: 'UniConnect Core' };
+// Своё ядро (sing-box + Xray + mihomo в одном процессе) лежит в программе: app/bin/uniconnect-core(.exe)
+export const UNI_BIN = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', win ? 'uniconnect-core.exe' : 'uniconnect-core'); // fileURLToPath: путь с кириллицей и пробелами
+const sbLike = (core) => core === 'singbox' || core === 'uni';
 const arm = process.arch === 'arm64';
 import { coreAssets } from './platform.js';
 
@@ -69,13 +73,16 @@ export class CoreManager {
 
   get xrayPath() { return path.join(this.dir, XRAY_BIN); }
   get singboxPath() { return path.join(this.dir, SB_BIN); }
-  binPath(core) { return core === 'singbox' ? this.singboxPath : this.xrayPath; }
+  get uniPath() { return process.env.UNICONNECT_CORE || UNI_BIN; }
+  binPath(core) { return core === 'uni' ? this.uniPath : core === 'singbox' ? this.singboxPath : this.xrayPath; }
   get ruleSetDir() { return path.join(this.dir, 'rulesets'); }
 
   async status() {
     const xv = (await exists(this.xrayPath)) ? await versionOf(this.xrayPath, ['version']) : null;
     const sv = (await exists(this.singboxPath)) ? await versionOf(this.singboxPath, ['version']) : null;
+    const uv = (await exists(this.uniPath)) ? await versionOf(this.uniPath, ['version']) : null;
     return {
+      uni: !!uv, uniVersion: uv,
       xray: !!xv, version: xv, // version/xray оставлены для совместимости
       singbox: !!sv, singboxVersion: sv,
       wintun: win ? await exists(path.join(this.dir, 'wintun.dll')) : true,
@@ -144,6 +151,9 @@ export class CoreManager {
     }
   }
 
+  // Откуда скачаны geoip.dat/geosite.dat (в архиве Xray лежат базы v2fly без ru-blocked)
+  async geoSource() { return (await fs.readFile(path.join(this.dir, 'geo-source.txt'), 'utf8').catch(() => '')).trim(); }
+
   async updateGeo(geo, onProgress) {
     await fs.mkdir(this.dir, { recursive: true });
     for (const [name, url] of [['geoip.dat', geo.geoipUrl], ['geosite.dat', geo.geositeUrl]]) {
@@ -152,9 +162,25 @@ export class CoreManager {
       await download(url, tmp, (p) => onProgress?.(`Обновляю ${name}…`, p));
       await fs.rename(tmp, path.join(this.dir, name));
     }
+    await fs.writeFile(path.join(this.dir, 'geo-source.txt'), geo.geositeUrl);
   }
 
   // Наборы правил для sing-box (.srs): докачиваем недостающие, возвращаем множество доступных тегов
+  // заново скачать уже используемые наборы правил (.srs): старый файл остаётся, если новый не скачался
+  async refreshRuleSets(onProgress) {
+    const files = (await fs.readdir(this.ruleSetDir).catch(() => [])).filter((f) => f.endsWith('.srs'));
+    let ok = 0;
+    for (const f of files) {
+      const m = f.match(/^(geosite|geoip)-(.+)\.srs$/);
+      if (!m) continue;
+      onProgress?.(`Обновляю набор правил ${m[2]}…`, files.indexOf(f) / files.length);
+      for (const url of RULESET_URLS(m[1], m[2])) {
+        try { await download(url, path.join(this.ruleSetDir, `${f}.part`), null); await fs.rename(path.join(this.ruleSetDir, `${f}.part`), path.join(this.ruleSetDir, f)); ok++; break; } catch { await fs.rm(path.join(this.ruleSetDir, `${f}.part`), { force: true }); }
+      }
+    }
+    return { total: files.length, ok };
+  }
+
   async ensureRuleSets(list, onProgress) {
     await fs.mkdir(this.ruleSetDir, { recursive: true });
     const ok = new Set();
@@ -172,7 +198,7 @@ export class CoreManager {
   env() { return { ...process.env, XRAY_LOCATION_ASSET: this.dir }; }
 
   async test(core, configPath) {
-    const args = core === 'singbox' ? ['check', '-c', configPath, '-D', this.dir] : ['run', '-test', '-c', configPath];
+    const args = sbLike(core) ? ['check', '-c', configPath, '-D', this.dir] : ['run', '-test', '-c', configPath];
     try {
       await run(this.binPath(core), args, { env: this.env(), timeout: 20000, cwd: this.dir });
     } catch (e) {
@@ -183,8 +209,10 @@ export class CoreManager {
 
   async start(core, configPath) {
     this.tail = [];
-    const args = core === 'singbox' ? ['run', '-c', configPath, '-D', this.dir] : ['run', '-c', configPath];
-    const p = spawn(this.binPath(core), args, { env: this.env(), cwd: this.dir, windowsHide: true });
+    const args = core === 'uni' ? ['run', '-c', configPath, '-D', this.dir, '--stop-on-stdin-close']
+      : core === 'singbox' ? ['run', '-c', configPath, '-D', this.dir] : ['run', '-c', configPath];
+    // своё ядро останавливается закрытием stdin: в Windows так адаптер TUN успевает удалиться
+    const p = spawn(this.binPath(core), args, { env: this.env(), cwd: this.dir, windowsHide: true, stdio: [core === 'uni' ? 'pipe' : 'ignore', 'pipe', 'pipe'] });
     this.proc = p;
     this.running_core = core;
     const onData = (d) => {
@@ -204,7 +232,7 @@ export class CoreManager {
       this.proc = null; this.running_core = null;
       this.emit('core-exit', code);
     });
-    await new Promise((r) => setTimeout(r, core === 'singbox' ? 2500 : 1500));
+    await new Promise((r) => setTimeout(r, sbLike(core) ? 2500 : 1500));
     if (this.proc !== p) throw new Error(`${CORE_NAMES[core]} сразу завершился (код ${p.exitCode == null ? '?' : p.exitCode | 0}).\n${this.tail.slice(-8).join('\n')}`);
   }
 
@@ -213,9 +241,18 @@ export class CoreManager {
     if (!p) return;
     this.proc = null; this.running_core = null;
     await new Promise((resolve) => {
+      if (p.exitCode != null || p.signalCode != null) { resolve(); return; }
       p.once('exit', resolve);
-      p.kill();
-      setTimeout(resolve, 3000);
+      if (p.stdin && !p.stdin.destroyed) {
+        // своё ядро: просим закрыться само (снимет TUN), и только если не успело — убиваем
+        p.stdin.on('error', () => {});
+        p.stdin.end();
+        setTimeout(() => { try { p.kill(); } catch { /* уже закрыто */ } }, 4000);
+        setTimeout(resolve, 5000);
+      } else {
+        p.kill();
+        setTimeout(resolve, 3000);
+      }
     });
   }
 

@@ -197,12 +197,20 @@ async function start() {
       const r = win && !win.isDestroyed?.() ? await dialog.showOpenDialog(win, o) : await dialog.showOpenDialog(o);
       return r.canceled ? [] : r.filePaths;
     };
+    // иконка программы из её exe (аватарки в списках программ и папках)
+    hook.fileIcon = async (file) => {
+      try {
+        const img = await app.getFileIcon(String(file), { size: 'normal' });
+        return img && !img.isEmpty() ? img.toDataURL() : null;
+      } catch { return null; }
+    };
     // своя иконка окна и трея (Настройки → Оформление → Иконка приложения)
     hook.setIcons = ({ win: w, tray: t } = {}) => {
       const img = (d) => (typeof d === 'string' && d.startsWith('data:image/png') ? nativeImage.createFromDataURL(d) : null);
       custom = { win: img(w), tray: Object.fromEntries(Object.entries(t ?? {}).map(([k, v]) => [k, img(v)]).filter(([, v]) => v)) };
       if (custom.win && win && !win.isDestroyed?.()) win.setIcon(custom.win);
       refreshTray();
+      if (custom.win && process.platform === 'win32') updateShortcutIcons(custom.win).catch(() => {});
     };
     // сохранение файла родным окном Windows (экспорт настроек)
     hook.saveFile = async ({ name, text, title } = {}) => {
@@ -229,3 +237,44 @@ async function start() {
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else start();
+
+
+// Ярлыки UniConnect на рабочем столе и в меню «Пуск» получают выбранную в «Оформлении» иконку.
+// ICO собираем сами: внутри PNG 256, 48, 32 и 16 пикселей (Windows Vista+ понимает PNG внутри ICO).
+let shortcutIconDone = '';
+async function updateShortcutIcons(img) {
+  const fs = require('node:fs'); const crypto = require('node:crypto');
+  const sizes = [256, 48, 32, 16].map((n) => (n === 256 ? img : img.resize({ width: n, height: n, quality: 'best' })).toPNG());
+  const head = Buffer.alloc(6); head.writeUInt16LE(0, 0); head.writeUInt16LE(1, 2); head.writeUInt16LE(sizes.length, 4);
+  const dir = Buffer.alloc(16 * sizes.length);
+  let offset = 6 + dir.length;
+  sizes.forEach((png, i) => {
+    const n = [256, 48, 32, 16][i];
+    dir.writeUInt8(n === 256 ? 0 : n, i * 16); dir.writeUInt8(n === 256 ? 0 : n, i * 16 + 1);
+    dir.writeUInt16LE(1, i * 16 + 4); dir.writeUInt16LE(32, i * 16 + 6);
+    dir.writeUInt32LE(png.length, i * 16 + 8); dir.writeUInt32LE(offset, i * 16 + 12);
+    offset += png.length;
+  });
+  const ico = Buffer.concat([head, dir, ...sizes]);
+  const hash = crypto.createHash('sha1').update(ico).digest('hex').slice(0, 8);
+  if (hash === shortcutIconDone) return;
+  shortcutIconDone = hash;
+  const icoDir = path.join(app.getPath('userData'), 'icons');
+  fs.mkdirSync(icoDir, { recursive: true });
+  for (const f of fs.readdirSync(icoDir)) if (/^app-.*\.ico$/.test(f)) { try { fs.rmSync(path.join(icoDir, f)); } catch { /* занят */ } }
+  const icoPath = path.join(icoDir, `app-${hash}.ico`); // новое имя файла — иначе Проводник покажет старую иконку из кэша
+  fs.writeFileSync(icoPath, ico);
+  const ps = `
+$ico = '${icoPath.replace(/'/g, "''")}'
+$sh = New-Object -ComObject WScript.Shell
+$dirs = @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('CommonDesktopDirectory'), [Environment]::GetFolderPath('Programs'), [Environment]::GetFolderPath('CommonPrograms'))
+foreach ($d in $dirs) {
+  if (-not $d -or -not (Test-Path $d)) { continue }
+  Get-ChildItem -Path $d -Recurse -Filter *.lnk -ErrorAction SilentlyContinue | ForEach-Object {
+    try { $l = $sh.CreateShortcut($_.FullName); if ($l.TargetPath -like '*UniConnect.exe') { $l.IconLocation = "$ico,0"; $l.Save() } } catch {}
+  }
+}
+ie4uinit.exe -show 2>$null
+`;
+  await new Promise((resolve) => require('node:child_process').execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', ps], { windowsHide: true, timeout: 30000 }, () => resolve()));
+}

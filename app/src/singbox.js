@@ -1,8 +1,20 @@
 // Генератор конфига sing-box (формат 1.12+: типизированный DNS, endpoints, действия в правилах).
 import path from 'node:path';
 import { isIpEntry } from './profile.js';
-import { chainOf, isXhttp } from './cores.js';
-import { TAGS } from './xray.js';
+import { chainOf, xrayOnly } from './cores.js';
+import { clashProxyOf } from './clash.js';
+import { TAGS, buildOutbound as xrayOutbound, buildGroup as xrayGroup, hostsOf } from './xray.js';
+
+// программы удалённого доступа: идут мимо VPN, если включено «Удалённый доступ напрямую»
+export const REMOTE_EXES = ['mstsc.exe', 'msrdc.exe', 'AnyDesk.exe', 'TeamViewer.exe', 'TeamViewer_Service.exe', 'rustdesk.exe', 'parsecd.exe', 'pservice.exe', 'Radmin.exe', 'RServer3.exe', 'sunshine.exe', 'Moonlight.exe', 'vncviewer.exe', 'tvnviewer.exe', 'chrome_remote_desktop_host.exe', 'remoting_host.exe'];
+
+// sing-box knows only "xtls-rprx-vision". Xray client-side variants such as
+// "xtls-rprx-vision-udp443" only change what the client lets through (QUIC on
+// port 443); the server sees plain Vision, so they map to it here.
+export function sbFlow(flow) {
+  if (!flow) return undefined;
+  return /^xtls-rprx-vision/i.test(flow) ? 'xtls-rprx-vision' : flow;
+}
 
 const LEVELS = { debug: 'debug', info: 'info', warning: 'warn', error: 'error', none: 'panic' };
 const isIp = (h) => /^[0-9.]+$/.test(h) || h.includes(':');
@@ -11,7 +23,10 @@ const cidr = (e) => (e.includes('/') ? e : `${e}${e.includes(':') ? '/128' : '/3
 const safeName = (t) => t.replace(/[<>:"/\\|?*]/g, '_');
 
 // Откуда качать наборы правил (.srs). Первый, который ответит.
+// Первым — runetfreedom: те же категории, что в geosite.dat/geoip.dat для Xray, включая ru-blocked и ru-available-only-inside.
 export const RULESET_URLS = (kind, name) => [
+  `https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-${kind}/${kind}-${name}.srs`,
+  `https://cdn.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/sing-box/rule-set-${kind}/${kind}-${name}.srs`,
   `https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/${kind}/${name}.srs`,
   `https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/${kind}/${name}.srs`,
   `https://raw.githubusercontent.com/SagerNet/sing-${kind}/rule-set/${kind}-${name}.srs`,
@@ -37,14 +52,35 @@ function transportFrom(st) {
   }
 }
 
+// Своё ядро (uniconnect-core): то, что sing-box не умеет (XHTTP, «авто»-балансировщики из JSON-подписок),
+// идёт исходящим "type": "xray" — внутри работает Xray-core в том же процессе.
+function needsXray(server) { return !!xrayOnly(server) || !!server.group?.xray; }
+function xrayNode(server, tag, warnings, detour) {
+  if (detour) warnings.push(`«${server.name}»: сервер на Xray нельзя пустить через мост, мост пропущен.`);
+  if (server.group?.xray) {
+    const g = xrayGroup(server.group.xray, 'auto');
+    return { kind: 'outbound', obj: { type: 'xray', tag, outbounds: g.outbounds, balancer: g.balancer, ...g.watch } };
+  }
+  const ob = xrayOutbound(server, 'node', warnings);
+  if (!ob) return null;
+  return { kind: 'outbound', obj: { type: 'xray', tag, outbounds: [ob] } };
+}
+
 // → { kind: 'outbound' | 'endpoint', obj } или null
-export function buildSingboxNode(server, tag, warnings, detour) {
+export function buildSingboxNode(server, tag, warnings, detour, uni = false) {
+  // mihomo внутри своего ядра: AmneziaWG, Clash-подписки, Hysteria v1, SSR, AnyTLS, OpenVPN и т.д.
+  const cp = uni ? clashProxyOf(server) : null;
+  if (cp) {
+    if (detour) warnings.push(`«${server.name}»: ${server.protocol} пока нельзя пустить через мост, мост пропущен.`);
+    return { kind: 'outbound', obj: { type: 'clash', tag, proxy: { ...cp, name: tag } } };
+  }
+  if (uni && needsXray(server)) return xrayNode(server, tag, warnings, detour);
   const dial = { ...(detour ? { detour } : {}) };
   const base = { tag, server: server.address, server_port: server.port };
+  if (xrayOnly(server)) { warnings.push(`«${server.name}»: ${xrayOnly(server)} в sing-box не работает, нужен Xray.`); return null; }
   switch (server.protocol) {
     case 'vless':
-      if (isXhttp(server)) { warnings.push(`«${server.name}»: XHTTP в sing-box не работает, нужен Xray.`); return null; }
-      return { kind: 'outbound', obj: { type: 'vless', ...base, uuid: server.uuid, flow: server.flow || undefined, packet_encoding: 'xudp',
+      return { kind: 'outbound', obj: { type: 'vless', ...base, uuid: server.uuid, flow: sbFlow(server.flow), packet_encoding: 'xudp',
         tls: tlsFrom(server, server.stream), transport: transportFrom(server.stream), ...dial } };
     case 'vmess':
       return { kind: 'outbound', obj: { type: 'vmess', ...base, uuid: server.uuid, security: server.security || 'auto', alter_id: 0,
@@ -52,8 +88,21 @@ export function buildSingboxNode(server, tag, warnings, detour) {
     case 'trojan':
       return { kind: 'outbound', obj: { type: 'trojan', ...base, password: server.password,
         tls: tlsFrom(server, server.stream) ?? { enabled: true, server_name: server.address }, transport: transportFrom(server.stream), ...dial } };
-    case 'shadowsocks':
-      return { kind: 'outbound', obj: { type: 'shadowsocks', ...base, method: server.method, password: server.password, ...dial } };
+    case 'shadowsocks': {
+      const plugin = server.plugin?.name ? { plugin: server.plugin.name, plugin_opts: server.plugin.opts || undefined } : {};
+      if (server.plugin?.name && !['obfs-local', 'v2ray-plugin'].includes(server.plugin.name)) {
+        warnings.push(`«${server.name}»: плагин ${server.plugin.name} не поддерживается (есть obfs-local, v2ray-plugin и ShadowTLS).`);
+        return null;
+      }
+      if (server.shadowTls) {
+        // Shadowsocks внутри ShadowTLS: снаружи это обычное TLS-соединение с настоящим сайтом (host)
+        const st = server.shadowTls;
+        const stls = { type: 'shadowtls', ...base, tag: `${tag}-stls`, version: st.version || 3, password: st.version === 1 ? undefined : st.password,
+          tls: { enabled: true, server_name: st.host || server.address, insecure: st.insecure || undefined, utls: { enabled: true, fingerprint: st.fp || 'chrome' } }, ...dial };
+        return { kind: 'outbound', obj: { type: 'shadowsocks', tag, method: server.method, password: server.password, detour: stls.tag, ...plugin }, extra: [stls] };
+      }
+      return { kind: 'outbound', obj: { type: 'shadowsocks', ...base, method: server.method, password: server.password, ...plugin, ...dial } };
+    }
     case 'hysteria2':
       return { kind: 'outbound', obj: { type: 'hysteria2', ...base, password: server.password,
         obfs: server.obfs ? { type: server.obfs, password: server.obfsPassword } : undefined,
@@ -65,7 +114,7 @@ export function buildSingboxNode(server, tag, warnings, detour) {
         tls: { enabled: true, server_name: server.sni || server.address, insecure: server.insecure || undefined,
           alpn: (server.alpn || 'h3').split(',') }, ...dial } };
     case 'socks': // локальный Xray как «мост» для WireGuard: UDP идёт через SOCKS5
-      return { kind: 'outbound', obj: { type: 'socks', ...base, version: '5', ...dial } };
+      return { kind: 'outbound', obj: { type: 'socks', ...base, version: '5', username: server.username || undefined, password: server.password || undefined, ...dial } };
     case 'wireguard':
       return { kind: 'endpoint', obj: {
         type: 'wireguard', tag, address: server.localAddresses, private_key: server.privateKey, mtu: server.mtu || 1280,
@@ -79,15 +128,16 @@ export function buildSingboxNode(server, tag, warnings, detour) {
 }
 
 // Сервер + его мосты. Первый элемент — сам сервер (тег tag), дальше мосты tag-via1, tag-via2…
-function buildChain(server, tag, byId, warnings) {
+function buildChain(server, tag, byId, warnings, uni = false) {
   const chain = chainOf(server, byId);
   const outbounds = []; const endpoints = [];
   chain.forEach((srv, i) => {
     const t = i === 0 ? tag : `${tag}-via${i}`;
     const next = i + 1 < chain.length ? `${tag}-via${i + 1}` : undefined;
-    const node = buildSingboxNode(srv, t, warnings, next);
+    const node = buildSingboxNode(srv, t, warnings, next, uni);
     if (!node) throw new Error(`«${srv.name}» не получится запустить в sing-box.`);
     (node.kind === 'endpoint' ? endpoints : outbounds).push(node.obj);
+    if (node.extra) outbounds.push(...node.extra); // вспомогательные outbound'ы (ShadowTLS под Shadowsocks)
   });
   return { outbounds, endpoints };
 }
@@ -114,7 +164,7 @@ function dnsServer(d, tag, detour, warnings) {
   }
 }
 
-export function generateSingboxConfig({ profile, servers, selectedServerId, apps = [], settings = {}, ruleSetDir = 'rulesets', availableRuleSets = null, bindAddress = null }) {
+export function generateSingboxConfig({ profile, servers, selectedServerId, apps = [], settings = {}, ruleSetDir = 'rulesets', availableRuleSets = null, bindAddress = null, uni = false, serviceSets = [], tunnels = [] }) {
   const s = {
     mode: settings.mode ?? 'rules',
     tun: { enabled: true, name: 'tun_uniconnect', mtu: 1500, ...(settings.tun || {}) }, // свой адаптер, как tun_incy: виден в «Диспетчере задач»
@@ -180,10 +230,28 @@ export function generateSingboxConfig({ profile, servers, selectedServerId, apps
   // --- исходящие ---
   const outbounds = []; const endpoints = [];
   const addChain = (srv, tag) => {
-    const c = buildChain(srv, tag, byId, warnings);
+    const c = buildChain(srv, tag, byId, warnings, uni);
     outbounds.push(...c.outbounds); endpoints.push(...c.endpoints);
   };
-  addChain(selected, TAGS.proxy);
+  // Для веб-панели (zashboard, MetaCubeXD, Yacd): «proxy» — группа со всеми серверами, которые умеет sing-box.
+  // В панели их видно по именам, можно проверить задержку и переключиться; по умолчанию выбран сервер из UniConnect.
+  if (s.api && servers.length > 1) {
+    const used = new Set([...Object.values(TAGS), 'dns-boot', 'dns-local', 'dns-remote']);
+    const label = (x) => { const base = String(x.name || x.address || x.id).trim() || x.id; let t = base; for (let i = 2; used.has(t); i++) t = `${base} (${i})`; used.add(t); return t; };
+    const selTag = label(selected);
+    addChain(selected, selTag);
+    const members = [selTag];
+    for (const x of servers) {
+      if (x.id === selected.id || x.id === 'hybrid-hop' || members.length >= 200) continue;
+      let c;
+      try { c = buildChain(x, `tmp-${x.id}`, byId, [], uni); } catch { continue; } // сервер не для sing-box (XHTTP, «авто» и т. п.)
+      const t = label(x);
+      const rename = (o) => ({ ...o, tag: o.tag.replace(`tmp-${x.id}`, t), ...(o.detour ? { detour: o.detour.replace(`tmp-${x.id}`, t) } : {}) });
+      outbounds.push(...c.outbounds.map(rename)); endpoints.push(...c.endpoints.map(rename));
+      members.push(t);
+    }
+    outbounds.push({ type: 'selector', tag: TAGS.proxy, outbounds: members, default: selTag, interrupt_exist_connections: true });
+  } else addChain(selected, TAGS.proxy);
   outbounds.push({ type: 'direct', tag: TAGS.direct });
 
   const bindingRules = [];
@@ -199,6 +267,7 @@ export function generateSingboxConfig({ profile, servers, selectedServerId, apps
 
   // --- входящие ---
   const v4only = s.ipType === 'ipv4';
+  const ipStrategy = { ipv4: 'ipv4_only', prefer4: 'prefer_ipv4', prefer6: 'prefer_ipv6', ipv6: 'prefer_ipv6' }[s.ipType];
   const inbounds = [];
   if (s.tun.enabled) {
     const exclude = [...profile.excludedRoutes.filter(isIpEntry).map(cidr), ...s.excludeAddresses];
@@ -208,6 +277,13 @@ export function generateSingboxConfig({ profile, servers, selectedServerId, apps
       auto_route: true, strict_route: true, stack: 'mixed',
       route_exclude_address: exclude.length ? exclude : undefined,
     });
+    // Дополнительные туннели: свой адаптер на каждый сервер (виден в «Диспетчере задач»).
+    // Маршрут по умолчанию у них не меняется: в такой туннель идут программы, привязанные к его адаптеру или IP
+    // (например, «Сетевой интерфейс» в qBittorrent). Всё, что вошло в туннель, уходит только на его сервер.
+    tunnels.forEach((t, i) => inbounds.push({
+      type: 'tun', tag: `tun-x${i + 1}`, ...(t.name ? { interface_name: t.name } : {}), mtu: s.tun.mtu,
+      address: [t.address], auto_route: false, stack: 'mixed',
+    }));
   }
   if (s.systemProxy.enabled) {
     inbounds.push(
@@ -225,6 +301,16 @@ export function generateSingboxConfig({ profile, servers, selectedServerId, apps
     { ip_is_private: true, outbound: TAGS.direct },
   ];
   if (s.probe) rules.unshift({ inbound: ['in-probe'], outbound: TAGS.proxy });
+  // трафик из дополнительного туннеля — только на его сервер, без правил профиля
+  if (s.tun.enabled) tunnels.forEach((t, i) => {
+    const srv = byId.get(t.serverId);
+    if (!srv) { warnings.push(`Туннель «${t.label ?? t.name}»: сервер не найден, туннель идёт через основной.`); rules.splice(rules.findIndex((r) => r.action === 'hijack-dns') + 1, 0, { inbound: [`tun-x${i + 1}`], outbound: TAGS.proxy }); return; }
+    let tag = srv.id === selected.id ? TAGS.proxy : `srv-${srv.id}`;
+    if (tag !== TAGS.proxy && ![...outbounds, ...endpoints].some((o) => o.tag === tag)) {
+      try { addChain(srv, tag); } catch (e) { warnings.push(`Туннель «${t.label ?? t.name}»: сервер «${srv.name}» не запускается (${e.message}).`); tag = TAGS.proxy; }
+    }
+    rules.splice(rules.findIndex((r) => r.action === 'hijack-dns') + 1, 0, { inbound: [`tun-x${i + 1}`], outbound: tag }); // сразу после снифинга и DNS
+  });
   const excl = profile.excludedRoutes.filter(isIpEntry).map(cidr);
   if (excl.length) rules.push({ ip_cidr: excl, outbound: TAGS.direct });
 
@@ -247,17 +333,48 @@ export function generateSingboxConfig({ profile, servers, selectedServerId, apps
     else if (a.mode === 'vpn') put(by.vpn, tagOfApp(a), a.exe);
     else if (a.mode === 'proxy') put(by.proxy, tagOfApp(a), a.exe);
   }
-  if (by.direct.length) rules.push({ process_name: by.direct, outbound: TAGS.direct });
-  for (const [tag, exes] of by.vpn) rules.push({ process_name: exes, outbound: tag });
+  // без учёта регистра: «discord.exe» в списке ловит и «Discord.exe» на диске
+  const procs = (exes) => ({ process_path_regex: [`(?i)(^|[\\\\/])(${[...new Set(exes.map((e) => e.toLowerCase()))].map((e) => e.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})$`] });
+  if (by.direct.length) rules.push({ ...procs(by.direct), outbound: TAGS.direct });
+  for (const [tag, exes] of by.vpn) rules.push({ ...procs(exes), outbound: tag });
   const proxyAll = [];
-  for (const [tag, exes] of by.proxy) { rules.push({ inbound: [TAGS.socks, TAGS.http], process_name: exes, outbound: tag }); proxyAll.push(...exes); }
-  if (proxyAll.length) rules.push({ inbound: [TAGS.tun], process_name: proxyAll, outbound: TAGS.direct });
+  for (const [tag, exes] of by.proxy) { rules.push({ inbound: [TAGS.socks, TAGS.http], ...procs(exes), outbound: tag }); proxyAll.push(...exes); }
+  if (proxyAll.length) rules.push({ inbound: [TAGS.tun], ...procs(proxyAll), outbound: TAGS.direct });
+  // наборы по сервисам (нейросети, игры, страны…): важнее профиля, но после правил программ
+  const setTarget = (t) => {
+    if (t === 'block') return { action: 'reject' };
+    if (t === 'direct') return { outbound: TAGS.direct };
+    if (t === 'proxy') return { outbound: TAGS.proxy };
+    const srv = byId.get(t);
+    if (!srv) return null;
+    if (srv.id === selected.id) return { outbound: TAGS.proxy };
+    const tag = `srv-${srv.id}`;
+    if (![...outbounds, ...endpoints].some((o) => o.tag === tag)) {
+      try { addChain(srv, tag); } catch (e) { warnings.push(`Набор: сервер «${srv.name}» не запускается (${e.message}), использован общий.`); return { outbound: TAGS.proxy }; }
+    }
+    return { outbound: tag };
+  };
+  const setIpRules = [], directSetCls = [];
+  for (const set of serviceSets) {
+    const to = setTarget(set.target);
+    if (!to) { warnings.push(`Набор «${set.name}»: сервер не найден, набор пропущен.`); continue; }
+    const c = classify(set.match);
+    if (set.target === 'direct') directSetCls.push(c);
+    rules.push(...domainRules(c, to));
+    setIpRules.push(...ipRules(c, to));
+  }
+  if (setIpRules.length) rules.push({ action: 'resolve', strategy: ipStrategy }, ...setIpRules);
   // домены и адреса Zapret: мимо туннеля в любом режиме
   const forced = classify([...s.forceDirect.domains.map((d) => (/^(domain|full|regexp|keyword|geosite):/i.test(d) ? d : `domain:${d}`)), ...s.forceDirect.ips.filter(isIpEntry)]);
   rules.push(...domainRules(forced, { outbound: TAGS.direct }), ...ipRules(forced, { outbound: TAGS.direct }));
+  // удалённый доступ: SSH, RDP, VNC и программы удалённого рабочего стола — напрямую, без лагов VPN
+  if (settings.remoteDirect) {
+    rules.push({ network: 'tcp', port: [22, 3389, 5900, 5938, 7070], outbound: TAGS.direct });
+    rules.push({ ...procs(REMOTE_EXES), outbound: TAGS.direct });
+  }
   if (s.bypassMesh) {
     rules.push({ ip_cidr: ['224.0.0.0/4', '255.255.255.255/32', 'ff00::/8', 'fe80::/10', '169.254.0.0/16', '100.64.0.0/10', 'fd7a:115c:a1e0::/48', '26.0.0.0/8', '25.0.0.0/8'], outbound: TAGS.direct });
-    rules.push({ network: 'udp', port: [3478, 41641], outbound: TAGS.direct });
+    rules.push({ network: 'udp', port: [41641], outbound: TAGS.direct }); // Tailscale; STUN (3478) не трогаем — иначе рвётся голос в играх
   }
 
   const groups = { block: { action: 'reject' }, direct: { outbound: TAGS.direct }, proxy: { outbound: TAGS.proxy } };
@@ -270,7 +387,7 @@ export function generateSingboxConfig({ profile, servers, selectedServerId, apps
     const ipPart = profile.routeOrder.flatMap((g) => (groups[g] ? ipRules(cls[g], groups[g]) : []));
     const ipBindings = bindingRules.filter((r) => r.ip_cidr || r.ip_is_private || (r.rule_set?.[0] ?? '').startsWith('geoip-'));
     if (ipPart.length || ipBindings.length) {
-      rules.push({ action: 'resolve', strategy: v4only ? 'ipv4_only' : undefined });
+      rules.push({ action: 'resolve', strategy: ipStrategy });
       rules.push(...ipBindings, ...ipPart);
     }
   }
@@ -283,18 +400,25 @@ export function generateSingboxConfig({ profile, servers, selectedServerId, apps
     { type: 'local', tag: 'dns-boot' },
   ];
   const dnsRules = [];
+  // Адреса самих серверов — всегда напрямую: встроенный Xray и mihomo спрашивают их у системы, запрос приходит в TUN,
+  // и через VPN его не разрешить (VPN ещё ждёт этот адрес)
+  if (uni) {
+    const hosts = [...new Set(servers.flatMap((x) => [x.address, ...(x.group?.xray ? hostsOf(x.group.xray.outbounds) : [])]).filter((h) => h && !isIp(bare(h))))];
+    if (hosts.length) dnsRules.push({ domain: hosts, server: 'dns-local' });
+  }
   const hostEntries = Object.entries(profile.dnsHosts ?? {});
   if (hostEntries.length) {
     dnsServers.push({ type: 'hosts', tag: 'dns-hosts', predefined: Object.fromEntries(hostEntries.map(([k, v]) => [k, Array.isArray(v) ? v : [v]])) });
     dnsRules.push({ domain: hostEntries.map(([k]) => k), server: 'dns-hosts' });
   }
   if (s.mode === 'rules') dnsRules.push(...domainRules(cls.direct, { server: 'dns-local' }));
+  for (const c of directSetCls) dnsRules.push(...domainRules(c, { server: 'dns-local' })); // «напрямую» из наборов — и DNS свой, без VPN
   if (profile.fakeDns) warnings.push('FakeDNS в sing-box пока не поддерживается, он отключён. Для FakeDNS выберите ядро Xray.');
 
   const ruleSetDefs = [...ruleSets.values()].map((r) => ({ tag: r.tag, type: 'local', format: 'binary', path: path.join(ruleSetDir, r.file) }));
   const config = {
     log: { level: LEVELS[s.logLevel] ?? 'warn', timestamp: true }, // цвета убирает coremgr (поля disable_color у sing-box нет)
-    dns: { servers: dnsServers, rules: dnsRules, final: 'dns-remote', strategy: v4only ? 'ipv4_only' : undefined },
+    dns: { servers: dnsServers, rules: dnsRules, final: 'dns-remote', strategy: ipStrategy },
     inbounds, outbounds, ...(endpoints.length ? { endpoints } : {}),
     route: { rules, rule_set: ruleSetDefs.length ? ruleSetDefs : undefined, final: finalTag, auto_detect_interface: true, default_domain_resolver: 'dns-boot', ...(s.api ? { find_process: true } : {}) },
     ...(s.api ? { experimental: { clash_api: { external_controller: `127.0.0.1:${s.api.port}`, secret: s.api.secret, ...(s.api.ui ? { external_ui: s.api.ui } : {}) } } } : {}),

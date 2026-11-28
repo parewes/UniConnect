@@ -664,7 +664,24 @@ const I18N = {
 "Ядра и гео-базы останутся, заново скачивать не придётся": "Cores and geo databases stay, no need to download them again",
 "Сбросить всё": "Reset everything",
 "Сбрасываю…": "Resetting…",
-"UniConnect сброшен": "UniConnect has been reset"
+"UniConnect сброшен": "UniConnect has been reset",
+"АВТО": "AUTO",
+"Кто держит TUN": "Who runs TUN",
+"sing-box: надёжнее для игр и голоса (UDP). Серверы, которые умеет только Xray (XHTTP, «авто»), работают за ним локальным мостом": "sing-box: more reliable for games and voice (UDP). Servers only Xray supports (XHTTP, “auto”) run behind it as a local bridge",
+"Xray: TUN прямо в Xray. Попробуйте, если с sing-box что-то не работает": "Xray: TUN inside Xray itself. Try it if something does not work with sing-box",
+"Трафик Tailscale, Radmin VPN, Hamachi и мультикаст всегда идёт мимо VPN, чтобы они не ломались": "Tailscale, Radmin VPN, Hamachi and multicast traffic always bypasses the VPN so they keep working",
+"Обновления": "Updates",
+"Проверять обновления при запуске": "Check for updates on start",
+"Все версии на GitHub": "All versions on GitHub",
+"Стоит последняя версия": "You have the latest version",
+"Новая версия проверяется на GitHub при каждом запуске": "A new version is checked on GitHub at every start",
+"Что нового": "What’s new",
+"Подробнее": "Details",
+"папка": "folder",
+"Отдельные программы": "Individual programs",
+"Подписки и серверы": "Subscriptions and servers",
+"Нажмите «Обновить»: программа скачает установщик, обновится и откроется снова. Серверы и настройки сохранятся.": "Press “Update”: the app downloads the installer, updates itself and opens again. Servers and settings are kept.",
+"Откроется страница релиза: скачайте файл для своей системы.": "The release page opens: download the file for your system."
 },
 "uk": {
 "Вручную": "Вручну",
@@ -876,7 +893,12 @@ const I18N = {
 "Ядра и гео-базы останутся, заново скачивать не придётся": "Ядра й геобази залишаться, завантажувати знову не доведеться",
 "Сбросить всё": "Скинути все",
 "Сбрасываю…": "Скидаю…",
-"UniConnect сброшен": "UniConnect скинуто"
+"UniConnect сброшен": "UniConnect скинуто",
+"АВТО": "АВТО",
+"Кто держит TUN": "Хто тримає TUN",
+"sing-box: надёжнее для игр и голоса (UDP). Серверы, которые умеет только Xray (XHTTP, «авто»), работают за ним локальным мостом": "sing-box: надійніше для ігор і голосу (UDP). Сервери, які вміє лише Xray (XHTTP, «авто»), працюють за ним локальним мостом",
+"Xray: TUN прямо в Xray. Попробуйте, если с sing-box что-то не работает": "Xray: TUN прямо в Xray. Спробуйте, якщо з sing-box щось не працює",
+"Трафик Tailscale, Radmin VPN, Hamachi и мультикаст всегда идёт мимо VPN, чтобы они не ломались": "Трафік Tailscale, Radmin VPN, Hamachi і мультикаст завжди йде повз VPN, щоб вони не ламалися"
 },
 "pl": {
 "Вручную": "Ręcznie",
@@ -1088,7 +1110,12 @@ const I18N = {
 "Ядра и гео-базы останутся, заново скачивать не придётся": "Rdzenie i bazy geo zostaną, nie trzeba pobierać ich ponownie",
 "Сбросить всё": "Zresetuj wszystko",
 "Сбрасываю…": "Resetuję…",
-"UniConnect сброшен": "UniConnect zresetowany"
+"UniConnect сброшен": "UniConnect zresetowany",
+"АВТО": "AUTO",
+"Кто держит TUN": "Kto obsługuje TUN",
+"sing-box: надёжнее для игр и голоса (UDP). Серверы, которые умеет только Xray (XHTTP, «авто»), работают за ним локальным мостом": "sing-box: pewniejszy dla gier i głosu (UDP). Serwery obsługiwane tylko przez Xray (XHTTP, „auto”) działają za nim jako lokalny most",
+"Xray: TUN прямо в Xray. Попробуйте, если с sing-box что-то не работает": "Xray: TUN w samym Xray. Spróbuj, jeśli coś nie działa z sing-box",
+"Трафик Tailscale, Radmin VPN, Hamachi и мультикаст всегда идёт мимо VPN, чтобы они не ломались": "Ruch Tailscale, Radmin VPN, Hamachi i multicast zawsze omija VPN, żeby działały"
 },
 "de": {
 "Вручную": "Manuell",
@@ -1300,7 +1327,12 @@ const I18N = {
 "Ядра и гео-базы останутся, заново скачивать не придётся": "Kerne und Geo-Datenbanken bleiben erhalten, kein erneuter Download nötig",
 "Сбросить всё": "Alles zurücksetzen",
 "Сбрасываю…": "Setze zurück…",
-"UniConnect сброшен": "UniConnect wurde zurückgesetzt"
+"UniConnect сброшен": "UniConnect wurde zurückgesetzt",
+"АВТО": "AUTO",
+"Кто держит TUN": "Wer betreibt TUN",
+"sing-box: надёжнее для игр и голоса (UDP). Серверы, которые умеет только Xray (XHTTP, «авто»), работают за ним локальным мостом": "sing-box: zuverlässiger für Spiele und Sprache (UDP). Server, die nur Xray kann (XHTTP, „Auto“), laufen dahinter als lokale Brücke",
+"Xray: TUN прямо в Xray. Попробуйте, если с sing-box что-то не работает": "Xray: TUN direkt in Xray. Probieren Sie es, wenn mit sing-box etwas nicht geht",
+"Трафик Tailscale, Radmin VPN, Hamachi и мультикаст всегда идёт мимо VPN, чтобы они не ломались": "Tailscale-, Radmin-VPN-, Hamachi- und Multicast-Verkehr umgeht immer das VPN, damit sie funktionieren"
 },
 "es": {
 "Вручную": "Manual",
@@ -1512,7 +1544,12 @@ const I18N = {
 "Ядра и гео-базы останутся, заново скачивать не придётся": "Los núcleos y bases geo se conservan, no hará falta descargarlos",
 "Сбросить всё": "Restablecer todo",
 "Сбрасываю…": "Restableciendo…",
-"UniConnect сброшен": "UniConnect restablecido"
+"UniConnect сброшен": "UniConnect restablecido",
+"АВТО": "AUTO",
+"Кто держит TUN": "Quién gestiona TUN",
+"sing-box: надёжнее для игр и голоса (UDP). Серверы, которые умеет только Xray (XHTTP, «авто»), работают за ним локальным мостом": "sing-box: más fiable para juegos y voz (UDP). Los servidores que solo admite Xray (XHTTP, «auto») funcionan detrás como puente local",
+"Xray: TUN прямо в Xray. Попробуйте, если с sing-box что-то не работает": "Xray: TUN dentro de Xray. Pruébalo si algo no funciona con sing-box",
+"Трафик Tailscale, Radmin VPN, Hamachi и мультикаст всегда идёт мимо VPN, чтобы они не ломались": "El tráfico de Tailscale, Radmin VPN, Hamachi y multicast siempre evita la VPN para que funcionen"
 },
 "tr": {
 "Вручную": "Elle",
@@ -1724,7 +1761,12 @@ const I18N = {
 "Ядра и гео-базы останутся, заново скачивать не придётся": "Çekirdekler ve coğrafi veritabanları kalır, yeniden indirmeye gerek yok",
 "Сбросить всё": "Her şeyi sıfırla",
 "Сбрасываю…": "Sıfırlanıyor…",
-"UniConnect сброшен": "UniConnect sıfırlandı"
+"UniConnect сброшен": "UniConnect sıfırlandı",
+"АВТО": "OTO",
+"Кто держит TUN": "TUN’u kim yönetir",
+"sing-box: надёжнее для игр и голоса (UDP). Серверы, которые умеет только Xray (XHTTP, «авто»), работают за ним локальным мостом": "sing-box: oyunlar ve sesli sohbet (UDP) için daha güvenilir. Yalnızca Xray’in desteklediği sunucular (XHTTP, “oto”) arkasında yerel köprü olarak çalışır",
+"Xray: TUN прямо в Xray. Попробуйте, если с sing-box что-то не работает": "Xray: TUN doğrudan Xray’de. sing-box ile bir şey çalışmazsa deneyin",
+"Трафик Tailscale, Radmin VPN, Hamachi и мультикаст всегда идёт мимо VPN, чтобы они не ломались": "Tailscale, Radmin VPN, Hamachi ve multicast trafiği bozulmasınlar diye her zaman VPN dışından gider"
 },
 "zh": {
 "Вручную": "手动",
@@ -1936,6 +1978,11 @@ const I18N = {
 "Ядра и гео-базы останутся, заново скачивать не придётся": "内核和地理数据库保留，无需重新下载",
 "Сбросить всё": "全部重置",
 "Сбрасываю…": "正在重置…",
-"UniConnect сброшен": "UniConnect 已重置"
+"UniConnect сброшен": "UniConnect 已重置",
+"АВТО": "自动",
+"Кто держит TUN": "由谁运行 TUN",
+"sing-box: надёжнее для игр и голоса (UDP). Серверы, которые умеет только Xray (XHTTP, «авто»), работают за ним локальным мостом": "sing-box：游戏和语音（UDP）更稳定。只有 Xray 支持的服务器（XHTTP、“自动”）作为本地桥接在其后运行",
+"Xray: TUN прямо в Xray. Попробуйте, если с sing-box что-то не работает": "Xray：直接在 Xray 中运行 TUN。如果 sing-box 有问题可以试试",
+"Трафик Tailscale, Radmin VPN, Hamachi и мультикаст всегда идёт мимо VPN, чтобы они не ломались": "Tailscale、Radmin VPN、Hamachi 和组播流量始终绕过 VPN，以免它们失效"
 }
 };

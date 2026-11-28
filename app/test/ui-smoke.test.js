@@ -164,7 +164,7 @@ test('Zapret: сервисы, свои программы, файл и вруч�
   assert.ok(b.state.zapret.custom.some((c) => c.exe === 'bar.exe'), 'bar.exe добавлена из диалога');
 
   // установленная игра из каталога включается переключателем
-  const cs = all(main, (n) => hasCls(n, 'pitem') && n.textContent.includes('Counter-Strike 2'))[0];
+  const cs = all(main, (n) => hasCls(n, 'pitem') && !hasCls(n, 'pfolder') && n.textContent.includes('Counter-Strike 2'))[0];
   assert.ok(cs, 'установленная игра видна в списке');
   const csw = all(cs, (n) => n.tag === 'input' && n.attrs.type === 'checkbox').pop();
   csw.checked = true; fire(csw, 'change');
@@ -203,7 +203,7 @@ test('Приложения: каталог установленных, режи�
   t.setPage('apps'); t.draw();
   await tick();
   assert.match(main.textContent, /Counter-Strike 2/);
-  const cs = all(main, (n) => hasCls(n, 'pitem') && n.textContent.includes('Counter-Strike 2'))[0];
+  const cs = all(main, (n) => hasCls(n, 'pitem') && !hasCls(n, 'pfolder') && n.textContent.includes('Counter-Strike 2'))[0];
   fire(button(cs, 'Напрямую', true), 'click');
   await tick();
   assert.ok(b.state.apps.some((a) => a.exe === 'cs2.exe' && a.mode === 'direct'));
@@ -277,6 +277,25 @@ test('Мосты и WARP: переключатель и режим WARP', async 
   fire(button(main, 'Только WARP', true), 'click');
   await tick();
   assert.ok(calls.some((c) => c[0] === 'setWarp' && c[2] === 'solo'));
+});
+
+test('папки: Valorant со всем Riot и Vanguard одним щелчком — в «Приложениях» и в Zapret', async () => {
+  const { t, b, main } = await boot();
+  t.setPage('apps'); t.draw();
+  const folder = () => all(main, (n) => hasCls(n, 'pfolder') && n.textContent.includes('Valorant + Riot Client'))[0];
+  assert.ok(folder(), 'папка Valorant есть');
+  fire(button(folder(), 'Напрямую', true), 'click'); await tick(80);
+  const modes = new Map(b.state.apps.map((a) => [a.exe, a.mode]));
+  for (const exe of ['VALORANT.exe', 'VALORANT-Win64-Shipping.exe', 'RiotClientServices.exe', 'vgc.exe']) assert.equal(modes.get(exe), 'direct', exe);
+  t.draw();
+  assert.ok(hasCls(button(folder(), 'Напрямую', true), 'on'), 'режим папки виден');
+  fire(button(folder(), 'По правилам', true), 'click'); await tick(80);
+  assert.ok(!b.state.apps.some((a) => a.exe === 'vgc.exe'), 'и снимается одним щелчком');
+  t.setPage('zapret'); t.draw();
+  const rf = all(main, (n) => hasCls(n, 'pfolder') && n.textContent.includes('Roblox'))[0];
+  const box = checkbox(rf); box.checked = true; fire(box, 'change'); await tick(80);
+  const ex = b.state.zapret.custom.map((c) => c.exe);
+  for (const exe of ['RobloxPlayerBeta.exe', 'RobloxStudioBeta.exe', 'RobloxCrashHandler.exe']) assert.ok(ex.includes(exe), exe);
 });
 
 test('WARP: при выключенном WARP режим «Выкл», им же WARP и выключается', async () => {
@@ -354,4 +373,80 @@ test('Настройки: экспорт всех настроек в файл �
   assert.ok(file, 'поле выбора файла');
   await t.importAll(saved[0].text); await tick(80);
   assert.equal(b.state.settings.tun, data.settings.tun, 'настройка вернулась из файла');
+});
+
+test('вид главной настраивается только в Настройках: раскладка и блоки', async () => {
+  const { t, ctx, main } = await boot();
+  const mem = {};
+  ctx.localStorage = { getItem: (k) => mem[k] ?? null, setItem: (k, v) => { mem[k] = String(v); }, removeItem: (k) => { delete mem[k]; } };
+  t.setPage('home'); t.draw();
+  assert.ok(all(main, (n) => hasCls(n, 'home-grid')).length, 'по умолчанию — как было, две колонки');
+  assert.equal(all(main, (n) => n.tag === 'button' && /Вид главной/.test(n.attrs?.title ?? '')).length, 0, 'на главной кнопки правки нет');
+  t.setPage('settings'); t.draw();
+  fire(button(main, 'Одна колонка'), 'click'); await tick();
+  assert.equal(JSON.parse(mem.homeLayout).mode, 'one');
+  const card = all(main, (n) => hasCls(n, 'card') && n.textContent.startsWith('Главный экран'))[0];
+  const inputs = all(card, (n) => n.tag === 'input');
+  const last = inputs[inputs.length - 1]; last.checked = false;
+  fire(last, 'change'); await tick();
+  assert.deepEqual(JSON.parse(mem.homeLayout).hidden, ['log']);
+  t.setPage('home'); t.draw();
+  assert.ok(all(main, (n) => hasCls(n, 'home-one')).length, 'главная — одна колонка');
+});
+
+test('проверка пинга: кружок в кнопке подписки и у ещё не проверенных серверов, как в INCY', async () => {
+  const { t, main, handlers } = await boot();
+  t.setPage('home'); t.draw();
+  const ids = t.S.servers.map((x) => x.id);
+  for (const h of handlers) h('pingState', { scope: 'all', done: 1, total: ids.length, pending: ids.slice(1) });
+  await tick(); t.draw();
+  const rings = all(main, (n) => hasCls(n, 'ring'));
+  assert.ok(rings.length >= 1 + ids.length - 1, `кружков: ${rings.length}`);
+  for (const h of handlers) h('pingState', null);
+  await tick(); t.draw();
+  assert.equal(all(main, (n) => hasCls(n, 'ring')).length, 0, 'после проверки кружков нет');
+});
+
+test('папка в «Приложениях»: после «VPN (TUN)» появляется выбор сервера для всей папки', async () => {
+  const { b, t, main } = await boot();
+  t.setPage('apps'); t.draw(); await tick();
+  const folderRow = () => all(main, (n) => hasCls(n, 'pfolder') && n.textContent.includes('Discord'))[0];
+  fire(all(folderRow(), (n) => n.tag === 'button' && n.textContent.trim() === 'VPN (TUN)')[0], 'click');
+  await tick(80); t.draw(); await tick();
+  const sel = all(folderRow(), (n) => n.tag === 'select' && hasCls(n, 'appsrv'))[0];
+  assert.ok(sel, 'есть выбор сервера у папки');
+  sel.value = b.state.servers[0].id;
+  fire(sel, 'change');
+  await tick(80);
+  const discord = b.state.apps.filter((a) => /discord/i.test(a.exe));
+  assert.ok(discord.length > 1 && discord.every((a) => a.mode === 'vpn' && a.server === b.state.servers[0].id), 'всем процессам папки задан сервер');
+});
+
+test('маршрутизация → «Наборы»: Claude через конкретный сервер одним выбором', async () => {
+  const { b, t, main } = await boot();
+  t.setPage('routing'); t.draw(); await tick();
+  fire(button(main, '🧩 Наборы'), 'click'); await tick();
+  const tile = all(main, (n) => hasCls(n, 'set-tile') && n.textContent.includes('Claude'))[0];
+  assert.ok(tile, 'есть карточка Claude');
+  const sel = all(tile, (n) => n.tag === 'select')[0];
+  sel.value = b.state.servers[0].id;
+  fire(sel, 'change');
+  await tick(80);
+  assert.equal(b.state.settings.serviceSets.claude, b.state.servers[0].id);
+  fire(button(main, '⚙️ Профили и списки'), 'click'); await tick();
+  assert.ok(main.textContent.includes('Профили'), 'переключение вкладок работает');
+});
+
+test('мастер первого запуска: страна → шаблоны → готово, правила и профиль применяются', async () => {
+  const { b, t, main } = await boot();
+  t.setPage('welcome'); t.draw();
+  fire(button(main, 'Согласен'), 'click'); await tick();
+  fire(all(main, (n) => hasCls(n, 'wiz-opt') && n.textContent.includes('Польша'))[0], 'click'); await tick();
+  fire(button(main, 'Дальше'), 'click'); await tick();
+  fire(button(main, 'Дальше'), 'click'); await tick();
+  fire(button(main, 'Пропустить'), 'click'); await tick(150);
+  assert.equal(b.state.settings.onboarded, true);
+  assert.equal(b.state.settings.country, 'pl');
+  assert.equal(b.state.settings.serviceSets.ads, 'block');
+  assert.equal(b.state.settings.serviceSets['ai-all'], 'proxy');
 });

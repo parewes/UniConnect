@@ -24,9 +24,57 @@ async function loadCatalog(force = false) {
     CAT.running = Array.isArray(run) ? run : (CAT.running ?? []);
     CAT.at = Date.now();
   } finally { CAT.loading = false; render(); }
+  loadIcons();
 }
 
+// настоящие иконки из exe (в окне UniConnect); без них остаются цветные буквы
+async function loadIcons() {
+  const paths = [...new Set([...(CAT.installed ?? []), ...(CAT.running ?? [])].map((x) => x?.path).filter(Boolean))]
+    .filter((p) => !(p in (CAT.icons ?? {})));
+  if (!paths.length) return;
+  const got = await call('appIcons', paths).catch(() => null);
+  if (!got || typeof got !== 'object') return;
+  CAT.icons = { ...(CAT.icons ?? {}), ...Object.fromEntries(paths.map((p) => [p, got[p] ?? null])) };
+  if (Object.keys(got).length) render();
+}
+// путь к exe по имени процесса: из установленных или запущенных программ
+function pathOf(exe) {
+  const k = exeKey(exe);
+  return [...(CAT.installed ?? []), ...(CAT.running ?? [])].find((x) => exeKey(x?.exe) === k && x.path)?.path ?? '';
+}
+const iconOf = (path) => (path && CAT.icons?.[path]) || null;
+
 const exeKey = (s) => String(s ?? '').toLowerCase();
+
+/* Папки: игра и всё, что ходит в сеть вместе с ней (лаунчер, античит, голос, помощники).
+   Один переключатель — сразу для всех процессов, искать их по одному не нужно. */
+const APP_FOLDERS = [
+  { id: 'valorant', name: 'Valorant + Riot Client', kind: 'game', hint: 'Игра, Riot Client, античит Vanguard; голосовой чат Vivox идёт из самой игры',
+    exes: ['VALORANT.exe', 'VALORANT-Win64-Shipping.exe', 'Live.exe', 'RiotClientServices.exe', 'Riot Client.exe', 'RiotClientUx.exe', 'RiotClientUxRender.exe', 'RiotClientCrashHandler.exe', 'vgc.exe', 'vgtray.exe'] },
+  { id: 'lol', name: 'League of Legends', kind: 'game', hint: 'Клиент, игра и Riot Client',
+    exes: ['LeagueClient.exe', 'LeagueClientUx.exe', 'LeagueClientUxRender.exe', 'League of Legends.exe', 'RiotClientServices.exe', 'RiotClientUx.exe', 'RiotClientCrashHandler.exe'] },
+  { id: 'cs2', name: 'Counter-Strike 2', kind: 'game', hint: 'Игра и старый CS:GO', exes: ['cs2.exe', 'csgo.exe'] },
+  { id: 'faceit', name: 'FACEIT', kind: 'game', hint: 'Клиент FACEIT и античит', exes: ['FACEIT.exe', 'faceitclient.exe', 'FaceitService.exe'] },
+  { id: 'roblox', name: 'Roblox', kind: 'game', hint: 'Игра, лаунчер, Roblox Studio и обработчик сбоев (голос и чат идут из самой игры)',
+    exes: ['RobloxPlayerBeta.exe', 'RobloxPlayerLauncher.exe', 'RobloxPlayerInstaller.exe', 'RobloxStudioBeta.exe', 'RobloxStudioLauncherBeta.exe', 'RobloxStudioInstaller.exe', 'RobloxCrashHandler.exe'] },
+  { id: 'fortnite', name: 'Fortnite', kind: 'game', hint: 'Игра и лаунчер',
+    exes: ['FortniteLauncher.exe', 'FortniteClient-Win64-Shipping.exe', 'FortniteClient-Win64-Shipping_EAC_EOS.exe', 'FortniteClient-Win64-Shipping_BE.exe'] },
+  { id: 'tarkov', name: 'Escape from Tarkov', kind: 'game', hint: 'Игра и лаунчер BSG', exes: ['BsgLauncher.exe', 'EscapeFromTarkov.exe'] },
+  { id: 'steam', name: 'Steam', kind: 'game', hint: 'Клиент, встроенный браузер и служба', exes: ['steam.exe', 'steamwebhelper.exe', 'steamservice.exe'] },
+  { id: 'epic', name: 'Epic Games', kind: 'game', hint: 'Лаунчер и онлайн-сервисы Epic', exes: ['EpicGamesLauncher.exe', 'EpicWebHelper.exe', 'EpicOnlineServicesHost.exe'] },
+  { id: 'battlenet', name: 'Battle.net', kind: 'game', hint: 'Клиент Blizzard и агент обновлений', exes: ['Battle.net.exe', 'Agent.exe', 'BlizzardError.exe'] },
+  { id: 'discord', name: 'Discord', kind: 'app', hint: 'Discord, PTB, Canary и помощники (голос и стримы идут из них же)',
+    exes: ['Discord.exe', 'DiscordPTB.exe', 'DiscordCanary.exe', 'DiscordDevelopment.exe', 'Discord Helper.exe', 'DiscordHookHelper.exe', 'DiscordHookHelper64.exe'] },
+  { id: 'telegram', name: 'Telegram', kind: 'app', hint: 'Telegram Desktop и популярные клиенты', exes: ['Telegram.exe', 'AyuGram.exe', 'Kotatogram.exe', '64Gram.exe'] },
+  { id: 'remote', name: 'Удалённый доступ', kind: 'app', hint: 'SSH, RDP, AnyDesk, TeamViewer, RustDesk, Parsec, Radmin, Sunshine/Moonlight. Лучше «Напрямую»: без лагов и с доступом к домашней сети',
+    exes: ['mstsc.exe', 'ssh.exe', 'putty.exe', 'kitty.exe', 'WinSCP.exe', 'MobaXterm.exe', 'Termius.exe', 'AnyDesk.exe', 'TeamViewer.exe', 'TeamViewer_Service.exe', 'rustdesk.exe', 'parsecd.exe', 'pservice.exe', 'Radmin.exe', 'RServer3.exe', 'sunshine.exe', 'Moonlight.exe', 'vncviewer.exe', 'tvnviewer.exe', 'msrdc.exe', 'RDCMan.exe', 'Royal TS.exe', 'mRemoteNG.exe', 'chrome_remote_desktop_host.exe', 'remoting_host.exe'] },
+  { id: 'spotify', name: 'Spotify', kind: 'app', hint: 'Приложение Spotify', exes: ['Spotify.exe', 'SpotifyWebHelper.exe'] },
+];
+// Состояние папки по выбранным: все процессы с одним значением → оно, иначе null (смешано)
+function folderState(f, sel, valueOf) {
+  const vals = f.exes.map((e) => valueOf(sel.get(exeKey(e))));
+  return vals.every((v) => v === vals[0]) ? vals[0] : null;
+}
 
 // Склеивает установленные, запущенные и уже выбранные программы в один список (ключ — имя exe)
 function catalogRows(selected) {
@@ -59,7 +107,21 @@ function catalogRows(selected) {
 }
 
 const hueOf = (s) => { let x = 7; for (const c of String(s)) x = (x * 31 + c.codePointAt(0)) >>> 0; return x % 360; };
-const avatar = (title) => h('div', { class: 'avatar', style: `background:hsl(${hueOf(title)} 52% 40%)` }, [...String(title).trim()][0]?.toUpperCase() ?? '?');
+const avatar = (title, path = '') => {
+  const img = iconOf(path);
+  return img ? h('div', { class: 'avatar img' }, h('img', { src: img, alt: '' }))
+    : h('div', { class: 'avatar', style: `background:hsl(${hueOf(title)} 52% 40%)` }, [...String(title).trim()][0]?.toUpperCase() ?? '?');
+};
+// аватарка папки: иконка главной программы (первой найденной на компьютере) с маленьким значком папки
+const folderAvatar = (f, onclick) => {
+  // иконка: по exe из папки, а если не нашлась — по названию программы («Telegram Desktop» → папка «Telegram»)
+  const word = f.name.split(/[\s+/]/)[0].toLowerCase();
+  const byTitle = [...(CAT.installed ?? [])].filter((x) => x?.path && String(x.title || x.name || '').toLowerCase().startsWith(word)).map((x) => x.path);
+  const img = iconOf([...f.exes.map(pathOf), ...byTitle].find((p) => iconOf(p)));
+  return h('div', { class: 'avatar folder-av' + (img ? ' img' : ''), style: img ? null : `background:hsl(${hueOf(f.name)} 52% 40%)`, title: 'Папка: нажмите, чтобы увидеть процессы', onclick },
+    img ? h('img', { src: img, alt: '' }) : [...f.name][0].toUpperCase(),
+    h('span', { class: 'av-badge' }, icon('folder', 11)));
+};
 
 // Ввод вручную: «game.exe», «C:\Games\x\game.exe», несколько строк или через запятую
 function parseManual(text) {
@@ -110,6 +172,25 @@ function appPicker(o) {
   const ctx = { st, rebuild: () => rebuild(), toggleOpen: (k) => { st.open = st.open === k ? '' : k; rebuild(); } };
   const FILTERS = [['all', 'Все'], ['game', 'Игры'], ['app', 'Приложения'], ['running', 'Запущенные'], ['sel', o.selectedLabel ?? 'Выбранные']];
 
+  const folderNode = (f, sel) => {
+    const key = 'folder:' + f.id;
+    const on = f.exes.filter((e) => sel.has(exeKey(e))).length;
+    const control = o.folderControl ? o.folderControl(f, sel, ctx)
+      : Switch(folderState(f, sel, (x) => !!x) === true, safe(async (v) => { await o.onFolder(f, v); }));
+    const open = st.open === key;
+    return h('div', { class: 'pitem pfolder' + (on ? ' on' : '') },
+      h('div', { class: 'prow' },
+        folderAvatar(f, () => ctx.toggleOpen(key)),
+        h('div', { class: 'grow', style: 'cursor:pointer', onclick: () => ctx.toggleOpen(key) },
+          h('div', { class: 'title ellipsis' }, f.name, ' ',
+            h('span', { class: 'tag folder' }, 'папка'),
+            f.kind === 'game' && h('span', { class: 'tag game' }, 'игра'),
+            h('span', { class: 'tag' }, on ? `выбрано ${on} из ${f.exes.length}` : `${f.exes.length} процессов`)),
+          h('div', { class: 'meta ellipsis', title: f.exes.join(', ') }, f.hint)),
+        control),
+      open && h('div', { class: 'pdetail' }, h('div', { class: 'chips-wrap' }, f.exes.map((e) => h('span', { class: 'tag' + (sel.has(exeKey(e)) ? ' hi' : '') }, e)))));
+  };
+
   const rowNode = (r, sel) => {
     const key = exeKey(r.exe);
     const control = o.control ? o.control(r, sel, ctx)
@@ -117,7 +198,7 @@ function appPicker(o) {
     const detail = st.open === key ? o.detail?.(r, sel, ctx) : null;
     return h('div', { class: 'pitem' + (sel ? ' on' : '') },
       h('div', { class: 'prow' },
-        avatar(r.title),
+        avatar(r.title, r.path),
         h('div', { class: 'grow' },
           h('div', { class: 'title ellipsis' }, r.title, ' ',
             r.kind === 'game' && h('span', { class: 'tag game' }, 'игра'),
@@ -145,6 +226,13 @@ function appPicker(o) {
     if (q) list = list.filter((r) => [r.title, r.exe, r.path, r.source, r.known?.label].some((x) => String(x ?? '').toLowerCase().includes(q)));
     list.sort((a, b) => (sel.has(exeKey(b.exe)) - sel.has(exeKey(a.exe))) || (b.running - a.running) || a.title.localeCompare(b.title, 'ru'));
 
+    // папки — сверху; в «Выбранных» только те, где что-то выбрано
+    const folders = (o.onFolder || o.folderControl) && st.f !== 'running' ? APP_FOLDERS.filter((f) => {
+      if (st.f === 'game' && f.kind !== 'game') return false;
+      if (st.f === 'app' && f.kind === 'game') return false;
+      if (st.f === 'sel' && !f.exes.some((e) => sel.has(exeKey(e)))) return false;
+      return !q || [f.name, f.hint, ...f.exes].some((x) => x.toLowerCase().includes(q));
+    }) : [];
     chipsBox.replaceChildren(...FILTERS.map(([v, l]) => Chip(v === 'sel' ? `${l} · ${sel.size}` : l, st.f === v, () => { st.f = v; st.limit = 60; rebuild(); })));
     const shown = list.slice(0, st.limit);
     const emptyText = CAT.loading && CAT.installed === null ? 'Ищу установленные программы и игры…'
@@ -152,9 +240,11 @@ function appPicker(o) {
       : q ? 'Ничего не найдено. Программу можно добавить вручную или файлом.'
       : (o.emptyHint ?? 'Список пуст. Нажмите «Обновить» или добавьте файл.');
     listBox.replaceChildren(...[
+      ...folders.map((f) => folderNode(f, sel)),
+      folders.length && shown.length && h('div', { class: 'psep' }, 'Отдельные программы'),
       ...shown.map((r) => rowNode(r, sel.get(exeKey(r.exe)))),
       list.length > shown.length && h('button', { class: 'btn small more', onclick: () => { st.limit += 100; rebuild(); } }, `Показать ещё (${list.length - shown.length})`),
-      !list.length && h('div', { class: 'sub pempty' }, emptyText),
+      !list.length && !folders.length && h('div', { class: 'sub pempty' }, emptyText),
     ].filter(Boolean));
     info.textContent = [`Найдено: ${list.length}`, `${o.selectedLabel ?? 'Выбрано'}: ${sel.size}`, CAT.loading ? 'обновляю список…' : '', CAT.error ? `ошибка: ${CAT.error}` : ''].filter(Boolean).join(' · ');
   }

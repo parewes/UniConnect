@@ -2,6 +2,11 @@
 
 export const DNS_TYPES = ['DoH', 'DoT', 'DoU', 'TCP'];
 
+export const GEO_IP_URL = 'https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/geoip.dat';
+export const GEO_SITE_URL = 'https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/geosite.dat';
+// Старые базы Loyalsoldier не знают ru-blocked: такие профили переводим на runetfreedom
+export const OLD_GEO = /Loyalsoldier\/v2ray-rules-dat/;
+
 export function defaultProfile() {
   return {
     name: 'Default',
@@ -24,8 +29,9 @@ export function defaultProfile() {
       '100.64.0.0/10', '172.16.0.0/12', '192.168.0.0/16', '224.0.0.0/4', '255.255.255.255',
     ],
     geo: {
-      geoipUrl: 'https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat',
-      geositeUrl: 'https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat',
+      // runetfreedom: всё из v2fly/Loyalsoldier + списки блокировок в России (ru-blocked, ru-available-only-inside); те же имена, что и в наборах sing-box
+      geoipUrl: GEO_IP_URL,
+      geositeUrl: GEO_SITE_URL,
       updateIntervalHours: 12,
     },
   };

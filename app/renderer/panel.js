@@ -160,7 +160,7 @@ function pnServers() {
       h('div', {}, h('i', { class: 'dot ' + a.cls, title: a.text })),
       h('div', { class: 'ellipsis' }, nameNodes(x.name), x.id === S.selectedServerId && h('span', { class: 'tag hi', style: 'margin-left:8px' }, on ? 'используется' : 'выбран'), x.hybrid && h('span', { class: 'tag', style: 'margin-left:6px' }, 'гибрид')),
       h('div', { class: 'flex tags' }, srvTags(x).filter(Boolean).slice(0, 3)),
-      h('div', { class: 'flex' }, ...pingCells(a)),
+      h('div', { class: 'flex' }, ...pingCells(a, x.id)),
       h('div', { class: 'flex end' }, x.supported && h('button', { class: 'btn small' + (x.id === S.selectedServerId && on ? '' : ' primary'), disabled: x.id === S.selectedServerId && on,
         onclick: (ev) => { ev.stopPropagation(); safe(async () => { await call('selectServer', x.id); if (!on) await call('connect'); })(); } }, x.id === S.selectedServerId && on ? 'Подключён' : on ? 'Переключить' : 'Подключить')))),
     !rows.length && h('div', { class: 'sub pempty' }, S.servers.length ? 'Ничего не найдено' : 'Серверов пока нет. Добавьте подписку или ссылку на вкладке «Серверы» слева.'));

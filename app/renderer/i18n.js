@@ -20,8 +20,8 @@ let trPatterns = null;
 function resolveLang(v) {
   if (v && v !== 'system' && LANG_CODES.includes(v)) return v;
   const nav = String((typeof navigator !== 'undefined' && navigator.language) || 'en').slice(0, 2).toLowerCase();
-  if (v === 'system') return LANG_CODES.includes(nav) ? nav : nav === 'be' ? 'ru' : 'en';
-  return 'en'; // по умолчанию английский
+  // по умолчанию — как в системе (белорусский и казахский интерфейс → русский)
+  return LANG_CODES.includes(nav) ? nav : ['be', 'kk', 'ky'].includes(nav) ? 'ru' : 'en';
 }
 
 // ключи с пробелами по краям (« · {0} подсетей») ищутся и без них

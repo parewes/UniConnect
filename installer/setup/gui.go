@@ -100,6 +100,7 @@ type uiState struct {
 	progress                    int // 0..1000, -1 — полоса скрыта
 	busy, done, failed          bool
 	showChecks                  bool
+	auto                        bool // тихое обновление из программы: начать сразу, по окончании запустить UniConnect
 }
 
 type ui struct {
@@ -270,6 +271,9 @@ func runUI(st *uiState, onInstall func(), onFinish func(bool), title string) {
 	u.refresh()
 	pShowWindow.Call(u.hwnd, swShow)
 	pSetForeground.Call(u.hwnd)
+	if st.auto {
+		pPostMessage.Call(u.hwnd, wmCommand, idInstall, 0)
+	}
 
 	var m msg
 	for {

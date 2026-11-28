@@ -26,7 +26,17 @@ test('готовые профили: их несколько, у каждого 
     assert.doesNotThrow(() => generateSingboxConfig(input), x.id);
   }
   assert.equal(makePreset('blocked-only').globalProxy, false, '«Только заблокированное»: остальное напрямую');
-  assert.ok(makePreset('blocked-only').rules.proxy.domains.includes('domain:youtube.com'));
+  // гео-базы, а не только домены: заблокированное в России, российские сайты и адреса
+  const bo = makePreset('blocked-only').rules.proxy;
+  assert.ok(bo.domains.includes('geosite:ru-blocked') && bo.ips.includes('geoip:ru-blocked') && bo.domains.includes('geosite:youtube'));
+  const ru = makePreset('ru-direct');
+  assert.ok(ru.rules.direct.domains.includes('geosite:category-ru') && ru.rules.direct.domains.includes('geosite:ru-available-only-inside') && ru.rules.direct.ips.includes('geoip:ru'));
+  assert.ok(ru.rules.proxy.domains.includes('geosite:ru-blocked'));
+  assert.deepEqual(ru.routeOrder, ['block', 'proxy', 'direct'], 'заблокированный сайт в зоне .ru всё равно идёт через VPN');
+  const sb = generateSingboxConfig({ profile: ru, servers: [server], selectedServerId: server.id, apps: [], settings: b.state.settings });
+  assert.ok(sb.ruleSets.some((r) => r.tag === 'geosite-ru-blocked'), 'sing-box качает набор ru-blocked');
+  assert.ok(makePreset('games').rules.direct.ips.includes('128.116.0.0/17'), 'серверы Roblox');
+  assert.match(makePreset('standard').geo.geositeUrl, /runetfreedom/);
   assert.ok(makePreset('pl-direct').rules.direct.ips.includes('geoip:pl'));
   assert.ok(makePreset('no-ads').rules.block.domains.includes('geosite:category-ads-all'));
   assert.throws(() => makePreset('nope'), /нет/);

@@ -1,8 +1,39 @@
 // Разбор ссылок серверов (vless, vmess, trojan, ss, hysteria2, tuic, wireguard) в общий формат.
 import { createHash } from 'node:crypto';
+import { parseClashLink, CLASH_LINK_SCHEMES } from './clash.js';
+import { inflateSync } from 'node:zlib';
+import { parseWgConf } from './awg.js';
 
 const shortId = (s) => createHash('sha1').update(s).digest('hex').slice(0, 8);
 const nameOf = (u, fallback) => (u.hash ? decodeURIComponent(u.hash.slice(1)) : fallback);
+
+// Плагины Shadowsocks (SIP002: plugin=имя;опция=значение;…) и ShadowTLS.
+// ShadowTLS бывает и плагином (plugin=shadow-tls;host=…;password=…;version=3), и параметром shadow-tls=base64(JSON) как у Shadowrocket.
+export function ssPlugin(q) {
+  const out = {};
+  const raw = q.get('plugin');
+  if (raw) {
+    const [name, ...rest] = decodeURIComponent(raw).split(';');
+    const opts = Object.fromEntries(rest.filter(Boolean).map((kv) => { const i = kv.indexOf('='); return i < 0 ? [kv, 'true'] : [kv.slice(0, i), kv.slice(i + 1)]; }));
+    const n = name.trim().toLowerCase();
+    if (n === 'shadow-tls' || n === 'shadowtls') out.shadowTls = { password: opts.password || '', host: opts.host || opts.sni || '', version: Number(opts.version) || 3 };
+    else out.plugin = { name: n === 'simple-obfs' ? 'obfs-local' : n, opts: rest.filter(Boolean).join(';') };
+  }
+  const st = q.get('shadow-tls');
+  if (st) {
+    try {
+      const j = JSON.parse(Buffer.from(decodeURIComponent(st), 'base64').toString());
+      out.shadowTls = { password: j.password || '', host: j.host || j.sni || '', version: Number(j.version) || 3 };
+    } catch { /* не base64-JSON — пропускаем */ }
+  }
+  return out;
+}
+
+// extra=… в ссылках XHTTP/XDRIVE — JSON с дополнительными настройками транспорта
+function parseExtra(v) {
+  if (!v) return undefined;
+  try { const j = JSON.parse(v); return j && typeof j === 'object' ? j : undefined; } catch { return undefined; }
+}
 
 function streamFrom(q) {
   return {
@@ -17,6 +48,10 @@ function streamFrom(q) {
     host: q.get('host') || '',
     mode: q.get('mode') || '',
     serviceName: q.get('serviceName') || '',
+    authority: q.get('authority') || '',
+    headerType: q.get('headerType') || '',
+    seed: q.get('seed') || '',
+    extra: parseExtra(q.get('extra')),
   };
 }
 
@@ -24,6 +59,14 @@ export function parseServerLink(link) {
   const raw = link.trim();
   const scheme = raw.split('://')[0].toLowerCase();
   const id = shortId(raw);
+  // ключ AmneziaVPN: vpn://base64url( 4 байта длины + zlib(JSON) ), внутри — конфиг AmneziaWG/WireGuard
+  if (scheme === 'vpn') return parseAmneziaKey(raw);
+  // протоколы, которые есть только в mihomo (Hysteria v1, AnyTLS, SSR, SSH, Mieru, TrustTunnel): запускаются через UniConnect Core
+  if (CLASH_LINK_SCHEMES.has(scheme)) {
+    const s = parseClashLink(raw);
+    if (!s) throw new Error(`Не получилось разобрать ссылку ${scheme}://`);
+    return s;
+  }
 
   if (scheme === 'vmess') {
     const j = JSON.parse(Buffer.from(raw.slice(8), 'base64').toString('utf8'));
@@ -51,11 +94,11 @@ export function parseServerLink(link) {
         method = decoded.slice(0, i);
         password = decoded.slice(i + 1);
       }
-      return { ...base, protocol: 'shadowsocks', method, password };
+      return { ...base, protocol: 'shadowsocks', method, password, ...ssPlugin(q) };
     }
     case 'vless':
       return { ...base, protocol: 'vless', uuid: decodeURIComponent(u.username),
-        flow: q.get('flow') || '', stream: streamFrom(q) };
+        flow: q.get('flow') || '', encryption: q.get('encryption') && q.get('encryption') !== 'none' ? q.get('encryption') : undefined, stream: streamFrom(q) };
     case 'trojan':
       return { ...base, protocol: 'trojan', password: decodeURIComponent(u.username),
         stream: streamFrom(q) };
@@ -65,6 +108,7 @@ export function parseServerLink(link) {
         sni: q.get('sni') || '', insecure: q.get('insecure') === '1' || q.get('allowInsecure') === '1',
         obfs: q.get('obfs') || '', obfsPassword: q.get('obfs-password') || '', alpn: q.get('alpn') || '' };
     case 'tuic':
+      if (!u.password && !/^[0-9a-f-]{36}$/i.test(decodeURIComponent(u.username))) return parseClashLink(raw); // TUIC v4: только токен
       return { ...base, protocol: 'tuic', uuid: decodeURIComponent(u.username), password: decodeURIComponent(u.password),
         sni: q.get('sni') || '', insecure: q.get('allow_insecure') === '1' || q.get('allowInsecure') === '1' || q.get('insecure') === '1',
         congestion: q.get('congestion_control') || 'bbr', udpRelayMode: q.get('udp_relay_mode') || 'native',
@@ -77,7 +121,36 @@ export function parseServerLink(link) {
         localAddresses: (q.get('address') || '172.16.0.2/32').split(',').map((x) => x.trim()),
         reserved: reserved.length === 3 ? reserved : null, mtu: Number(q.get('mtu')) || 1280 };
     }
+    case 'socks':
+    case 'socks5': {
+      // socks://user:pass@host:port или socks://base64(user:pass)@host:port
+      let user = decodeURIComponent(u.username), pass = decodeURIComponent(u.password);
+      if (user && !pass) { try { const d = Buffer.from(user, 'base64').toString('utf8'); if (d.includes(':')) [user, pass] = [d.slice(0, d.indexOf(':')), d.slice(d.indexOf(':') + 1)]; } catch { /* не base64 */ } }
+      return { ...base, protocol: 'socks', username: user || undefined, password: pass || undefined };
+    }
     default:
       throw new Error(`Неизвестная схема ссылки: ${scheme}`);
   }
+}
+
+export function parseAmneziaKey(raw) {
+  const b = Buffer.from(raw.slice(6).trim().replace(/-/g, '+').replace(/_/g, '/'), 'base64');
+  let json;
+  try { json = JSON.parse(inflateSync(b.subarray(4)).toString('utf8')); } catch {
+    try { json = JSON.parse(inflateSync(b).toString('utf8')); } catch { throw new Error('Ключ vpn:// не разобран'); }
+  }
+  // ищем конфиг с [Interface] где угодно внутри (containers[].awg.last_config — строка с JSON, а в нём config)
+  const found = [];
+  const walk = (v) => {
+    if (typeof v === 'string') {
+      if (/^\s*\{/.test(v)) { try { walk(JSON.parse(v)); return; } catch { /* не JSON */ } }
+      if (/\[Interface\]/i.test(v)) found.push(v);
+    } else if (v && typeof v === 'object') Object.values(v).forEach(walk);
+  };
+  walk(json);
+  if (!found.length) throw new Error('В ключе vpn:// нет конфига AmneziaWG/WireGuard (протоколы OpenVPN/Cloak из Amnezia пока не поддерживаются)');
+  // в шаблоне Amnezia бывают подстановки $PRIMARY_DNS и т.п. — убираем строки с ними
+  const conf = found[0].split(/\r?\n/).filter((l) => !/\$[A-Z_]+/.test(l)).join('\n');
+  const srv = parseWgConf(conf, json.description || json.name || '');
+  return srv;
 }

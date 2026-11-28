@@ -80,7 +80,7 @@ const API = {
   checkConnection: () => backend.checkConnection(),
   // WARP и автоподключение
   setWarp: (on, mode) => backend.setWarp(on, mode),
-  autoConnect: () => backend.queue(() => Promise.resolve()).then(() => backend.autoConnect()),
+  autoConnect: (o) => backend.queue(() => Promise.resolve()).then(() => backend.autoConnect(o ?? {})),
   // встроенная панель
   panelWatch: () => backend.panelWatch(),
   panelConnections: () => backend.panelConnections(),
@@ -94,6 +94,12 @@ const API = {
   zapretCommand: () => backend.zapretCommand(),
   // выбор программ и игр
   pickFiles: (o) => backend.pickFiles(o),
+  appIcons: (paths) => backend.appIcons(paths),
+  telegramLink: (kind) => backend.telegramLink(kind),
+  exitInfo: () => backend.exitInfo(),
+  telegramProxyLink: (id) => (backend.state.telegramProxies ?? []).find((x) => x.id === id)?.link ?? null,
+  removeTelegramProxy: (id) => backend.removeTelegramProxy(id),
+  browserFingerprint: () => backend.browserFingerprint(),
   applyProfilePreset: (id) => backend.applyProfilePreset(id),
   saveProfileAs: (name) => backend.saveProfileAs(name),
   loadProfile: (id) => backend.loadProfile(id),
@@ -105,6 +111,9 @@ const API = {
   grantTun: () => backend.grantTun(),
   killSwitchRelease: () => backend.killSwitchRelease(),
   resetAll: (o) => backend.resetAll(o),
+  checkUpdate: () => backend.checkUpdate(),
+  installUpdate: async () => { const r = await backend.installUpdate(); if (r.open) openExternal(r.open); return r; },
+  openReleases: () => openExternal('https://github.com/parewes/UniConnect/releases/latest'),
   setAppIcon: (o) => backend.setAppIcon(o),
   updateWebPanel: (id) => backend.updateWebPanel(id),
   scanInstalledApps: (force) => backend.scanInstalledApps(force),
@@ -113,6 +122,13 @@ const API = {
     spawn(cmd, [backend.dataDir], { detached: true, stdio: 'ignore' }).on('error', () => {}).unref();
   },
 };
+
+// ссылка в браузере по умолчанию (только https)
+function openExternal(url) {
+  if (!/^https:\/\//.test(url)) return;
+  const [cmd, args] = win32 ? ['explorer.exe', [url]] : process.platform === 'darwin' ? ['open', [url]] : ['xdg-open', [url]];
+  spawn(cmd, args, { detached: true, stdio: 'ignore' }).on('error', () => {}).unref();
+}
 
 /* ---------- HTTP ---------- */
 const send = (res, code, body, type = 'text/plain; charset=utf-8') => {

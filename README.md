@@ -1,6 +1,6 @@
 # UniConnect
 
-**One app for everything VPN on Windows, macOS and Linux**: Xray and sing-box cores, TUN mode, Zapret (Discord/YouTube unblocking without a server), Cloudflare WARP, a built-in traffic panel and per-app routing.
+**One app for everything VPN on Windows, macOS and Linux.** Its own core **UniConnect Core** (sing-box + Xray + mihomo in one process) runs every popular protocol and subscription format, with TUN mode, per-app and per-service routing, several tunnels at once, Zapret, Cloudflare WARP and a built-in traffic panel.
 
 [Русский ниже](#русский)
 
@@ -9,7 +9,7 @@
   <img src="docs/screenshots/settings.png" width="49%" alt="Settings">
 </p>
 
-> ⚠️ Early test version. It works for the author, but it has had little testing on other computers. Bug reports are welcome in [Issues](../../issues).
+> Bug reports and ideas are welcome in [Issues](../../issues): what you did, what you expected, and the log from the app (Logs tab → Copy).
 
 ## Download
 
@@ -22,52 +22,68 @@
 | **Ubuntu / Debian** ARM64 | [uniconnect-linux-arm64.deb](https://github.com/parewes/UniConnect/releases/latest/download/uniconnect-linux-arm64.deb) |
 | **Any Linux** x64 | [uniconnect-linux-x64.AppImage](https://github.com/parewes/UniConnect/releases/latest/download/uniconnect-linux-x64.AppImage) |
 
-All files: **[Releases](../../releases/latest)**.
+The core is already inside every installer — nothing else to download.
+
+### UniConnect Core on its own
+
+The core is also published separately (for servers, routers, scripts): [all files in Releases](../../releases/latest).
+
+| System | File |
+|---|---|
+| Windows x64 | `uniconnect-core-windows-amd64.exe` |
+| Linux x64 / ARM64 | `uniconnect-core-linux-amd64`, `uniconnect-core-linux-arm64` |
+| Linux ARMv7 (Raspberry Pi, routers) | `uniconnect-core-linux-armv7` |
+| macOS Apple Silicon / Intel | `uniconnect-core-macos-arm64`, `uniconnect-core-macos-intel` |
+| OpenWrt MIPS (mipsle / mips) | `uniconnect-core-openwrt-mipsle`, `uniconnect-core-openwrt-mips` |
+
+Usage and config format: [core/README.md](core/README.md).
 
 ### Windows
 
 1. Download and run `uniconnect-windows-setup.exe`.
 2. Windows SmartScreen may say *“Windows protected your PC”*: the installer is not code-signed. Click **More info → Run anyway**.
-3. In the app: **Settings → Cores → Download / update all** (once).
-4. Paste your subscription link or a `vless://` / `hysteria2://` / … link and press the connect button.
+3. On the first start a short setup asks your country and which services should go through VPN.
+4. Paste your subscription link or a key (`vless://`, `hysteria2://`, `vpn://`, a WireGuard/AmneziaWG config, …) and press the connect button.
+
+The installer puts the app into `%LOCALAPPDATA%\Programs\UniConnect` and creates Start menu and desktop shortcuts. Uninstall via *Settings → Apps* or `Uninstall UniConnect.exe`.
 
 ### macOS (Apple Silicon and Intel)
 
 1. Download `uniconnect-macos-arm64.dmg` (M1–M4) or `uniconnect-macos-intel.dmg` (Intel), open it and drag **UniConnect** to **Applications**.
 2. The app is not notarized by Apple, so macOS says it *“is damaged”* or *“can't be opened”*. Run once in Terminal: `xattr -cr /Applications/UniConnect.app`, then open it normally.
-3. **Settings → Cores → Download / update all**. For TUN mode press **Allow TUN** on the home screen and enter your Mac password once (it gives the cores the rights to create the tunnel; repeat after updating cores).
+3. For TUN mode press **Allow TUN** on the home screen and enter your Mac password once.
 
 ### Linux (x64 and arm64)
 
-- **.deb** (Ubuntu, Debian, Mint): double-click it or `sudo apt install ./uniconnect-linux-x64.deb`. UniConnect appears in the app menu.
+- **.deb** (Ubuntu, Debian, Mint): double-click it or `sudo apt install ./uniconnect-linux-x64.deb`.
 - **AppImage** (x64, any distro): `chmod +x uniconnect-linux-x64.AppImage && ./uniconnect-linux-x64.AppImage` (needs `libfuse2`).
 - **portable.tar.gz**: unpack anywhere and run `./uniconnect`.
-- System proxy is set for GNOME and KDE; on other desktops use TUN. **Allow TUN** asks for your password via `pkexec` and gives the cores `cap_net_admin`.
+- System proxy is set for GNOME and KDE; on other desktops use TUN. **Allow TUN** asks for your password via `pkexec` and gives the core `cap_net_admin`.
 
-On macOS and Linux the Zapret tab, kill switch and AmneziaWG are not available yet (they are Windows-only). Settings are stored in `~/Library/Application Support/UniConnect` (macOS) or `~/.config/uniconnect` (Linux).
+Zapret, the kill switch and extra tunnels' routes are Windows-only for now. Settings are stored in `~/Library/Application Support/UniConnect` (macOS) or `~/.config/uniconnect` (Linux).
 
-### Windows details
+## What's new in 1.0
 
-The installer puts the app into `%LOCALAPPDATA%\Programs\UniConnect`, downloads the app window (Electron, ~110 MB) and creates Start menu and desktop shortcuts. Uninstall via *Settings → Apps* or `Uninstall UniConnect.exe`.
+- **UniConnect Core**: sing-box, Xray and mihomo in one process — one connect button for every server, no bridges between programs.
+- **All protocols**: VLESS (REALITY, Vision, XHTTP, mKCP, WebSocket, gRPC, HTTPUpgrade, XDRIVE, VLESS Encryption), VMess, Trojan, Shadowsocks (+ ShadowTLS, obfs, v2ray-plugin), Hysteria v1/v2, TUIC v4/v5, WireGuard, **AmneziaWG on every OS**, AnyTLS, SSR, Snell, Mieru, Sudoku, SSH, MASQUE, TrustTunnel, OpenVPN (`.ovpn`), SOCKS/HTTP.
+- **One subscription field for every format**: link lists, base64, Clash/mihomo YAML, Xray and sing-box JSON, WireGuard/AmneziaWG configs, Amnezia `vpn://` keys. Missing servers (e.g. AmneziaWG) are fetched from the Clash format automatically.
+- **Service sets** in Routing: AI (ChatGPT, Claude, Gemini, … or all at once), games, video, social, messengers, countries (RU, PL, US, …), ads — each one direct, via VPN, via a specific server, or blocked.
+- **Per-app server**: any app or app folder (Valorant + Riot, Discord, Roblox, …) through its own server.
+- **Several tunnels**: extra network adapters, each bound to its own server.
+- **Telegram**: add the UniConnect proxy to Telegram in one click; MTProto links from subscriptions.
+- Honest ping and auto-select (real request through each server), TLS fingerprint of your default browser, subscription auto-update with expiry warnings and HWID, geo database auto-update, first-run setup, exit-IP tile, customizable home screen, app icons that also change the shortcut.
 
 ## Features
 
-- **Windows, macOS, Linux**: one code base; the same window, panel and settings everywhere.
-
-- **Protocols**: VLESS (REALITY, XHTTP, WS, gRPC), VMess, Trojan, Shadowsocks, Hysteria2, TUIC, WireGuard, AmneziaWG.
-- **Subscriptions**: plain link lists, base64, and **JSON subscriptions** (full Xray / sing-box configs, like v2rayN, Happ, INCY). Routing rules from a JSON subscription are saved as a separate profile.
-- **TUN** (all traffic, own `tun_uniconnect` adapter) or **system proxy**; LAN sharing.
-- **Routing profiles**: Standard, Russia direct, Poland direct, Blocked only, Games direct, No ads — plus your own saved profiles.
-- **Apps and games** (like INCY): pick installed apps and games, send each one through VPN, proxy or direct.
-- **Zapret tab**: bypass Discord/YouTube blocking locally, with automatic strategy selection.
-- **Cloudflare WARP**: on/off button, “over your server” or “WARP only”.
-- **Built-in panel**: live speed chart, connections, rules, logs. Also a **web panel** (zashboard / MetaCubeXD / Yacd) in the browser, like Karing.
-- **Auto-connect** with server selection and failover, **start with Windows** to the tray.
-- **Kill switch**: blocks traffic through Windows Firewall if the VPN drops on its own.
-- **Real ping** for UDP servers (Hysteria2, TUIC, WireGuard).
-- **Settings backup**: export and import everything to one file.
-- **Reset app**: one button at the bottom of Settings returns UniConnect to a fresh install.
-- **8 languages** (English, Русский, Українська, Polski, Deutsch, Español, Türkçe, 中文), 9 app icons, themes.
+- **Windows, macOS, Linux** from one code base.
+- **TUN** (all traffic, own adapter) or **system proxy**, or local proxy only; LAN sharing.
+- **Routing profiles** (Standard, Russia direct, Poland direct, Blocked only, Games direct, No ads, your own) and **service sets**.
+- **Apps and games**: send each program or folder through VPN, proxy, direct or its own server; remote-access tools (SSH, RDP, AnyDesk, …) go direct.
+- **Zapret tab**: bypass Discord/YouTube blocking locally, with automatic strategy selection (Windows).
+- **Cloudflare WARP**, bridges (server chains), auto-connect with failover, start with the system to the tray.
+- **Built-in panel**: live speed, connections, rules, logs; plus a web panel (zashboard / MetaCubeXD / Yacd).
+- **Kill switch** (Windows Firewall), settings backup, full app reset, in-app updates.
+- **8 languages** (system language by default), themes, 9 app icons.
 
 <p align="center"><img src="docs/screenshots/panel.png" width="80%" alt="Panel"></p>
 
@@ -79,14 +95,15 @@ The installer puts the app into `%LOCALAPPDATA%\Programs\UniConnect`, downloads 
 
 ## Build from source
 
-Requirements: Node.js 20+ (tests), Go 1.22+ (installer and launcher), Python 3.
+Requirements: Node.js 20+ (tests), Go 1.27+ (core, installer and launcher), Python 3.
 
 ```bash
 cd app && node --test          # tests
+cd core && go build -trimpath -tags "$(cat BUILD_TAGS)" -ldflags "$(cat BUILD_LDFLAGS)" -o ../app/bin/uniconnect-core .   # core (add .exe for Windows)
 ./installer/build.sh           # → dist/UniConnect-windows-setup.exe
 ```
 
-The installer can be built on Linux or Windows (Git Bash). For a full build put the Zapret bundle into `zapret/` first (see [zapret/README.md](zapret/README.md)). A GitHub Actions workflow builds and publishes the installer automatically when you push a tag like `v0.8.0`: the Windows installer, macOS `.dmg` (arm64, x64) and Linux `.deb` / AppImage / `.tar.gz` (x64, arm64).
+The installer can be built on Linux or Windows (Git Bash). For a full build put the Zapret bundle into `zapret/` first (see [zapret/README.md](zapret/README.md)). A GitHub Actions workflow builds everything when you push a tag like `v1.0.0`: UniConnect Core for all targets, then the Windows installer, macOS `.dmg` (arm64, x64) and Linux `.deb` / AppImage / `.tar.gz` (x64, arm64) with the core inside, and attaches the core binaries to the release as well.
 
 macOS / Linux packages: `./packaging/package-unix.sh <darwin|linux> <arm64|x64>` (the `.dmg` has to be built on a Mac). For development you can also run `cd app && node server.js` and open http://127.0.0.1:17890 in a browser.
 
@@ -95,7 +112,8 @@ Portable run without installing: `Запустить.bat` (asks for admin rights
 ## Project structure
 
 ```
-app/          Node.js backend (cores, routing, Zapret, WARP, stats) and the UI (renderer/)
+app/          Node.js backend (routing, subscriptions, Zapret, WARP, stats) and the UI (renderer/)
+core/         UniConnect Core: sing-box + Xray + mihomo in one Go program
 launcher/     Electron shell and its download script
 packaging/    macOS and Linux packaging script
 installer/    Go sources: UniConnect-windows-setup.exe and the UniConnect.exe launcher
@@ -106,9 +124,9 @@ runtime/      downloaded cores, geo databases, Electron (not in git)
 
 ## Credits
 
-[Xray-core](https://github.com/XTLS/Xray-core) · [sing-box](https://github.com/SagerNet/sing-box) · [Zapret](https://github.com/bol-van/zapret) and the [Flowseal bundle](https://github.com/Flowseal/zapret-discord-youtube) · [Wintun](https://www.wintun.net/) · [Electron](https://www.electronjs.org/) · [zashboard](https://github.com/Zephyruso/zashboard) · [MetaCubeXD](https://github.com/MetaCubeX/metacubexd) · flag images rendered from [Noto Color Emoji](https://github.com/googlefonts/noto-emoji) (OFL).
+[sing-box](https://github.com/SagerNet/sing-box) · [Xray-core](https://github.com/XTLS/Xray-core) · [mihomo](https://github.com/MetaCubeX/mihomo) · [Zapret](https://github.com/bol-van/zapret) and the [Flowseal bundle](https://github.com/Flowseal/zapret-discord-youtube) · [Wintun](https://www.wintun.net/) · [Electron](https://www.electronjs.org/) · [zashboard](https://github.com/Zephyruso/zashboard) · [MetaCubeXD](https://github.com/MetaCubeX/metacubexd) · flag images rendered from [Noto Color Emoji](https://github.com/googlefonts/noto-emoji) (OFL).
 
-Cores and Zapret are downloaded from their official releases and keep their own licenses.
+UniConnect Core is built from these projects' sources and keeps their licenses (sing-box and Xray-core: GPL-3.0, mihomo: GPL-3.0); Zapret is downloaded from its official releases.
 
 ## Disclaimer
 
@@ -122,9 +140,9 @@ UniConnect is a client: it doesn't provide VPN servers. Use it in line with the 
 
 ## Русский
 
-**UniConnect — одно приложение для VPN в Windows, macOS и Linux**: ядра Xray и sing-box, режим TUN, Zapret (обход блокировок Discord и YouTube без сервера), Cloudflare WARP, встроенная панель трафика и маршрутизация по приложениям.
+**UniConnect — одно приложение для VPN в Windows, macOS и Linux.** Своё ядро **UniConnect Core** (sing-box + Xray + mihomo в одном процессе) запускает все популярные протоколы и форматы подписок: режим TUN, маршрутизация по программам и сервисам, несколько туннелей сразу, Zapret, Cloudflare WARP и встроенная панель трафика.
 
-> ⚠️ Ранняя тестовая версия. О найденных ошибках пишите в [Issues](../../issues): что делали, что ожидали, и журнал из программы (вкладка «Логи» → «Копировать»).
+> Об ошибках и идеях пишите в [Issues](../../issues): что делали, что ожидали, и журнал из программы (вкладка «Логи» → «Копировать»).
 
 ### Как установить
 
@@ -135,35 +153,34 @@ UniConnect is a client: it doesn't provide VPN servers. Use it in line with the 
 | **macOS** Intel | [uniconnect-macos-intel.dmg](https://github.com/parewes/UniConnect/releases/latest/download/uniconnect-macos-intel.dmg) |
 | **Ubuntu / Debian / Mint** x64 | [uniconnect-linux-x64.deb](https://github.com/parewes/UniConnect/releases/latest/download/uniconnect-linux-x64.deb) |
 | **Ubuntu / Debian** ARM64 | [uniconnect-linux-arm64.deb](https://github.com/parewes/UniConnect/releases/latest/download/uniconnect-linux-arm64.deb) |
-| **Any Linux** x64 | [uniconnect-linux-x64.AppImage](https://github.com/parewes/UniConnect/releases/latest/download/uniconnect-linux-x64.AppImage) |
+| **Любой Linux** x64 | [uniconnect-linux-x64.AppImage](https://github.com/parewes/UniConnect/releases/latest/download/uniconnect-linux-x64.AppImage) |
 
-Все файлы: **[Releases](../../releases/latest)**.
+Ядро уже внутри установщика, отдельно ничего скачивать не нужно. **Ядро отдельно** (для серверов, роутеров OpenWrt, своих сборок) лежит в [Releases](../../releases/latest) файлами `uniconnect-core-…` под Windows, Linux (x64, ARM64, ARMv7), macOS и OpenWrt (mips, mipsle). Как пользоваться — в [core/README.md](core/README.md).
 
 **Windows:**
 
 1. Скачайте и запустите `uniconnect-windows-setup.exe`.
 2. Если Windows покажет «Windows защитил ваш компьютер»: у установщика нет платной подписи. Нажмите **Подробнее → Выполнить в любом случае**.
-3. В программе один раз: **Настройки → Ядра → «Скачать / обновить всё»**.
-4. Вставьте ссылку подписки или ссылку `vless://`, `hysteria2://` и т. п. и нажмите кнопку подключения.
+3. При первом запуске короткий мастер спросит страну и какие сервисы пускать через VPN.
+4. Вставьте ссылку подписки или ключ (`vless://`, `hysteria2://`, `vpn://`, конфиг WireGuard/AmneziaWG и т. п.) и нажмите кнопку подключения.
 
 **macOS:** скачайте `.dmg` (`arm64` — для M1–M4, `intel` — для Intel), перетащите UniConnect в «Программы». Программа не заверена Apple, поэтому один раз выполните в Терминале `xattr -cr /Applications/UniConnect.app`. Для TUN нажмите на главной **«Разрешить TUN»** и введите пароль Mac.
 
 **Linux:** `.deb` для Ubuntu/Debian/Mint (двойной щелчок или `sudo apt install ./uniconnect-linux-x64.deb`), AppImage для любого дистрибутива (`chmod +x` и запустить) или `portable.tar.gz` (распаковать, запустить `./uniconnect`). Системный прокси ставится в GNOME и KDE, в остальных средах используйте TUN; «Разрешить TUN» спросит пароль через `pkexec`.
 
-На macOS и Linux пока нет вкладки Zapret, аварийного отключения и AmneziaWG — они только для Windows.
+Zapret, аварийное отключение и маршруты дополнительных туннелей пока только в Windows. Язык по умолчанию — как в системе, меняется в **Настройки → Оформление**.
 
-Язык меняется в **Настройки → Оформление** (по умолчанию английский).
+### Что нового в 1.0
 
-### Что умеет
-
-- Протоколы VLESS (REALITY, XHTTP, WS, gRPC), VMess, Trojan, Shadowsocks, Hysteria2, TUIC, WireGuard, AmneziaWG.
-- Подписки: списки ссылок, base64 и **JSON-подписки** (готовые конфиги Xray или sing-box, как в v2rayN, Happ, INCY).
-- TUN или системный прокси, раздача по локальной сети.
-- Готовые профили маршрутизации и свои профили; правила для отдельных программ и игр.
-- Вкладка Zapret с автоподбором стратегии, кнопка WARP, автоподключение, запуск вместе с Windows в трей.
-- Встроенная панель (скорость, соединения, правила, журнал) и веб-панель в браузере.
-- Аварийное отключение (kill switch), честный пинг UDP-серверов, резервная копия настроек и полный сброс приложения.
+- **Своё ядро UniConnect Core**: sing-box, Xray и mihomo в одном процессе — одна кнопка для любого сервера, без мостов между программами.
+- **Все протоколы**: VLESS (REALITY, Vision, XHTTP, mKCP, WebSocket, gRPC, HTTPUpgrade, XDRIVE, VLESS Encryption), VMess, Trojan, Shadowsocks (+ ShadowTLS, obfs, v2ray-plugin), Hysteria v1/v2, TUIC v4/v5, WireGuard, **AmneziaWG на всех системах**, AnyTLS, SSR, Snell, Mieru, Sudoku, SSH, MASQUE, TrustTunnel, OpenVPN (`.ovpn`), SOCKS/HTTP.
+- **Любые подписки в одном поле**: списки ссылок, base64, Clash/mihomo YAML, JSON Xray и sing-box, конфиги WireGuard/AmneziaWG, ключи Amnezia `vpn://`. Чего нет в ссылках (например, AmneziaWG), программа сама берёт из формата Clash.
+- **Наборы** в маршрутизации: нейросети (ChatGPT, Claude, Gemini… или все сразу), игры, видео, соцсети, мессенджеры, страны (RU, PL, US…), реклама — напрямую, через VPN, через конкретный сервер или блок.
+- **Свой сервер для программ и папок** (Valorant + Riot, Discord, Roblox…).
+- **Несколько туннелей**: дополнительные адаптеры, у каждого свой сервер.
+- **Telegram**: прокси UniConnect добавляется в Telegram одной кнопкой; MTProto-ссылки из подписок.
+- Честный пинг и автовыбор (настоящий запрос через каждый сервер), TLS-отпечаток вашего браузера, автообновление подписок с напоминанием об окончании и HWID, автообновление гео-баз, мастер первого запуска, плитка «Мой IP», настраиваемая главная, иконка программы меняет и ярлык.
 
 ### Конфиденциальность
 
-Нет аккаунтов, телеметрии и аналитики. Ваши серверы, подписки и настройки хранятся только у вас в папке `config` и в репозиторий не попадают.
+Нет аккаунтов, телеметрии и аналитики. Ваши серверы, подписки и настройки хранятся только у вас и в репозиторий не попадают.

@@ -196,7 +196,7 @@ test('генератор sing-box: свой сервер для приложен
   const a = parseServerLink(L(1, 'main.example.com')); const c = parseServerLink(L(2, 'second.example.com'));
   const out = generateSingboxConfig({ profile: defaultProfile(), servers: [a, c], selectedServerId: a.id,
     apps: [{ exe: 'game.exe', mode: 'vpn', serverId: c.id }], settings: { tun: { enabled: false } } }).config;
-  const rule = out.route.rules.find((r) => r.process_name?.includes('game.exe'));
+  const rule = out.route.rules.find((r) => r.process_path_regex?.[0].includes('game\\.exe'));
   assert.equal(rule.outbound, `srv-${c.id}`);
   assert.ok(out.outbounds.some((o) => o.tag === `srv-${c.id}`));
 });

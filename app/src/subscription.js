@@ -1,6 +1,8 @@
 // Загрузка и разбор подписок с панелей (3x-ui, Marzban, Remnawave и т.п.)
 import { parseServerLink } from './links.js';
 import { looksLikeJson, parseJsonSubscription } from './jsonsub.js';
+import { looksLikeClash, parseClashYaml, parseTelegramProxy } from './clash.js';
+import { parseWgConf } from './awg.js';
 
 export function decodeMaybeBase64(text) {
   const t = text.trim();
@@ -15,16 +17,26 @@ export function decodeMaybeBase64(text) {
 export function parseSubscriptionText(text) {
   const t = decodeMaybeBase64(text.trim());
   if (looksLikeJson(t)) return parseJsonSubscription(t); // конфиги Xray или sing-box
-  if (/^(proxies|proxy-groups|mixed-port|port):/m.test(t)) throw new Error('Подписка отдаёт конфиг Clash (YAML), этот формат пока не поддерживается. В настройках смените User-Agent подписки на v2rayN/7.0 и обновите её.');
-  const servers = [];
+  if (looksLikeClash(t)) return parseClashYaml(t); // Clash / mihomo: все протоколы mihomo, включая AmneziaWG
+  // подписка с конфигами WireGuard / AmneziaWG ([Interface] … [Peer] …), один или несколько подряд
+  if (/^\s*\[Interface\]/im.test(t)) {
+    const servers = []; let skipped = 0;
+    for (const part of t.split(/(?=^\s*\[Interface\])/im).filter((x) => /\[Interface\]/i.test(x))) {
+      try { servers.push(parseWgConf(part)); } catch { skipped++; }
+    }
+    return { servers, skipped };
+  }
+  const servers = [], telegram = [];
   let skipped = 0;
   for (const line of t.split(/\r?\n/)) {
     const l = line.trim();
     if (!l) continue;
+    const tg = parseTelegramProxy(l);
+    if (tg) { telegram.push(tg); continue; }
     if (!/^[a-z0-9]+:\/\//i.test(l)) { skipped++; continue; }
     try { servers.push(parseServerLink(l)); } catch { skipped++; }
   }
-  return { servers, skipped };
+  return { servers, skipped, telegram };
 }
 
 // 'upload=1; download=2; total=3; expire=4'
@@ -44,15 +56,37 @@ function titleFrom(h) {
   try { return decodeURIComponent(h); } catch { return h; }
 }
 
-export async function fetchSubscription(url, userAgent = 'v2rayN/7.0') {
-  const res = await fetch(url, { headers: { 'User-Agent': userAgent }, signal: AbortSignal.timeout(20000) });
+const keyOf = (x) => `${x.protocol}|${String(x.address).toLowerCase()}|${x.port}`;
+export const CLASH_UA = 'clash.meta/v1.19.34 mihomo/1.19.34';
+
+// headers — дополнительные заголовки (HWID устройства для панелей с ограничением числа устройств)
+export async function fetchSubscription(url, userAgent = 'v2rayN/7.0', headers = {}) {
+  const get = (ua) => fetch(url, { headers: { 'User-Agent': ua, ...headers }, signal: AbortSignal.timeout(20000) });
+  const res = await get(userAgent);
   if (!res.ok) throw new Error(`Подписка вернула HTTP ${res.status}`);
-  const { servers, skipped, routing } = parseSubscriptionText(await res.text());
-  if (!servers.length) throw new Error('В подписке не найдено ни одного сервера, старый список не тронут.');
+  const text = await res.text();
+  let parsed;
+  try { parsed = parseSubscriptionText(text); } catch (e) { parsed = { servers: [], skipped: 0, error: e }; }
+  const servers = [...parsed.servers];
+  // Панель отдала ссылки или JSON — спросим ещё формат Clash: только в нём бывают AmneziaWG, WireGuard, Hysteria v1, SSR и другие.
+  // Из него берём лишь серверы, которых в основном ответе нет.
+  let extra = 0;
+  if (!looksLikeClash(decodeMaybeBase64(text)) && !/mihomo|clash/i.test(userAgent)) {
+    try {
+      const r2 = await get(CLASH_UA);
+      const t2 = r2.ok ? decodeMaybeBase64(await r2.text()) : '';
+      if (looksLikeClash(t2)) {
+        const have = new Set(servers.map(keyOf));
+        for (const x of parseClashYaml(t2).servers) if (!have.has(keyOf(x))) { servers.push(x); have.add(keyOf(x)); extra++; }
+      }
+    } catch { /* второй формат необязателен */ }
+  }
+  if (!servers.length) throw parsed.error ?? new Error('В подписке не найдено ни одного сервера, старый список не тронут.');
   return {
-    servers, skipped, routing: routing ?? null,
+    servers, skipped: parsed.skipped, routing: parsed.routing ?? null, telegram: parsed.telegram ?? [], extraFromClash: extra,
     title: titleFrom(res.headers.get('profile-title')),
     userinfo: parseUserInfo(res.headers.get('subscription-userinfo')),
     intervalHours: Number(res.headers.get('profile-update-interval')) || 12,
+    announce: titleFrom(res.headers.get('announce') ?? ''),
   };
 }

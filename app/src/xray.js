@@ -13,7 +13,7 @@ const defaults = (s = {}) => ({
   tun: { enabled: true, name: 'tun_uniconnect', mtu: 1500, ...(s.tun || {}) },
   systemProxy: { enabled: true, socksPort: 10808, httpPort: 10809, listen: '127.0.0.1', ...(s.systemProxy || {}) },
   sniffing: { enabled: true, routeOnly: true, quic: false, excludedDomains: [], ...(s.sniffing || {}) },
-  ipType: s.ipType ?? 'auto', // auto | ipv4
+  ipType: s.ipType ?? 'auto', // auto | ipv4 | prefer4 | prefer6 | ipv6
   logLevel: s.logLevel ?? 'warning',
   accessLog: s.accessLog ?? false,
   bypassMesh: s.bypassMesh ?? true,
@@ -26,7 +26,8 @@ const defaults = (s = {}) => ({
 function streamSettings(server) {
   const st = server.stream;
   if (!st) return undefined;
-  const out = { network: st.network === 'splithttp' ? 'xhttp' : st.network, security: st.security };
+  const net = String(st.network || 'tcp').toLowerCase();
+  const out = { network: net === 'splithttp' ? 'xhttp' : net === 'mkcp' ? 'kcp' : net, security: st.security };
   if (st.security === 'tls') {
     out.tlsSettings = {
       serverName: st.sni || server.address, fingerprint: st.fp || undefined,
@@ -40,7 +41,29 @@ function streamSettings(server) {
   }
   if (out.network === 'xhttp') out.xhttpSettings = { path: st.path || '/', host: st.host || undefined, mode: st.mode || 'auto', extra: st.extra || undefined }; // extra — из JSON-подписок
   if (out.network === 'ws') out.wsSettings = { path: st.path || '/', headers: st.host ? { Host: st.host } : undefined };
-  if (out.network === 'grpc') out.grpcSettings = { serviceName: st.serviceName };
+  if (out.network === 'grpc') out.grpcSettings = { serviceName: st.serviceName, authority: st.authority || undefined, multiMode: st.mode === 'multi' || undefined };
+  if (out.network === 'httpupgrade') out.httpupgradeSettings = { path: st.path || '/', host: st.host || undefined };
+  // RAW (бывший TCP) с маскировкой под HTTP-запрос
+  if ((out.network === 'tcp' || out.network === 'raw') && st.headerType === 'http') {
+    out.rawSettings = { header: { type: 'http', request: { path: (st.path || '/').split(','), headers: st.host ? { Host: st.host.split(',') } : undefined } } };
+  }
+  // mKCP: в новом Xray seed и маскировка заголовка задаются через finalmask (mkcp-legacy)
+  if (out.network === 'kcp') {
+    out.kcpSettings = {};
+    const masks = [];
+    if (st.headerType && st.headerType !== 'none') masks.push({ type: 'mkcp-legacy', settings: { header: st.headerType, value: st.headerType === 'dns' ? st.host || undefined : undefined } });
+    masks.push({ type: 'mkcp-legacy', settings: st.seed ? { value: st.seed } : {} });
+    out.finalmask = { udp: masks };
+  }
+  if (out.network === 'xdrive') out.xdriveSettings = st.extra ?? {};
+  // из Xray-JSON подписки: исходные настройки транспорта поверх собранных (без sockopt — его ставит UniConnect)
+  if (st.xray && typeof st.xray === 'object') {
+    const { sockopt, ...orig } = st.xray;
+    const merged = { ...out, ...orig, network: out.network };
+    // отпечаток TLS выбирает UniConnect (под браузер по умолчанию), а не подписка
+    for (const k of ['tlsSettings', 'realitySettings']) if (merged[k] && st.fp) merged[k] = { ...merged[k], fingerprint: st.fp };
+    return merged;
+  }
   return out;
 }
 
@@ -49,7 +72,7 @@ export function buildOutbound(server, tag, warnings) {
     case 'vless':
       return { tag, protocol: 'vless', streamSettings: streamSettings(server), settings: {
         vnext: [{ address: server.address, port: server.port, users: [{
-          id: server.uuid, encryption: 'none', flow: server.flow || undefined }] }] } };
+          id: server.uuid, encryption: server.encryption || 'none', flow: server.flow || undefined }] }] } };
     case 'vmess':
       return { tag, protocol: 'vmess', streamSettings: streamSettings(server), settings: {
         vnext: [{ address: server.address, port: server.port, users: [{
@@ -70,6 +93,30 @@ export function buildOutbound(server, tag, warnings) {
       warnings.push(`Сервер «${server.name}» (${server.protocol}) Xray не поддерживает, для него нужен sing-box.`);
       return null;
   }
+}
+
+// Автовыбор из JSON-подписки: узлы балансировщика как есть (Xray сам их запустит), теги с префиксом,
+// чтобы не пересечься с нашими; сам балансировщик называется tag, правила на него переводятся в balancerTag.
+export function buildGroup(grp, tag) {
+  const pre = `${tag}-g-`;
+  const map = (t) => (t == null ? t : pre + t);
+  const outbounds = grp.outbounds.map((o) => {
+    const c = JSON.parse(JSON.stringify(o));
+    c.tag = map(o.tag);
+    if (c.streamSettings?.sockopt?.dialerProxy) c.streamSettings.sockopt.dialerProxy = map(c.streamSettings.sockopt.dialerProxy);
+    if (c.proxySettings?.tag) c.proxySettings.tag = map(c.proxySettings.tag);
+    return c;
+  });
+  const selector = grp.balancer.selector.map(map);
+  const strategy = grp.balancer.strategy ?? { type: 'leastPing' };
+  const balancer = { tag, selector, strategy, ...(grp.balancer.fallbackTag && grp.outbounds.some((o) => o.tag === grp.balancer.fallbackTag) ? { fallbackTag: map(grp.balancer.fallbackTag) } : {}) };
+  const obs = grp.observatory ?? {};
+  const probeUrl = obs.probeUrl || 'https://www.gstatic.com/generate_204';
+  const probeInterval = obs.probeInterval || '1m';
+  const watch = strategy.type === 'leastLoad'
+    ? { burstObservatory: { subjectSelector: selector, pingConfig: { destination: probeUrl, interval: probeInterval, timeout: '5s', sampling: 2 } } }
+    : { observatory: { subjectSelector: selector, probeUrl, probeInterval, enableConcurrency: true } };
+  return { outbounds, balancer, watch };
 }
 
 // Сервер + его мосты: tag, tag-via1, … Каждый звено ходит через следующее (dialerProxy).
@@ -115,6 +162,7 @@ const isIpHost = (h) => /^[0-9.]+$/.test(h) || String(h).includes(':');
 export function hostsOf(outbounds) {
   const set = new Set();
   for (const o of outbounds) {
+    if (typeof o.settings?.address === 'string') set.add(o.settings.address); // новый «плоский» формат Xray
     for (const v of o.settings?.vnext ?? []) set.add(v.address);
     for (const v of o.settings?.servers ?? []) set.add(v.address);
     for (const p of o.settings?.peers ?? []) set.add(String(p.endpoint).replace(/:\d+$/, '').replace(/^\[|\]$/g, ''));
@@ -129,8 +177,10 @@ export function generateXrayConfig({ profile, servers, selectedServerId, apps = 
 
   const selected = byId.get(selectedServerId);
   if (!selected) throw new Error('Выбранный сервер не найден');
+  const group = selected.group?.xray ? buildGroup(selected.group.xray, TAGS.proxy) : null;
+  if (group) warnings.push(`Автовыбор: ${group.balancer.selector.length > 1 ? 'узлы' : 'узел'} из подписки, Xray сам держит соединение через самый быстрый (${group.balancer.strategy.type}).`);
   const outbounds = [
-    ...buildChain(selected, TAGS.proxy, byId, warnings),
+    ...(group ? group.outbounds : buildChain(selected, TAGS.proxy, byId, warnings)),
     { tag: TAGS.direct, protocol: 'freedom', streamSettings: { sockopt: { domainStrategy: 'UseIP' } } },
     { tag: TAGS.block, protocol: 'blackhole' },
     { tag: TAGS.dnsOut, protocol: 'dns' },
@@ -206,7 +256,7 @@ export function generateXrayConfig({ profile, servers, selectedServerId, apps = 
   if (profile.excludedRoutes.length) rules.push({ type: 'field', ip: profile.excludedRoutes, outboundTag: TAGS.direct });
   if (s.bypassMesh) {
     rules.push({ type: 'field', ip: MESH_DIRECT_IPS, outboundTag: TAGS.direct });
-    rules.push({ type: 'field', network: 'udp', port: '3478,41641', outboundTag: TAGS.direct }); // STUN и Tailscale
+    rules.push({ type: 'field', network: 'udp', port: '41641', outboundTag: TAGS.direct }); // Tailscale. STUN (3478) — нет: голос в играх (Roblox, Discord) узнаёт через него адрес и рвётся, если STUN идёт мимо VPN, а звук через VPN
   }
 
   // 1) выбор пользователя по приложениям, приоритет выше всех правил
@@ -252,12 +302,18 @@ export function generateXrayConfig({ profile, servers, selectedServerId, apps = 
       api: { tag: 'api', services: ['StatsService'] }, stats: {},
       policy: { system: { statsInboundUplink: true, statsInboundDownlink: true, statsOutboundUplink: true, statsOutboundDownlink: true } },
     } : {}),
-    dns: { hosts: { ...(profile.dnsHosts ?? {}), ...Object.fromEntries(serverHosts.filter((h) => resolved[h]?.length).map((h) => [h, resolved[h]])) }, servers: dnsServers, queryStrategy: s.ipType === 'ipv4' ? 'UseIPv4' : 'UseIP' },
+    dns: { hosts: { ...(profile.dnsHosts ?? {}), ...Object.fromEntries(serverHosts.filter((h) => resolved[h]?.length).map((h) => [h, resolved[h]])) }, servers: dnsServers, queryStrategy: { ipv4: 'UseIPv4' }[s.ipType] ?? 'UseIP' },
     ...(fakeDns ? { fakedns: [{ ipPool: '198.18.0.0/15', poolSize: 65535 }, { ipPool: 'fc00::/18', poolSize: 65535 }] } : {}),
     inbounds,
     outbounds,
     routing: { domainStrategy: profile.domainStrategy, rules },
   };
+  if (group) {
+    // в Xray на балансировщик ссылаются balancerTag, а не outboundTag
+    for (const r of rules) if (r.outboundTag === TAGS.proxy) { delete r.outboundTag; r.balancerTag = TAGS.proxy; }
+    config.routing.balancers = [group.balancer];
+    Object.assign(config, group.watch);
+  }
 
   if (apps.some((a) => a.mode !== 'default')) warnings.push('Правила по процессам: проверьте на вашей версии Xray на Windows, в некоторых релизах сопоставление ломалось при включённом снифинге.');
 

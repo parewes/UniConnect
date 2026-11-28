@@ -119,13 +119,21 @@ const zapAdd = async (rows) => {
   await call('setZapret', { custom: [...cur, ...fresh] });
 };
 
+// папка: включить — добавить все её процессы, выключить — убрать
+const zapFolder = async (f, on) => {
+  const keys = new Set(f.exes.map(exeKey));
+  const cur = S.zapret.custom.map(zapKeep).filter((c) => !keys.has(exeKey(c.exe)));
+  await call('setZapret', { custom: on ? [...cur, ...f.exes.map((exe) => zapEntry({ exe, title: exe.replace(/\.exe$/i, '') }))] : cur });
+  toast(on ? `${f.name}: обход включён для ${f.exes.length} процессов` : `${f.name}: обход выключен`);
+};
+
 function zapPicker(z) {
   return appPicker({
     id: 'zapret', title: 'Свои программы и игры',
     subtitle: 'Отметьте программы и игры, которым нужен обход. Zapret действует по их адресам (домены, подсети и адреса, которые он запомнит сам), а при включённом VPN они идут напрямую.',
     selectedLabel: 'Выбрано', fileTitle: 'Выберите программу или игру для Zapret', fileName: 'zapret-apps.json',
     selected: () => new Map(S.zapret.custom.map((c) => [exeKey(c.exe), c])),
-    onToggle: zapToggle, onAdd: zapAdd,
+    onToggle: zapToggle, onAdd: zapAdd, onFolder: zapFolder,
     onClear: () => call('setZapret', { custom: [] }),
     exportData: () => S.zapret.custom.map(({ name, exe, path, domains }) => ({ name, exe, path, domains })),
     emptyHint: 'Список пуст. Нажмите «Обновить», чтобы найти установленные игры и программы, или добавьте файл.',
