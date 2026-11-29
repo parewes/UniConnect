@@ -283,17 +283,35 @@ function webPanelCard() {
       h('button', { class: 'btn', onclick: safe(async () => { toast('Скачиваю свежую версию панели…'); const r = await call('updateWebPanel'); toast(`Панель ${r.name} обновлена`); }) }, 'Обновить файлы панели')));
 }
 
+// Боковая панель: развёрнутая (значки + названия разделов, как в INCY) или свёрнутая (только значки). Выбор запоминается.
+function sideOpen() {
+  try { const v = localStorage.getItem('sideOpen'); return v == null ? true : v === '1'; } catch { return true; }
+}
+function toggleSide() {
+  try { localStorage.setItem('sideOpen', sideOpen() ? '0' : '1'); } catch { /* ignore */ }
+  drawSide();
+}
+
 function drawSide() {
   const st = S.status.state;
-  const navBtn = ([id, ico, name]) => h('button', { class: 'nav' + (page === id || (id === 'servers' && page === 'pingset') ? ' active' : ''), title: name, onclick: () => go(id) }, icon(ico, 22),
+  const open = sideOpen();
+  const label = (name) => open && h('span', { class: 'nav-label' }, name.split(':')[0]);
+  const navBtn = ([id, ico, name]) => h('button', { class: 'nav' + (page === id || (id === 'servers' && page === 'pingset') ? ' active' : ''), title: open && !name.includes(':') ? null : name, onclick: () => go(id) }, icon(ico, 22),
+    label(name),
     id === 'home' && st !== 'off' && h('i', { class: 'badge ' + st }),
     id === 'zapret' && S.zapret?.runtime?.running && h('i', { class: 'badge on' }));
-  document.getElementById('side').replaceChildren(
-    h('div', { class: 'logo' }, h('img', { class: 'appicon', src: iconSrc(S.settings.appIcon), alt: 'UniConnect' })),
+  const side = document.getElementById('side');
+  side.className = open ? 'open' : '';
+  side.replaceChildren(
+    h('div', { class: 'side-head' },
+      h('div', { class: 'logo' }, h('img', { class: 'appicon', src: iconSrc(S.settings.appIcon), alt: 'UniConnect' })),
+      open && h('span', { class: 'side-title' }, 'UniConnect'),
+      h('button', { class: 'side-toggle', title: open ? 'Свернуть панель' : 'Развернуть панель: названия разделов', onclick: toggleSide }, icon('chevron', 16))),
     ...NAV.filter(([id]) => id !== 'zapret' || !S.platform || S.platform === 'win32').map(navBtn), // Zapret (WinDivert) есть только в Windows
-    h('button', { class: 'nav' + (webOpening ? ' busy' : ''), title: 'Веб-панель в браузере (zashboard и др.): трафик, соединения, правила', onclick: openWebPanel }, icon('globe', 22)),
+    h('button', { class: 'nav' + (webOpening ? ' busy' : ''), title: 'Веб-панель в браузере (zashboard и др.): трафик, соединения, правила', onclick: openWebPanel }, icon('globe', 22), label('Веб-панель')),
     h('div', { class: 'grow' }),
     navBtn(['settings', 'gear', 'Настройки']),
+    h('div', { class: 'side-ver', title: 'Версия UniConnect' }, S.version ? `v${S.version}` : ''),
   );
 }
 
@@ -1327,7 +1345,7 @@ function pageWelcome() {
   if (wiz.step === 0) body = [h('h2', {}, 'Добро пожаловать в UniConnect'),
     h('div', { class: 'sub' }, 'UniConnect — программа для подключения к вашим VPN-серверам: подписки, ключи и конфиги любых популярных протоколов в одном окне.'),
     h('div', { class: 'banner info small', style: 'margin-top:12px' }, 'Программа предназначена для личного некоммерческого использования. UniConnect не продаёт серверы и не собирает ваши данные: всё хранится только на этом компьютере. Вы сами отвечаете за то, как используете программу и серверы.'),
-    h('div', { class: 'flex wiz-nav' }, h('button', { class: 'btn', onclick: () => { try { window.close(); } catch { /* ignore */ } } }, 'Выход'), h('button', { class: 'btn primary', onclick: next }, 'Согласен'))];
+    h('div', { class: 'flex wiz-nav' }, h('button', { class: 'btn', onclick: () => { try { window.close(); } catch { /* ignore */ } } }, 'Закрыть'), h('button', { class: 'btn primary', onclick: next }, 'Согласен'))];
   else if (wiz.step === 1) body = [h('h2', {}, 'Где вы сейчас находитесь?'),
     h('div', { class: 'sub' }, 'От этого зависит, какие сайты пойдут напрямую (например, банки и госуслуги своей страны), а какие — через VPN.'),
     h('div', { class: 'wiz-grid' }, WIZ_COUNTRIES.map(([id, flag, name]) => h('button', { class: 'wiz-opt' + (wiz.country === id ? ' on' : ''), onclick: () => { wiz.country = id; draw(); } }, h('span', { class: 'wiz-flag' }, flag), name))),
