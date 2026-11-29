@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>UniConnect</title>
+  <link rel="stylesheet" href="app.css">
+  <script src="shims/buffer.js"></script>
+  <script type="importmap">
+  {
+    "imports": {
+      "node:crypto": "./shims/node-crypto.js",
+      "node:zlib": "./shims/node-zlib.js",
+      "node:path": "./shims/node-path.js",
+      "node:child_process": "./shims/node-stub.js",
+      "node:util": "./shims/node-stub.js",
+      "node:fs": "./shims/node-stub.js",
+      "node:module": "./shims/node-stub.js"
+    }
+  }
+  </script>
+  <script type="module" src="ui.js"></script>
+</head>
+<body>
+  <div id="app"><div class="boot">UniConnect</div></div>
+  <nav id="nav"></nav>
+  <div id="toast"></div>
+</body>
+</html>
