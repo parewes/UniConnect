@@ -254,7 +254,7 @@ test('Панель: обзор принимает трафик, вкладки �
 
 test('Настройки: автоподключение выбирает серверы и режим', async () => {
   const { t, b, main } = await boot();
-  t.setPage('settings'); t.draw();
+  t.setPage('set-conn'); t.draw();
   assert.match(main.textContent, /Автоподключение/);
   const rows = all(main, (n) => hasCls(n, 'arow2'));
   assert.equal(rows.length, 2, 'оба сервера в списке');
@@ -388,7 +388,7 @@ test('вид главной настраивается только в Наст�
   t.setPage('home'); t.draw();
   assert.ok(all(main, (n) => hasCls(n, 'home-grid')).length, 'по умолчанию — как было, две колонки');
   assert.equal(all(main, (n) => n.tag === 'button' && /Вид главной/.test(n.attrs?.title ?? '')).length, 0, 'на главной кнопки правки нет');
-  t.setPage('settings'); t.draw();
+  t.setPage('set-look'); t.draw();
   fire(button(main, 'Одна колонка'), 'click'); await tick();
   assert.equal(JSON.parse(mem.homeLayout).mode, 'one');
   const card = all(main, (n) => hasCls(n, 'card') && n.textContent.startsWith('Главный экран'))[0];
