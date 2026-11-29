@@ -19,7 +19,7 @@ go build -trimpath -ldflags "-H windowsgui -s -w" -o "$ROOT/UniConnect.exe" ./la
 echo "== содержимое установщика"
 TMP=$(mktemp -d)
 mkdir -p "$TMP/UniConnect"
-( cd "$ROOT" && tar --exclude='./installer' --exclude='./dist' --exclude='./config/*' --exclude='./runtime/*' \
+( cd "$ROOT" && tar --exclude='./installer' --exclude='./dist' --exclude='./android' --exclude='./.git' --exclude='./config/*' --exclude='./runtime/*' \
     --exclude='./Собрать UniConnect.exe.bat' --exclude='./launcher/UniConnect.cs' --exclude='*/node_modules' -cf - . ) | tar -xf - -C "$TMP/UniConnect"
 touch "$TMP/UniConnect/config/.keep" "$TMP/UniConnect/runtime/.keep"
 rm -f setup/payload.zip
