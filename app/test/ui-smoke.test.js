@@ -154,12 +154,15 @@ test('Zapret: сервисы, свои программы, файл и вруч�
   const add = all(main, (n) => hasCls(n, 'pmanual'))[0];
   fire(button(add, 'Добавить', true), 'click');
   await tick();
+  // на медленной машине (GitHub Actions) новое состояние доходит до UI не сразу
+  for (let i = 0; i < 100 && !t.S.zapret.custom.some((c) => c.exe === 'foo.exe'); i++) await tick();
   assert.ok(b.state.zapret.custom.some((c) => c.exe === 'foo.exe'), 'foo.exe добавлена');
   assert.match(t.S.zapret.custom.map((c) => c.exe).join(), /foo\.exe/, 'UI получил новое состояние');
 
   // файл через системный диалог
   fire(button(main, 'Добавить файл'), 'click');
   await tick();
+  for (let i = 0; i < 100 && !t.S.zapret.custom.some((c) => c.exe === 'bar.exe'); i++) await tick();
   assert.ok(calls.some((c) => c[0] === 'pickFiles'));
   assert.ok(b.state.zapret.custom.some((c) => c.exe === 'bar.exe'), 'bar.exe добавлена из диалога');
 
@@ -169,6 +172,7 @@ test('Zapret: сервисы, свои программы, файл и вруч�
   const csw = all(cs, (n) => n.tag === 'input' && n.attrs.type === 'checkbox').pop();
   csw.checked = true; fire(csw, 'change');
   await tick();
+  for (let i = 0; i < 100 && !t.S.zapret.custom.some((c) => c.exe === 'cs2.exe'); i++) await tick();
   assert.ok(b.state.zapret.custom.some((c) => c.exe === 'cs2.exe'));
 
   // во вкладке «Приложения» программа из Zapret помечена меткой
