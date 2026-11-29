@@ -78,6 +78,8 @@ const ICONS = {
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   chip: '<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 3v3M12 3v3M15 3v3M9 18v3M12 18v3M15 18v3M3 9h3M3 12h3M3 15h3M18 9h3M18 12h3M18 15h3"/>',
   folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/>',
+  palette: '<path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.8-.8 1.8-1.8 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-1 .8-1.8 1.8-1.8H17a4 4 0 0 0 4-4c0-4.4-4-8-9-8z"/><circle cx="7.5" cy="11.5" r="1.2" fill="currentColor"/><circle cx="10.5" cy="7.5" r="1.2" fill="currentColor"/><circle cx="15.5" cy="7.5" r="1.2" fill="currentColor"/>',
+  wifi: '<path d="M2 9a15 15 0 0 1 20 0M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0"/><circle cx="12" cy="19.5" r="1.2" fill="currentColor"/>',
   globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/>',
 };
 const icon = (name, size = 20) => {
@@ -296,7 +298,7 @@ function drawSide() {
   const st = S.status.state;
   const open = sideOpen();
   const label = (name) => open && h('span', { class: 'nav-label' }, name.split(':')[0]);
-  const navBtn = ([id, ico, name]) => h('button', { class: 'nav' + (page === id || (id === 'servers' && page === 'pingset') ? ' active' : ''), title: open && !name.includes(':') ? null : name, onclick: () => go(id) }, icon(ico, 22),
+  const navBtn = ([id, ico, name]) => h('button', { class: 'nav' + (page === id || (id === 'servers' && page === 'pingset') || (id === 'settings' && String(page).startsWith('set-')) ? ' active' : ''), title: open && !name.includes(':') ? null : name, onclick: () => go(id) }, icon(ico, 22),
     label(name),
     id === 'home' && st !== 'off' && h('i', { class: 'badge ' + st }),
     id === 'zapret' && S.zapret?.runtime?.running && h('i', { class: 'badge on' }));
@@ -1211,7 +1213,7 @@ function backupCard() {
       file));
 }
 
-function pageSettings() {
+function settingsCtx() {
   const s = S.settings, t = s.theme;
   askBrowserFp();
   const setTheme = (patch, instant = false) => {
@@ -1231,7 +1233,40 @@ function pageSettings() {
 
   const accentNow = t.accent || (PRESETS[t.preset]?.v?.accent ?? '#5b8cff');
   const cs = core;
+  return { s, t, setTheme, range, themeCards, accentNow, cs };
+}
+
+const BACK = (title) => h('div', { class: 'backhead' }, h('button', { class: 'ibtn round back', title: 'Назад', onclick: () => go('settings') }, icon('chevron', 18)), h('h1', {}, title));
+// строка-раздел как в INCY: значок, название, что внутри, стрелка
+const SECTION = (label, ico, title, sub, target) => [h('div', { class: 'label setsec' }, label),
+  h('button', { class: 'card setlink', onclick: () => go(target) }, h('span', { class: 'setico' }, icon(ico, 20)),
+    h('div', { class: 'grow' }, h('div', { class: 'title' }, title), h('div', { class: 'sub' }, sub)), h('span', { class: 'setarrow' }, icon('chevron', 16)))];
+
+function pageSettings() {
+  const { s, t } = settingsCtx();
+  const themeName = PRESETS[t.preset]?.name ?? 'Тёмная';
+  const L = homeLayout();
+  const modeName = { one: 'одна колонка', split: 'две колонки', compact: 'компактная' }[L.mode] ?? '';
   return [h('h1', {}, 'Настройки'),
+    S.shell === 'electron' && h('div', { class: 'card' }, h('h2', {}, 'Окно и трей'),
+      Row('Крестик прячет в трей', s.trayOnClose !== false ? 'Окно закрывается, а UniConnect и VPN продолжают работать: значок у часов. Выйти — правой кнопкой по значку → «Выход»' : 'Крестик полностью закрывает программу и отключает VPN',
+        Switch(s.trayOnClose !== false, (v) => patchSettings({ trayOnClose: v }))),
+      Row('Сворачивать в трей', 'Кнопка «свернуть» убирает окно с панели задач в трей', Switch(!!s.trayOnMinimize, (v) => patchSettings({ trayOnMinimize: v })))),
+    updateCard(),
+    ...SECTION('ОФОРМЛЕНИЕ', 'palette', 'Оформление', `${themeName} · язык, иконка, цвета · главный экран: ${modeName}`, 'set-look'),
+    ...SECTION('СОЕДИНЕНИЕ', 'wifi', 'Соединение', 'Автоподключение, аварийное отключение, сеть и LAN, проверка серверов, ядра, веб-панель', 'set-conn'),
+    h('div', { class: 'label setsec' }, 'ПРОГРАММА'),
+    subsCard(),
+    backupCard(),
+    h('div', { class: 'card flex' }, h('div', { class: 'grow' }, h('div', { class: 'title' }, 'Первоначальная настройка'), h('div', { class: 'sub' }, 'Мастер: страна, шаблоны правил, ключ или подписка')),
+      h('button', { class: 'btn', onclick: () => { wiz = null; go('welcome'); } }, 'Пройти заново')),
+    aboutCard(),
+    resetCard()];
+}
+
+function pageSettingsLook() {
+  const { s, t, setTheme, range, themeCards, accentNow } = settingsCtx();
+  return [BACK('Оформление'),
     h('div', { class: 'card stack' }, h('h2', {}, 'Оформление'), ...langIconRows(s), h('div', { class: 'themes' }, themeCards),
       h('div', { class: 'row' }, h('div', { style: 'width:170px' }, 'Акцентный цвет'),
         h('div', { class: 'swatches' }, ACCENTS.map((c) => h('div', { class: 'swatch' + (t.accent === c ? ' on' : ''), style: `background:${c}`, onclick: () => setTheme({ accent: c }, true) })),
@@ -1242,13 +1277,13 @@ function pageSettings() {
       Row('Плотность', null, Seg([['comfortable', 'Обычная'], ['compact', 'Компактная']], t.density, (v) => setTheme({ density: v }, true))),
       Row('Анимации', null, Switch(t.motion, (v) => setTheme({ motion: v }, true)))),
     homeLayoutCard(),
+  ];
+}
+
+function pageSettingsConn() {
+  const { s, cs } = settingsCtx();
+  return [BACK('Соединение'),
     autoCard(),
-    S.shell === 'electron' && h('div', { class: 'card' }, h('h2', {}, 'Окно и трей'),
-      Row('Крестик прячет в трей', s.trayOnClose !== false ? 'Окно закрывается, а UniConnect и VPN продолжают работать: значок у часов. Выйти — правой кнопкой по значку → «Выход»' : 'Крестик полностью закрывает программу и отключает VPN',
-        Switch(s.trayOnClose !== false, (v) => patchSettings({ trayOnClose: v }))),
-      Row('Сворачивать в трей', 'Кнопка «свернуть» убирает окно с панели задач в трей', Switch(!!s.trayOnMinimize, (v) => patchSettings({ trayOnMinimize: v })))),
-    webPanelCard(),
-    backupCard(),
     h('div', { class: 'card' }, h('h2', {}, 'Подключение'),
       S.killSwitch?.supported !== false && Row('Аварийное отключение', s.killSwitch
         ? 'Если VPN отключится сам (упало ядро, не удалось переподключиться), интернет блокируется через брандмауэр Windows, пока VPN не подключится снова. Кнопка «Отключить» и выход из программы блокировку снимают'
@@ -1260,7 +1295,7 @@ function pageSettings() {
       Row('Маскировка TLS', (s.tlsFingerprint ?? 'auto') === 'auto' ? `Соединение с сервером выглядит как ваш браузер по умолчанию${browserFp ? `: ${browserFp.name} → отпечаток ${browserFp.fp}` : ''}. Так незаметнее для блокировок` : (s.tlsFingerprint === 'server' ? 'Отпечаток как указан в подписке' : 'Один и тот же отпечаток для всех серверов'),
         h('select', { style: 'width:200px', onchange: (e) => patchSettings({ tlsFingerprint: e.target.value }) }, [['auto', 'Как мой браузер'], ['server', 'Как в подписке'], ['chrome', 'Chrome'], ['firefox', 'Firefox'], ['edge', 'Edge'], ['safari', 'Safari'], ['ios', 'iOS'], ['android', 'Android'], ['randomized', 'Случайный']].map(([v, l]) => h('option', { value: v, selected: (s.tlsFingerprint ?? 'auto') === v }, l)))),
       Row('Уровень логов ядра', null, h('select', { style: 'width:160px', onchange: (e) => patchSettings({ logLevel: e.target.value }) }, ['debug', 'info', 'warning', 'error', 'none'].map((v) => h('option', { value: v, selected: s.logLevel === v }, v)))),
-      Row('User-Agent для подписок', 'Некоторые панели отдают разный формат в зависимости от него', h('input', { type: 'text', style: 'width:220px', value: s.userAgent, onchange: (e) => patchSettings({ userAgent: e.target.value.trim() || 'v2rayN/7.0' }) }))),
+      uaRow(s)),
     h('div', { class: 'card' }, h('h2', {}, 'Сеть и LAN'),
       Row('Доступ из локальной сети (LAN)', s.lan ? `Другие устройства могут использовать прокси: ${(S.lanAddresses ?? []).map((a) => a + ':' + (S.ports?.http ?? s.httpPort)).join(', ') || 'IP компьютера'}. Разрешите порты в брандмауэре Windows.` : 'Раздавать VPN телефону, ТВ и другим устройствам в вашей сети через прокси', Switch(s.lan, (v) => patchSettings({ lan: v }))),
       Row('Порт SOCKS', 'Если занят другой программой, UniConnect сам выберет соседний', h('input', { type: 'text', style: 'width:100px', value: String(s.socksPort), onchange: (e) => patchSettings({ socksPort: Number(e.target.value) || 10808 }) })),
@@ -1289,13 +1324,8 @@ function pageSettings() {
         h('button', { class: 'btn primary', disabled: !!progress, onclick: safe(() => installCore('all')) }, 'Скачать / обновить всё'),
         h('button', { class: 'btn', disabled: !!progress, onclick: safe(async () => { progress = { text: 'Начинаю…', p: 0 }; draw(); try { core = await call('updateGeo'); toast('Гео-базы обновлены'); } finally { progress = null; draw(); } }) }, 'Обновить гео-базы'),
         h('button', { class: 'btn', onclick: safe(() => call('openDataFolder')) }, 'Открыть папку данных'))),
-    subsCard(),
-    telegramCard(),
-    updateCard(),
-    h('div', { class: 'card flex' }, h('div', { class: 'grow' }, h('div', { class: 'title' }, 'Первоначальная настройка'), h('div', { class: 'sub' }, 'Мастер: страна, шаблоны правил, ключ или подписка')),
-      h('button', { class: 'btn', onclick: () => { wiz = null; go('welcome'); } }, 'Пройти заново')),
-    aboutCard(),
-    resetCard()];
+    webPanelCard(),
+  ];
 }
 
 /* ---- Главный экран: раскладка и блоки (только здесь, на главной ничего не сдвинуть случайно) ---- */
@@ -1304,7 +1334,7 @@ function homeLayoutCard() {
   const move = (i, d) => { const o = [...L.order]; [o[i], o[i + d]] = [o[i + d], o[i]]; setHomeLayout({ order: o }); };
   return h('div', { class: 'card' }, h('h2', {}, 'Главный экран'),
     Row('Раскладка', L.mode === 'compact' ? 'Компактная: подписка на весь экран, включение полоской снизу' : L.mode === 'one' ? 'Одна колонка: большая кнопка по центру, всё ниже' : 'Две колонки: кнопка слева, сводка и панели справа',
-      Seg([['split', 'Две колонки'], ['one', 'Одна колонка'], ['compact', 'Компактная']], L.mode, (v) => { setHomeLayout({ mode: v }); toast('Вид главной изменён'); })),
+      Seg([['one', 'Одна колонка'], ['split', 'Две колонки'], ['compact', 'Компактная']], L.mode, (v) => { setHomeLayout({ mode: v }); toast('Вид главной изменён'); })),
     L.mode !== 'compact' && h('div', { class: 'sub', style: 'margin:6px 0' }, 'Блоки главной: перетаскивайте мышкой за ⠿, чтобы поменять порядок, переключателем — показывать или нет'),
     L.mode !== 'compact' && L.order.map((k, i) => h('div', { class: 'row drag-row', draggable: 'true',
       ondragstart: (e) => { e.dataTransfer?.setData('text/plain', k); e.currentTarget.classList.add('dragging'); },
@@ -1366,10 +1396,42 @@ function pageWelcome() {
 }
 
 /* ---- Несколько туннелей: отдельный адаптер на каждый сервер ---- */
+// User-Agent для подписок: панели (Remnawave, Marzban, 3x-ui) по нему выбирают формат ответа. UniConnect понимает любой.
+const UA_PRESETS = [
+  ['v2rayN/7.0', 'v2rayN — ссылки (самый совместимый)'],
+  ['Happ/3.0', 'Happ — JSON Xray (балансировщики, XHTTP)'],
+  ['clash.meta', 'Clash Meta / mihomo — YAML (AmneziaWG и др.)'],
+  ['sing-box/1.12', 'sing-box — JSON'],
+  ['Hiddify/2.5', 'Hiddify'],
+  ['v2rayNG/1.10', 'v2rayNG'],
+  ['Streisand', 'Streisand'],
+];
+function uaRow(s) {
+  const cur = s.userAgent || 'v2rayN/7.0';
+  const known = UA_PRESETS.some(([v]) => v === cur);
+  return Row('User-Agent для подписок', 'Панель подписки отдаёт формат под «приложение» из этого поля. UniConnect понимает все форматы, а формат Clash дополнительно запрашивает сам, чтобы не потерять AmneziaWG и редкие протоколы. Меняйте, только если панель отдаёт не все серверы',
+    h('div', { class: 'flex' },
+      h('select', { style: 'width:280px', onchange: (e) => { if (e.target.value !== 'custom') patchSettings({ userAgent: e.target.value }); else { uaCustom = true; draw(); } } },
+        UA_PRESETS.map(([v, l]) => h('option', { value: v, selected: v === cur && !uaCustom }, l)),
+        h('option', { value: 'custom', selected: !known || uaCustom }, 'Свой…')),
+      (!known || uaCustom) && h('input', { type: 'text', style: 'width:180px', value: cur, placeholder: 'Например, Happ/3.0', onchange: (e) => { uaCustom = false; patchSettings({ userAgent: e.target.value.trim() || 'v2rayN/7.0' }); } })));
+}
+let uaCustom = false;
+
+// подписки: карточка сворачивается, развёрнутость запоминается
+function subsOpen() { try { return localStorage.getItem('subsCardOpen') === '1'; } catch { return false; } }
+function toggleSubs() { try { localStorage.setItem('subsCardOpen', subsOpen() ? '0' : '1'); } catch { /* ignore */ } draw(); }
+
 function subsCard() {
   const c = { autoUpdate: true, intervalMin: 120, onStart: true, pingOnStart: false, notify: false, expiryNotify: true, expiryDays: 3, ...(S.settings.subs ?? {}) };
   const set = (patch) => patchSettings({ subs: patch });
-  return h('div', { class: 'card' }, h('h2', {}, 'Подписки'),
+  const open = subsOpen();
+  const brief = c.autoUpdate ? `автообновление каждые ${c.intervalMin >= 60 ? c.intervalMin / 60 + ' ч' : c.intervalMin + ' мин'}` : 'без автообновления';
+  if (!open) {
+    return h('button', { class: 'card setlink', onclick: toggleSubs }, h('span', { class: 'setico' }, icon('refresh', 20)),
+      h('div', { class: 'grow' }, h('div', { class: 'title' }, 'Подписки'), h('div', { class: 'sub' }, `${brief}, уведомления, HWID`)), h('span', { class: 'setarrow down' }, icon('chevron', 16)));
+  }
+  return h('div', { class: 'card' }, h('button', { class: 'cardhead', onclick: toggleSubs }, h('h2', { style: 'margin:0' }, 'Подписки'), h('span', { class: 'grow' }), h('span', { class: 'setarrow up' }, icon('chevron', 16))),
     Row('Автообновление', 'Провайдеры добавляют и меняют серверы — подписка обновится сама', Switch(c.autoUpdate, (v) => set({ autoUpdate: v }))),
     c.autoUpdate && Row('Как часто', null, Seg([[30, '30 мин'], [60, '1 ч'], [120, '2 ч'], [360, '6 ч'], [720, '12 ч'], [1440, '24 ч']], c.intervalMin, (v) => set({ intervalMin: v }))),
     Row('Уведомлять об обновлении', 'Сообщение после каждого автообновления', Switch(c.notify, (v) => set({ notify: v }))),
@@ -1540,7 +1602,7 @@ document.addEventListener('pointerdown', (e) => {
 });
 
 /* ================= отрисовка ================= */
-const PAGES = { welcome: pageWelcome, home: pageHome, panel: pagePanel, pingset: pageSettingsPing, servers: pageServers, apps: pageApps, zapret: pageZapret, routing: pageRouting, bridges: pageBridges, logs: pageLogs, settings: pageSettings };
+const PAGES = { welcome: pageWelcome, home: pageHome, panel: pagePanel, pingset: pageSettingsPing, servers: pageServers, apps: pageApps, zapret: pageZapret, routing: pageRouting, bridges: pageBridges, logs: pageLogs, settings: pageSettings, 'set-look': pageSettingsLook, 'set-conn': pageSettingsConn };
 // Страница перестраивается целиком, поэтому поле ввода, в котором печатали, возвращаем в фокус с тем же положением курсора
 function rememberFocus() {
   const a = document.activeElement;
