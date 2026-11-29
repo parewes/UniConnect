@@ -141,8 +141,11 @@ jobs:
             | Ubuntu / Debian (ARM64) | `uniconnect-linux-arm64.deb` |
             | Any Linux (x64) | `uniconnect-linux-x64.AppImage` |
             | Linux without install | `uniconnect-linux-*-portable.tar.gz` |
+            | Android 7+ / Meta Quest (arm64) — **beta** | `uniconnect-android-arm64.apk` |
 
             The core **UniConnect Core** (sing-box + Xray + mihomo) is already inside the installers. On its own: [parewes/uniconnect-core](https://github.com/parewes/uniconnect-core/releases/latest).
+
+            Android / Meta Quest (beta, not yet tested on a real device / бета, на устройстве ещё не проверялась): same core, subscriptions, all protocols, routing presets, per-app VPN; no Zapret and WARP. Quest 3: install with SideQuest or `adb install -r uniconnect-android-arm64.apk`, the app is in Library → Unknown sources.
 
             macOS: after copying to Applications run once `xattr -cr /Applications/UniConnect.app` (the app is not notarized by Apple).
           generate_release_notes: true
