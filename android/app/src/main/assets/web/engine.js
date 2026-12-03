@@ -5,10 +5,46 @@ import { parseSubscriptionText, parseUserInfo, decodeMaybeBase64, CLASH_UA } fro
 import { looksLikeClash, parseClashYaml } from './lib/clash.js';
 import { generateSingboxConfig, RULESET_URLS } from './lib/singbox.js';
 import { makePreset, presetInfo } from './lib/presets.js';
+import { RULE_SET_GROUPS, RULE_SETS } from './lib/rulesets.js';
 import { UC } from './bridge.js';
 
 export const UDP_PROTOCOLS = new Set(['hysteria2', 'tuic', 'wireguard', 'amneziawg', 'hysteria', 'masque', 'shadowquic', 'openvpn']);
 export const PRESETS = presetInfo();
+export const ROUTE_GROUPS = RULE_SET_GROUPS;
+export const RULE_KINDS = [
+  ['domain', 'Суффикс домена', 'example.com'], ['full', 'Домен целиком', 'www.example.com'], ['keyword', 'Ключевое слово', 'google'],
+  ['ip', 'IP / подсеть', '1.2.3.0/24'], ['geosite', 'GeoSite', 'category-ru'], ['geoip', 'GeoIP', 'ru'],
+];
+export const DNS_PRESETS = {
+  remote: [['DoH', 'https://1.1.1.1/dns-query', 'Cloudflare'], ['DoH', 'https://dns.google/dns-query', 'Google'], ['DoH', 'https://dns.quad9.net/dns-query', 'Quad9'], ['DoH', 'https://dns.adguard-dns.com/dns-query', 'AdGuard']],
+  local: [['DoU', '77.88.8.8', 'Яндекс'], ['DoU', '8.8.8.8', 'Google'], ['DoU', '1.1.1.1', 'Cloudflare'], ['DoU', '9.9.9.9', 'Quad9']],
+};
+
+// запись личного правила → список совпадений для генератора
+export function ruleMatches(r) {
+  return String(r.value ?? '').split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean)
+    .map((v) => (r.kind === 'ip' ? v : `${r.kind}:${v.replace(/^(geosite|geoip|domain|full|keyword):/i, '')}`));
+}
+
+// выбор пользователя → наборы для генератора (личные правила важнее сервисов)
+export function routingSets(s) {
+  const best = () => {
+    const ok = s.servers.filter((x) => (s.pings?.[x.id] ?? -1) >= 0).sort((a, b) => s.pings[a.id] - s.pings[b.id]);
+    return ok[0]?.id ?? 'proxy';
+  };
+  const tgt = (t) => (t === 'auto' ? best() : t);
+  const out = [];
+  for (const r of s.routeRules ?? []) {
+    if (r.off) continue;
+    const match = ruleMatches(r);
+    if (match.length) out.push({ id: r.id, name: r.name || 'Своё правило', match, target: tgt(r.target) });
+  }
+  for (const [id, t] of Object.entries(s.routeSets ?? {})) {
+    const set = RULE_SETS.get(id);
+    if (set && t) out.push({ id, name: set.name, match: set.match, target: tgt(t) });
+  }
+  return out.sort((a, b) => (a.target === 'block' ? -1 : 0) - (b.target === 'block' ? -1 : 0));
+}
 
 const uid = () => Math.random().toString(36).slice(2, 10);
 const subKey = (u) => String(u).trim().replace(/\/+$/, '').toLowerCase();
@@ -23,6 +59,7 @@ export function defaultState() {
     appsMode: 'all', // all — все приложения через VPN; only — только выбранные; except — все, кроме выбранных
     apps: [], // имена пакетов
     ipType: 'prefer4',
+    routeSets: {}, routeRules: [], routeFinal: 'preset', privateDirect: true, routeHideOff: false,
     hwid: null,
     pings: {}, // id → мс (или -1)
   };
@@ -54,8 +91,8 @@ const header = (res, name) => {
 };
 
 // та же логика, что fetchSubscription на ПК, но запрос делает Kotlin (без ограничений CORS)
-export async function fetchSubscription(url, headers) {
-  const res = await UC.http(url, { 'User-Agent': 'v2rayN/7.0', ...headers });
+export async function fetchSubscription(url, headers, ua) {
+  const res = await UC.http(url, { 'User-Agent': ua || 'v2rayN/7.0', ...headers });
   if (res.status < 200 || res.status >= 300) throw new Error(`Подписка вернула HTTP ${res.status}`);
   let parsed;
   try { parsed = parseSubscriptionText(res.text); } catch (e) { parsed = { servers: [], skipped: 0, error: e }; }
@@ -83,7 +120,7 @@ export async function fetchSubscription(url, headers) {
 export async function refreshSub(s, id) {
   const sub = s.subs.find((x) => x.id === id);
   if (!sub) throw new Error('Подписка не найдена');
-  const res = await fetchSubscription(sub.url, hwidHeaders(s));
+  const res = await fetchSubscription(sub.url, hwidHeaders(s), s.userAgent);
   const fresh = res.servers.map((x) => ({ ...x, subId: id }));
   const sel = s.servers.find((x) => x.id === s.selectedId);
   s.servers = [...s.servers.filter((x) => x.subId !== id), ...fresh];
@@ -152,14 +189,21 @@ export async function buildConfig(s, { onLog } = {}) {
   if (!server) throw new Error('Выберите сервер');
   let profile;
   try { profile = makePreset(s.profileId || 'ru-direct'); } catch { profile = makePreset('standard'); }
+  if (s.routeFinal === 'proxy') profile.globalProxy = true;
+  else if (s.routeFinal === 'direct') profile.globalProxy = false;
+  const dir = profile.rules.direct.ips;
+  if (s.privateDirect === false) profile.rules.direct.ips = dir.filter((x) => x !== 'geoip:private');
+  else if (!dir.includes('geoip:private')) dir.push('geoip:private');
+  if (s.dnsRemote?.address) profile.remoteDns = s.dnsRemote;
+  if (s.dnsLocal?.address) profile.localDns = s.dnsLocal;
   const input = {
-    profile, servers: s.servers, selectedServerId: server.id, apps: [], uni: true, serviceSets: [],
+    profile, servers: s.servers, selectedServerId: server.id, apps: [], uni: true, serviceSets: routingSets(s),
     ruleSetDir: 'rulesets',
     settings: {
-      mode: 'rules', ipType: s.ipType || 'prefer4', logLevel: 'warning', bypassMesh: true, remoteDirect: false,
-      tun: { enabled: true, name: 'tun0', mtu: 1500 },
+      mode: s.mode || 'rules', ipType: s.ipType || 'prefer4', logLevel: s.logLevel || 'warning', bypassMesh: s.bypassMesh !== false, remoteDirect: false,
+      tun: { enabled: true, name: 'tun0', mtu: s.mtu || 1500 },
       systemProxy: { enabled: false },
-      sniffing: { enabled: true, routeOnly: true, quic: false },
+      sniffing: { enabled: true, routeOnly: true, quic: !!s.sniffQuic },
     },
   };
   let gen = generateSingboxConfig(input);

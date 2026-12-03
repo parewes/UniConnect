@@ -10,9 +10,33 @@ const PRIVATE = ['geoip:private'];
 //  geosite:ru-available-only-inside — российские сервисы, которые открываются только из России,
 //  geosite:category-ru — российские сайты вне зоны .ru, geoip:ru / geoip:pl — адреса стран.
 
-// Российские сайты: зоны .ru/.su/.рф + списки, плюс крупные сервисы с CDN вне .ru (на случай, если их нет в базе)
+// Местные сервисы страны вне её доменной зоны (CDN, банки, магазины, медиа) — то же, что CountrySites в desktop/logic/profile.go.
+// Готовые гео-списки есть только для России; для России здесь CDN, которые должны идти напрямую.
+export const COUNTRY_SITES = {
+  ru: ['yandex.net', 'yandex.com', 'yastatic.net', 'yandex.cloud', 'yandexcloud.net', 'ya.cc', 'turbopages.org', 'yandex.by', 'yandex.kz', 'yandex.uz',
+    'vk.com', 'vk.me', 'vk.cc', 'vk.link', 'vkuser.net', 'vkuseraudio.net', 'vkuservideo.net', 'vk-cdn.net', 'userapi.com', 'mycdn.me', 'ok.me', 'mradx.net',
+    'mail.ru', 'my.com', 'ozonusercontent.com', 'avito.st', 'wbstatic.net', 'wbbasket.ru', 'sberbank.com', 'tbank-online.com', 'cdnvideo.net', 'ngenix.net',
+    'selcdn.net', '2gis.com', 'okko.tv', 'ivi.tv', '1tv.com', 'tass.com', 'habr.com'],
+  pl: ['allegroimg.com', 'allegrostatic.com', 'olxcdn.com', 'ocdn.eu', 'tvp.info', 'ipla.tv', 'blik.com', 'inpost.eu', 'empik.com'],
+  ua: ['ukr.net', 'unian.net', 'liga.net', 'obozrevatel.com', 'korrespondent.net', 'ria.com', 'olxcdn.com', 'megogo.net'],
+  kz: ['olxcdn.com'],
+  de: ['n26.com', 'deutschebahn.com', 'db.com', 'commerzbank.com', 'gmx.net', 'gmx.com', 'telekom.com'],
+  fi: ['verkkokauppa.com', 'nordea.com', 'finnair.com'],
+  lt: ['swedbank.com'],
+  lv: ['swedbank.com', 'airbaltic.com'],
+  ee: ['swedbank.com'],
+  tr: ['trendyol.com', 'dsmcdn.com', 'hepsiburada.com', 'hepsiburada.net', 'sahibinden.com', 'shbdn.com', 'n11.com', 'yemeksepeti.com', 'getir.com',
+    'turkishairlines.com', 'exxen.com', 'blutv.com', 'puhutv.com', 'akbank.com'],
+};
+const countryHint = (cc, tld) => {
+  const xs = COUNTRY_SITES[cc] ?? [];
+  const extra = !xs.length ? '' : xs.length <= 3 ? `, местные сервисы вне зоны (${xs.join(', ')})` : `, местные сервисы вне зоны (${xs.slice(0, 3).join(', ')} и ещё ${xs.length - 3})`;
+  return `Сайты .${tld}${extra} и IP страны (geoip:${cc}) напрямую: банки, госуслуги и магазины видят ваш настоящий адрес и открываются, даже если сервер не отвечает. Остальное через VPN.`;
+};
+
+// Российские сайты: зоны .ru/.su/.рф + списки, плюс крупные сервисы и CDN вне .ru
 const RU_DIRECT = {
-  domains: [...g('category-ru', 'ru-available-only-inside'), ...d('ru', 'su', 'xn--p1ai', 'yandex.net', 'yandex.com', 'yastatic.net', 'vk.com', 'vk.me', 'userapi.com', 'mycdn.me', 'mail.ru', 'wbstatic.net', 'wbbasket.ru')],
+  domains: [...g('category-ru', 'ru-available-only-inside'), ...d('ru', 'su', 'xn--p1ai', ...COUNTRY_SITES.ru)],
   ips: ['geoip:ru', ...PRIVATE],
 };
 // Заблокированное в России — всегда через VPN, даже если оно в зоне .ru
@@ -56,8 +80,8 @@ export const ROUTING_PRESETS = [
     make: () => build({ name: 'Россия напрямую', direct: RU_DIRECT, proxy: RU_BLOCKED, routeOrder: BLOCKED_FIRST }),
   },
   {
-    id: 'pl-direct', name: 'Польша напрямую', hint: 'Польские сайты (.pl) и польские IP (geoip:pl) напрямую: банки, госуслуги и магазины видят ваш настоящий адрес. Остальное через VPN.',
-    make: () => build({ name: 'Польша напрямую', direct: { domains: d('pl'), ips: ['geoip:pl', ...PRIVATE] }, localDns: { type: 'DoU', address: '1.1.1.1' } }),
+    id: 'pl-direct', name: 'Польша напрямую', hint: countryHint('pl', 'pl'),
+    make: () => { const c = HOME_COUNTRIES.find((x) => x.cc === 'pl'); return build({ name: 'Польша напрямую', direct: { domains: [...c.domains], ips: [...c.ips, ...PRIVATE] }, localDns: { type: 'DoU', address: '1.1.1.1' } }); },
   },
   {
     id: 'blocked-only', name: 'Только заблокированное', hint: 'Через VPN идёт только заблокированное в России по гео-базам (geosite:ru-blocked, geoip:ru-blocked), а ещё YouTube, Discord, Telegram, X, Instagram, ChatGPT, Claude и подобные. Всё остальное напрямую, VPN почти не тратит трафик.',
@@ -77,7 +101,49 @@ export const ROUTING_PRESETS = [
   },
 ];
 
-export const presetInfo = () => ROUTING_PRESETS.map(({ id, name, hint }) => ({ id, name, hint }));
+// Страны: «Сайты моей страны» и профили стран (то же, что HomeCountries в desktop/logic/profile.go)
+export const HOME_COUNTRIES = [
+  ['pl', 'Польша', '🇵🇱', ['domain:pl']], ['ru', 'Россия', '🇷🇺', ['domain:ru', 'domain:su', 'domain:xn--p1ai', 'geosite:category-ru']],
+  ['ua', 'Украина', '🇺🇦', ['domain:ua']], ['by', 'Беларусь', '🇧🇾', ['domain:by']], ['kz', 'Казахстан', '🇰🇿', ['domain:kz']],
+  ['de', 'Германия', '🇩🇪', ['domain:de']], ['fi', 'Финляндия', '🇫🇮', ['domain:fi']], ['lt', 'Литва', '🇱🇹', ['domain:lt']],
+  ['lv', 'Латвия', '🇱🇻', ['domain:lv']], ['ee', 'Эстония', '🇪🇪', ['domain:ee']], ['cz', 'Чехия', '🇨🇿', ['domain:cz']],
+  ['ge', 'Грузия', '🇬🇪', ['domain:ge']], ['am', 'Армения', '🇦🇲', ['domain:am']], ['tr', 'Турция', '🇹🇷', ['domain:tr']],
+].map(([cc, name, flag, domains]) => ({ cc, name, flag, domains: [...domains, ...(COUNTRY_SITES[cc] ?? []).map((x) => `domain:${x}`)], ips: [`geoip:${cc}`] }));
+
+// Профили стран: сайты в зоне страны и её IP напрямую, остальное через VPN (Россия и Польша — свои профили выше)
+const PRESET_COUNTRY = { 'ru-direct': 'ru', 'pl-direct': 'pl' };
+// плитки, которые имеют смысл только в одной стране
+const PRESET_FOR = { 'blocked-only': 'ru', 'ru-no-ads': 'ru' };
+for (const c of HOME_COUNTRIES) {
+  if (c.cc === 'ru' || c.cc === 'pl') continue;
+  const tld = c.domains[0].slice('domain:'.length);
+  const title = `${c.name} напрямую`;
+  PRESET_COUNTRY[`${c.cc}-direct`] = c.cc;
+  ROUTING_PRESETS.push({
+    id: `${c.cc}-direct`, name: title,
+    hint: countryHint(c.cc, tld),
+    make: () => build({ name: title, direct: { domains: [...c.domains], ips: [...c.ips, ...PRIVATE] }, localDns: { type: 'DoU', address: '1.1.1.1' } }),
+  });
+}
+// «Страна напрямую + без рекламы» — своя плитка для каждой страны (у России — ru-no-ads)
+for (const c of HOME_COUNTRIES) {
+  if (c.cc === 'ru') continue;
+  const title = `${c.name} напрямую + без рекламы`;
+  PRESET_FOR[`${c.cc}-no-ads`] = c.cc;
+  ROUTING_PRESETS.push({
+    id: `${c.cc}-no-ads`, name: title,
+    hint: `Как «${c.name} напрямую», но реклама и трекеры (geosite:category-ads-all) блокируются — и в DNS тоже.`,
+    make: () => build({ name: title, direct: { domains: [...c.domains], ips: [...c.ips, ...PRIVATE] }, block: { domains: ADS }, localDns: { type: 'DoU', address: '1.1.1.1' } }),
+  });
+}
+
+export const presetInfo = () => ROUTING_PRESETS.map(({ id, name, hint }) => {
+  const cc = PRESET_COUNTRY[id];
+  const c = cc && HOME_COUNTRIES.find((x) => x.cc === cc);
+  const x = { id, name, hint };
+  if (PRESET_FOR[id]) x.for = PRESET_FOR[id];
+  return cc ? { ...x, country: cc, flag: c.flag, countryName: c.name } : x;
+});
 
 export function makePreset(id) {
   const p = ROUTING_PRESETS.find((x) => x.id === id);

@@ -1,5 +1,5 @@
 // Загрузка и разбор подписок с панелей (3x-ui, Marzban, Remnawave и т.п.)
-import { parseServerLink } from './links.js';
+import { parseServerLink, parseAmneziaJson } from './links.js';
 import { looksLikeJson, parseJsonSubscription } from './jsonsub.js';
 import { looksLikeClash, parseClashYaml, parseTelegramProxy } from './clash.js';
 import { parseWgConf } from './awg.js';
@@ -15,27 +15,36 @@ export function decodeMaybeBase64(text) {
 }
 
 export function parseSubscriptionText(text) {
-  const t = decodeMaybeBase64(text.trim());
-  if (looksLikeJson(t)) return parseJsonSubscription(t); // конфиги Xray или sing-box
-  if (looksLikeClash(t)) return parseClashYaml(t); // Clash / mihomo: все протоколы mihomo, включая AmneziaWG
-  // подписка с конфигами WireGuard / AmneziaWG ([Interface] … [Peer] …), один или несколько подряд
-  if (/^\s*\[Interface\]/im.test(t)) {
-    const servers = []; let skipped = 0;
-    for (const part of t.split(/(?=^\s*\[Interface\])/im).filter((x) => /\[Interface\]/i.test(x))) {
-      try { servers.push(parseWgConf(part)); } catch { skipped++; }
-    }
-    return { servers, skipped };
+  const t = decodeMaybeBase64(text.replace(/^\uFEFF/, '').trim()); // файл .conf из Windows бывает с BOM
+  // «[Interface]» тоже начинается с «[», поэтому конфиги WireGuard проверяем раньше JSON
+  if (looksLikeJson(t) && !/^\s*\[Interface\]/i.test(t)) {
+    // JSON AmneziaVPN (containers → awg → last_config с [Interface]) — один сервер AmneziaWG
+    if (t.includes('"containers"') && t.includes('[Interface]')) { try { return { servers: [parseAmneziaJson(t)], skipped: 0 }; } catch { /* обычный JSON */ } }
+    return parseJsonSubscription(t); // конфиги Xray или sing-box
   }
+  if (looksLikeClash(t)) return parseClashYaml(t); // Clash / mihomo: все протоколы mihomo, включая AmneziaWG
   const servers = [], telegram = [];
   let skipped = 0;
+  // конфиги WireGuard / AmneziaWG ([Interface] … [Peer] …) могут идти вперемешку со ссылками:
+  // блок конфига тянется до следующего [Interface] или до первой строки-ссылки
+  let block = null;
+  const flush = () => {
+    if (!block) return;
+    try { servers.push(parseWgConf(block.join('\n'))); } catch { skipped++; }
+    block = null;
+  };
   for (const line of t.split(/\r?\n/)) {
     const l = line.trim();
+    if (/^\s*\[Interface\]/i.test(l)) { flush(); block = [l]; continue; }
+    if (block && !/^[a-z0-9]+:\/\//i.test(l)) { block.push(l); continue; }
+    flush();
     if (!l) continue;
     const tg = parseTelegramProxy(l);
     if (tg) { telegram.push(tg); continue; }
     if (!/^[a-z0-9]+:\/\//i.test(l)) { skipped++; continue; }
     try { servers.push(parseServerLink(l)); } catch { skipped++; }
   }
+  flush();
   return { servers, skipped, telegram };
 }
 

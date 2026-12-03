@@ -18,7 +18,22 @@ class El extends Node {
   getAttribute(k) { return this.attrs[k] ?? null; }
   addEventListener(t, fn) { (this.handlers[t] ??= []).push(fn); }
   querySelectorAll() { return []; }
+  querySelector() { return null; }
+  removeEventListener() {}
   focus() {} blur() {}
+  // для эффектов и анимаций нового оформления (motion.js, look.js)
+  get classList() {
+    const set = (on, c) => { const l = this.className.split(/\s+/).filter((x) => x && x !== c); if (on) l.push(c); this.className = l.join(' '); };
+    return { add: (...c) => c.forEach((x) => set(true, x)), remove: (...c) => c.forEach((x) => set(false, x)), contains: (c) => this.className.split(/\s+/).includes(c),
+      toggle: (c, f) => { const on = f ?? !this.className.split(/\s+/).includes(c); set(on, c); return on; } };
+  }
+  appendChild(c) { this.append(c); return c; }
+  insertBefore(c) { this.append(c); return c; }
+  closest() { return null; }
+  contains() { return false; }
+  getBoundingClientRect() { return { left: 0, top: 0, width: 100, height: 40, right: 100, bottom: 40 }; }
+  animate() { return { finished: Promise.resolve(), cancel() {}, onfinish: null }; }
+  getContext() { return null; }
   remove() { if (this.parent) this.parent.children = this.parent.children.filter((c) => c !== this); }
   set textContent(v) { this._text = v; this.children = []; }
   get textContent() { return this._text + this.children.map((c) => c.textContent ?? '').join(''); }
@@ -31,7 +46,7 @@ const tick = (ms = 40) => new Promise((r) => setTimeout(r, ms));
 const checkbox = (root) => all(root, (n) => n.tag === 'input' && n.attrs.type === 'checkbox')[0];
 const button = (root, text, exact = false) => all(root, (n) => n.tag === 'button' && (exact ? n.textContent.trim() === text : n.textContent.includes(text)))[0];
 
-const SCRIPTS = ['i18n-data.js', 'i18n.js', 'apppicker.js', 'zapret.js', 'panel.js', 'app.js'];
+const SCRIPTS = ['icons.js', 'dialog.js', 'motion.js', 'theme.js', 'i18n-data.js', 'i18n.js', 'apppicker.js', 'zapret.js', 'unblock.js', 'panel.js', 'brands.js', 'look.js', 'onboard.js', 'app.js']; // как в index.html
 
 async function boot() {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'vpn-ui-'));
@@ -52,6 +67,7 @@ async function boot() {
     createElement: (t) => new El(t), createTextNode: (t) => new Text(t),
     getElementById: (id) => { if (!els.has(id)) els.set(id, new El('div')); return els.get(id); },
     documentElement: new El('html'), body: new El('body'), hidden: false, activeElement: null, addEventListener() {},
+    querySelector: () => null, querySelectorAll: () => [], removeEventListener() {}, fonts: { load: async () => [], ready: Promise.resolve() },
   };
   const calls = [];
   const saved = [];
@@ -62,6 +78,8 @@ async function boot() {
     scanInstalledApps: () => [
       { name: 'Counter-Strike 2', title: 'Counter-Strike 2', exe: 'cs2.exe', path: 'D:\\Steam\\steamapps\\common\\CS2\\game\\bin\\win64\\cs2.exe', source: 'Steam', kind: 'game' },
       { name: 'Telegram Desktop', title: 'Telegram Desktop', exe: 'Telegram.exe', path: 'C:\\Telegram\\Telegram.exe', source: 'Windows', kind: 'app' },
+      // папки показываются только для установленного (Roblox — для проверки папок в Zapret)
+      { name: 'Roblox', title: 'Roblox', exe: 'RobloxPlayerBeta.exe', path: 'C:\\Users\\user\\AppData\\Local\\Roblox\\Versions\\v1\\RobloxPlayerBeta.exe', source: 'Windows', kind: 'game' },
     ],
     pickFiles: () => [{ name: 'bar', exe: 'bar.exe', path: 'D:\\Games\\bar.exe', source: 'Файл', kind: 'app' }],
     setWarp: (on, mode) => { calls.push(['setWarp', on, mode]); }, // настоящий вызов ходит в Cloudflare
@@ -90,10 +108,17 @@ async function boot() {
   const ctx = vm.createContext({
     window: { api }, document: doc, Node, localStorage: { getItem: () => null, setItem() {} },
     matchMedia: () => ({ matches: false }), requestAnimationFrame: (f) => { f(); return 1; }, cancelAnimationFrame() {},
-    navigator: { clipboard: { readText: async () => '' } }, confirm: () => true,
-    setTimeout, clearTimeout, setInterval: () => 0, Date, console,
+    navigator: { clipboard: { readText: async () => '' }, hardwareConcurrency: 8, deviceMemory: 8, language: 'ru' }, confirm: () => true,
+    setTimeout, clearTimeout, setInterval: () => 0, clearInterval() {}, Date, console,
+    // окно браузера: эффекты, анимации и оформление (motion.js, look.js, onboard.js) только подписываются на события
+    addEventListener() {}, removeEventListener() {}, innerWidth: 1280, innerHeight: 800, devicePixelRatio: 1,
+    performance: { now: () => Date.now() }, getComputedStyle: () => ({ getPropertyValue: () => '' }),
+    ResizeObserver: class { observe() {} unobserve() {} disconnect() {} }, IntersectionObserver: class { observe() {} unobserve() {} disconnect() {} },
+    location: { reload() {}, href: 'http://127.0.0.1/', search: '', hash: '' }, URL, URLSearchParams, Image: class {}, FontFace: class { load() { return Promise.resolve(this); } },
   });
+  ctx.window = Object.assign(ctx, { api });
   const src = (await Promise.all(SCRIPTS.map((f) => readFile(new URL(`../renderer/${f}`, import.meta.url), 'utf8')))).join('\n')
+    + '\n;ask = async () => true;' // окна подтверждения (dialog.js) в тесте сразу отвечают «да»
     + '\n;globalThis.__t = { PAGES, draw, applyTheme, PRESETS, setPage: (p) => { page = p; }, setTab: (v) => { pnTab = v; }, PN, CAT, PK, pnPaintConns, importAll, get S() { return S; } };';
   vm.runInContext(src, ctx);
   await tick(60); // дать отработать начальной загрузке
@@ -129,9 +154,10 @@ test('главная: чипы WARP и Zapret, кнопка автовыбора
   fire(chip('WARP'), 'click');
   await tick();
   assert.ok(calls.some((c) => c[0] === 'setWarp' && c[1] === true), 'WARP включается через setWarp(true)');
-  fire(button(main, 'Авто-выбор сервера'), 'click');
+  // «Авто-выбор» — переключатель, как TUN: ядро само держит самый быстрый сервер
+  fire(button(main, 'Авто-выбор'), 'click');
   await tick();
-  assert.ok(calls.some((c) => c[0] === 'autoConnect'));
+  assert.ok(calls.some((c) => c[0] === 'setSettings' && c[1]?.autoPick === true), 'авто-выбор включается настройкой autoPick');
 });
 
 test('Zapret: сервисы, свои программы, файл и вручную доходят до бэкенда', async () => {
@@ -355,7 +381,9 @@ test('Маршрутизация: готовые профили применяю
   const { t, main, b } = await boot();
   t.setPage('routing'); t.draw();
   assert.match(main.textContent, /Профили/);
-  for (const n of ['Стандартный', 'Россия напрямую', 'Польша напрямую', 'Только заблокированное', 'Игры напрямую', 'Без рекламы']) assert.ok(main.textContent.includes(n), n);
+  for (const n of ['Стандартный', 'Только заблокированное', 'Игры напрямую', 'Без рекламы']) assert.ok(main.textContent.includes(n), n);
+  // профили стран — в выборе «Страна, где вы сейчас»
+  for (const n of ['Россия', 'Польша']) assert.ok(all(main, (x) => x.tag === 'option' && x.textContent.includes(n)).length, n);
   const card = all(main, (n) => hasCls(n, 'prof') && n.textContent.startsWith('Игры напрямую'))[0];
   fire(button(card, 'Применить'), 'click'); await tick(80);
   assert.equal(b.state.profile.name, 'Игры напрямую');
@@ -390,28 +418,29 @@ test('вид главной настраивается только в Наст�
   const mem = {};
   ctx.localStorage = { getItem: (k) => mem[k] ?? null, setItem: (k, v) => { mem[k] = String(v); }, removeItem: (k) => { delete mem[k]; } };
   t.setPage('home'); t.draw();
-  assert.ok(all(main, (n) => hasCls(n, 'home-grid')).length, 'по умолчанию — как было, две колонки');
+  assert.ok(all(main, (n) => hasCls(n, 'home-one')).length, 'по умолчанию — одна колонка, кнопка по центру');
   assert.equal(all(main, (n) => n.tag === 'button' && /Вид главной/.test(n.attrs?.title ?? '')).length, 0, 'на главной кнопки правки нет');
   t.setPage('set-look'); t.draw();
-  fire(button(main, 'Одна колонка'), 'click'); await tick();
-  assert.equal(JSON.parse(mem.homeLayout).mode, 'one');
+  fire(button(main, 'Две колонки'), 'click'); await tick();
+  assert.equal(JSON.parse(mem.homeLayout).mode, 'split');
+  t.draw();
   const card = all(main, (n) => hasCls(n, 'card') && n.textContent.startsWith('Главный экран'))[0];
   const inputs = all(card, (n) => n.tag === 'input');
-  const last = inputs[inputs.length - 1]; last.checked = false;
+  const last = inputs[inputs.length - 1]; last.checked = true; // последний блок — лог, по умолчанию скрыт
   fire(last, 'change'); await tick();
-  assert.deepEqual(JSON.parse(mem.homeLayout).hidden, ['log']);
+  assert.ok(!JSON.parse(mem.homeLayout).hidden.includes('log'), 'лог включается переключателем');
   t.setPage('home'); t.draw();
-  assert.ok(all(main, (n) => hasCls(n, 'home-one')).length, 'главная — одна колонка');
+  assert.ok(all(main, (n) => hasCls(n, 'home-grid')).length, 'главная — две колонки');
 });
 
-test('проверка пинга: кружок в кнопке подписки и у ещё не проверенных серверов, как в INCY', async () => {
+test('проверка пинга: кружок у ещё не проверенных серверов, как в INCY', async () => {
   const { t, main, handlers } = await boot();
-  t.setPage('home'); t.draw();
+  t.setPage('servers'); t.draw(); // на главной по умолчанию списка серверов нет — он на странице «Серверы»
   const ids = t.S.servers.map((x) => x.id);
   for (const h of handlers) h('pingState', { scope: 'all', done: 1, total: ids.length, pending: ids.slice(1) });
   await tick(); t.draw();
   const rings = all(main, (n) => hasCls(n, 'ring'));
-  assert.ok(rings.length >= 1 + ids.length - 1, `кружков: ${rings.length}`);
+  assert.ok(rings.length >= ids.length - 1, `кружков: ${rings.length}`);
   for (const h of handlers) h('pingState', null);
   await tick(); t.draw();
   assert.equal(all(main, (n) => hasCls(n, 'ring')).length, 0, 'после проверки кружков нет');
@@ -435,7 +464,7 @@ test('папка в «Приложениях»: после «VPN (TUN)» поя�
 test('маршрутизация → «Наборы»: Claude через конкретный сервер одним выбором', async () => {
   const { b, t, main } = await boot();
   t.setPage('routing'); t.draw(); await tick();
-  fire(button(main, '🧩 Наборы'), 'click'); await tick();
+  fire(button(main, 'Наборы'), 'click'); await tick();
   const tile = all(main, (n) => hasCls(n, 'set-tile') && n.textContent.includes('Claude'))[0];
   assert.ok(tile, 'есть карточка Claude');
   const sel = all(tile, (n) => n.tag === 'select')[0];
@@ -443,17 +472,19 @@ test('маршрутизация → «Наборы»: Claude через кон�
   fire(sel, 'change');
   await tick(80);
   assert.equal(b.state.settings.serviceSets.claude, b.state.servers[0].id);
-  fire(button(main, '⚙️ Профили и списки'), 'click'); await tick();
+  fire(button(main, 'Профили и списки'), 'click'); await tick();
   assert.ok(main.textContent.includes('Профили'), 'переключение вкладок работает');
 });
 
-test('мастер первого запуска: страна → шаблоны → готово, правила и профиль применяются', async () => {
+test('мастер первого запуска: компьютер → стиль → страна → наборы → готово, правила и профиль применяются', async () => {
   const { b, t, main } = await boot();
   t.setPage('welcome'); t.draw();
-  fire(button(main, 'Согласен'), 'click'); await tick();
-  fire(all(main, (n) => hasCls(n, 'wiz-opt') && n.textContent.includes('Польша'))[0], 'click'); await tick();
-  fire(button(main, 'Дальше'), 'click'); await tick();
-  fire(button(main, 'Дальше'), 'click'); await tick();
+  fire(button(main, 'Начать'), 'click'); await tick();
+  fire(button(main, 'Дальше'), 'click'); await tick(); // компьютер: рекомендованный профиль уже выбран
+  fire(button(main, 'Дальше'), 'click'); await tick(); // стиль
+  fire(all(main, (n) => hasCls(n, 'ob-country') && n.textContent.includes('Польша'))[0], 'click'); await tick();
+  fire(button(main, 'Дальше'), 'click'); await tick(); // страна
+  fire(button(main, 'Дальше'), 'click'); await tick(); // наборы: по умолчанию реклама, видео, мессенджеры, нейросети
   fire(button(main, 'Пропустить'), 'click'); await tick(150);
   assert.equal(b.state.settings.onboarded, true);
   assert.equal(b.state.settings.country, 'pl');

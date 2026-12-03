@@ -52,10 +52,11 @@ async function zapAutoPickRun() {
   try {
     const r = await call('zapretAutoPick');
     zapLast = r;
-    if (r.skipped) toast('Без Zapret всё и так открывается, подбор не нужен');
+    if (r.skipped) toast('Без Zapret выбранные приложения и так открываются, подбор не нужен');
     else if (r.cancelled) toast('Подбор отменён');
-    else if (r.best && r.best.score > r.baseline) toast(`Выбрана «${r.best.id}»: открывается ${r.best.score} из ${r.total} проверочных сайтов`);
-    else toast('Ни одна стратегия не улучшила результат. Проверьте, что VPN выключен, и попробуйте ещё раз', true);
+    else if (r.best && r.best.score === r.total) toast(`Выбрана «${r.best.id}»: открывается всё (${r.total} из ${r.total})${r.seconds ? ` за ${Math.round(r.seconds)} с` : ''}`);
+    else if (r.best && r.best.score > Math.max(0, r.baseline)) toast(`Выбрана «${r.best.id}»: открывается ${r.best.score} из ${r.total}`);
+    else toast('Ни одна стратегия не открыла выбранные приложения. Возможно, их блокируют по адресам: попробуйте «Список адресов»', true);
   } finally { zapBusy = ''; draw(); }
 }
 
@@ -65,15 +66,21 @@ function zapStrategy(z) {
   const t = z.runtime.testing;
   const pct = t ? Math.round(((t.i ?? 0) / Math.max(1, t.n)) * 100) : 0;
   const top = zapLast?.results?.filter((x) => x.score >= 0).sort((a, b) => b.score - a.score).slice(0, 3) ?? [];
+  const forNet = z.netNow && z.nets?.[z.netNow.key];
+  const now = z.runtime?.strategy || (z.auto && forNet?.strategy) || z.strategy;
   return h('div', { class: 'card stack' }, h('h2', {}, 'Стратегия обхода'),
-    h('div', { class: 'sub' }, 'У разных провайдеров работают разные стратегии. «Подобрать автоматически» по очереди пробует все варианты из сборки и выбирает лучший. На время подбора VPN должен быть выключен.'),
+    h('div', { class: 'sub' }, z.auto
+      ? 'Авто: стратегия подбирается сама под выбранные ниже приложения. Проверяются только их адреса, сразу все, и результат запоминается для каждой сети (Wi-Fi, провайдер). В знакомой сети ничего не проверяется, после смены приложений или сети проверка занимает несколько секунд. Можно и с включённым VPN: выбранные приложения идут мимо него.'
+      : 'Стратегия выбрана вручную. «Авто» подбирает её сам под выбранные приложения и запоминает для каждой сети.'),
     h('div', { class: 'flex' },
-      h('select', { style: 'width:300px', disabled: !!t, onchange: (e) => setZ({ strategy: e.target.value }) },
-        opts.map((s) => h('option', { value: s.id, selected: s.id === z.strategy }, s.label ?? s.id))),
+      h('select', { style: 'width:300px', disabled: !!t, onchange: (e) => setZ(e.target.value === 'auto' ? { auto: true } : { auto: false, strategy: e.target.value }) },
+        h('option', { value: 'auto', selected: !!z.auto }, `Авто — под выбранные приложения${z.auto && now ? ` (${now})` : ''}`),
+        opts.map((s) => h('option', { value: s.id, selected: !z.auto && s.id === z.strategy }, s.label ?? s.id))),
       t ? h('button', { class: 'btn danger', onclick: safe(() => call('zapretCancel')) }, 'Отмена')
-        : h('button', { class: 'btn primary', disabled: zapBusy === 'pick' || !z.bundle?.dir, onclick: zapAutoPick }, 'Подобрать автоматически')),
+        : h('button', { class: 'btn primary', disabled: zapBusy === 'pick' || !z.bundle?.dir, onclick: zapAutoPick }, 'Подобрать сейчас')),
+    z.auto && !t && h('div', { class: 'sub' }, forNet ? `Для сети «${z.netNow.label}» подобрана «${forNet.strategy}» (${new Date(forNet.at).toLocaleDateString('ru-RU')}).` : 'Для этой сети стратегия ещё не подобрана: подберётся при включении Zapret.'),
     t && h('div', {},
-      h('div', { class: 'sub' }, t.phase === 'baseline' ? 'Проверяю доступность без Zapret…' : `Вариант ${t.i} из ${t.n}: ${t.name}${t.score != null ? ` · открывается ${t.score} из ${t.total}` : ''}`),
+      h('div', { class: 'sub' }, t.phase === 'baseline' ? 'Проверяю, открываются ли приложения без Zapret…' : t.phase === 'current' ? `Проверяю текущую стратегию «${t.name}» на выбранных приложениях…` : `Вариант ${t.i} из ${t.n}: ${t.name}${t.score != null ? ` · открывается ${t.score} из ${t.total}` : ''}`),
       h('div', { class: 'bar scan' }, h('i', { style: `width:${pct}%` }))),
     !t && zapLast && !zapLast.skipped && h('div', { class: 'flex' },
       h('span', { class: 'meta' }, `Без Zapret открывалось ${zapLast.baseline} из ${zapLast.total}. Лучшие:`),

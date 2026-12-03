@@ -11,7 +11,7 @@
 html, body { height: 100%; margin: 0; }
 body {
   background: var(--bg); color: var(--text);
-  font: var(--fs)/1.45 "Segoe UI", system-ui, -apple-system, sans-serif;
+  font: var(--fs)/1.45 var(--font, "Segoe UI", system-ui, -apple-system, sans-serif);
   transition: background .25s, color .25s;
 }
 #app { display: flex; height: 100%; }
@@ -210,7 +210,7 @@ body { overflow: hidden; }
 .page.enter .home-main > *, .page.enter .home-side > *, .page.enter .home-one > * { animation: rise .6s var(--ease) both; }
 .page.enter .home-side > *:nth-child(2) { animation-delay: .08s; } .page.enter .home-side > *:nth-child(3) { animation-delay: .16s; } .page.enter .home-side > *:nth-child(4) { animation-delay: .24s; }
 .page.enter .srv, .page.enter .arow, .page.enter .drow { animation: rise .5s var(--ease) both; animation-delay: calc(var(--i, 0) * 38ms + .1s); }
-.card { transition: border-color .25s, box-shadow .25s, transform .25s var(--ease); background: color-mix(in srgb, var(--panel) 92%, transparent); }
+.card { transition: border-color .25s, box-shadow .25s, transform .25s var(--ease); background: color-mix(in srgb, var(--panel) var(--card-mix, 92%), transparent); }
 .card:hover { border-color: color-mix(in srgb, var(--accent) 35%, var(--border)); }
 
 /* ---- кнопки и переключатели ---- */
@@ -592,3 +592,81 @@ pre.log.zlog { height: auto; max-height: 220px; min-height: 0; }
 .setarrow.down .ico-svg { transform: none; }
 .setarrow.up .ico-svg { transform: rotate(180deg); }
 .cardhead { display: flex; align-items: center; width: 100%; background: none; border: 0; padding: 0 0 8px; color: var(--text); font: inherit; cursor: pointer; text-align: left; }
+
+/* ---- свои картинки и фон ---- */
+#bgfx { position: fixed; inset: -40px; z-index: 0; background: center / cover no-repeat; filter: blur(var(--bg-blur, 0px)); pointer-events: none; }
+#bgfx::after { content: ''; position: absolute; inset: 0; background: rgba(0, 0, 0, var(--bg-dim, .45)); }
+html[data-bg=on] #side { background: color-mix(in srgb, var(--panel) 70%, transparent); }
+html[data-bg=on] .card { backdrop-filter: blur(12px); }
+.lookprev { width: 34px; height: 34px; border-radius: 8px; object-fit: cover; border: 1px solid var(--border); }
+.iconopt.add .iconadd { width: 48px; height: 48px; border-radius: 12px; display: grid; place-items: center; font-size: 26px; font-style: normal; border: 2px dashed var(--border); color: var(--muted); }
+.orb .power.custom img { width: 100%; height: 100%; border-radius: 0; filter: none; }
+html[data-power=squircle] .orb .power, html[data-power=squircle] .wave { border-radius: 34%; }
+html[data-power=square] .orb .power, html[data-power=square] .wave { border-radius: 16px; }
+html[data-power=bare] .orb .power { border-color: transparent; background: transparent; }
+html[data-power=bare] .orb .power.on { box-shadow: none; animation: none; }
+html[data-waves=off] .orb .wave, html[data-waves=off] .orb .orbit { display: none; }
+
+/* ---- простой режим: выбор страны ---- */
+.countries .cgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; }
+.cbtn { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: calc(var(--radius) - 4px); border: 1px solid var(--border); background: var(--panel2); color: var(--text); cursor: pointer; font: inherit; text-align: left; transition: border-color .2s, transform .2s var(--ease); }
+.cbtn:hover { border-color: color-mix(in srgb, var(--accent) 50%, var(--border)); transform: translateY(-2px); }
+.cbtn.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.cflag { width: 30px; height: 22px; border-radius: 5px; object-fit: cover; flex-shrink: 0; box-shadow: 0 0 0 1px rgba(128,128,128,.3); }
+.cflag.none { display: grid; place-items: center; box-shadow: none; font-size: 18px; }
+.cname { font-weight: 600; }
+
+/* ---- настоящие значки сервисов ---- */
+.set-tile .set-ico, .rrow .set-ico { width: 34px; height: 34px; flex: none; display: grid; place-items: center; border-radius: 10px; background: color-mix(in srgb, var(--text) 6%, transparent); font-size: 1em; }
+.set-ico svg { display: block; }
+.set-ico .cflag { width: 26px; height: 19px; }
+.set-ico.glyph { color: var(--accent); }
+.set-ico.letter { font-weight: 800; color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.set-tile.paused { opacity: .6; }
+.set-tile .switch { flex: none; }
+/* ---- маршруты на главной ---- */
+.routes .rrow { display: flex; align-items: center; gap: 10px; padding: 6px 0; }
+.routes .rrow + .rrow { border-top: 1px solid var(--border); }
+.routes .rrow.paused { opacity: .55; }
+.orb.routes .wave { border-color: var(--accent); }
+.orb.routes .orbit b { background: var(--accent); box-shadow: 0 0 12px var(--accent); }
+.power.routes { border-color: var(--accent); color: var(--accent); box-shadow: 0 0 30px color-mix(in srgb, var(--accent) 30%, transparent); animation: none; }
+.orb .power.routes img { filter: grayscale(.4); }
+.state-text.routes { color: var(--accent); }
+.autoline { font-size: .85em; color: var(--accent); font-weight: 600; }
+/* ---- подсказки при вводе правил ---- */
+.sugwrap { position: relative; min-width: 0; }
+.sugwrap > input { width: 100%; }
+.sug { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 20; display: none; max-height: 260px; overflow: auto; background: var(--panel2); border: 1px solid var(--border); border-radius: 10px; padding: 4px; box-shadow: 0 10px 30px rgba(0,0,0,.4); }
+.sug.open { display: block; }
+.sug button { display: block; width: 100%; text-align: left; background: none; border: 0; color: var(--text); font: inherit; padding: 6px 10px; border-radius: 6px; cursor: pointer; }
+.sug button:hover { background: var(--bg); }
+.dns-custom { padding-top: 0; }
+.set-grid { grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); }
+
+/* выбранный шрифт — и для кнопок меню, списков и полей (у кнопок шрифт не наследуется сам) */
+button, select, input, optgroup, option { font-family: inherit; }
+.nav { font: inherit; }
+.set-ico img.exeico { width: 24px; height: 24px; }
+/* плитка набора: ползунок не сжимается, выбор куда — компактнее */
+.set-tile > span { flex: none; display: inline-flex; }
+.set-tile .set-pick { width: 118px; }
+.set-tile .grow { min-width: 0; }
+/* плитка набора в две строки: значок | название | ползунок, ниже — куда отправлять */
+.set-tile { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 8px; align-items: center; }
+.set-tile .set-ico { grid-row: span 2; align-self: start; }
+.set-tile .set-pick { grid-column: 2 / 4; width: 100%; padding-top: 6px; padding-bottom: 6px; }
+.set-grid { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+.nav .badge.routes { background: var(--accent); }
+
+/* «Разблокировать сервер» */
+.ibtn.ub { opacity: .55; }
+.ibtn.ub:hover, .ibtn.ub.on { opacity: 1; }
+.ibtn.ub.on { color: var(--accent); }
+.ubtable { display: flex; flex-direction: column; gap: 4px; }
+.ubrow { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 10px; background: color-mix(in srgb, var(--text) 4%, transparent); font-size: 13px; }
+.ubrow.best { outline: 1px solid var(--accent); }
+.ubrow .tag { margin-left: 8px; }
+.ubres.good { color: var(--ok); }
+.ubres.bad { color: var(--bad); }
+textarea.mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px; width: 100%; margin: 6px 0; }

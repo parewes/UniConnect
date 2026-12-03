@@ -11,6 +11,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Tests
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: desktop/go.mod
+          cache-dependency-path: desktop/go.sum
+      - name: Interface and JS logic
         working-directory: app
         run: node --test
+      - name: Go app (logic checked against the JS version)
+        run: |
+          node desktop/logic/testdata/gen-fixtures.mjs > desktop/logic/testdata/fixtures.json
+          cd desktop && go vet ./... && go test ./...

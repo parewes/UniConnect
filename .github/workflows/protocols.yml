@@ -1,0 +1,61 @@
+# Проверка всех протоколов перед выпуском: локальные серверы VLESS/REALITY/XHTTP/VMess/Trojan/Shadowsocks/
+# Hysteria/TUIC/AnyTLS/SOCKS, AmneziaWG и WireGuard (свой сервер), трафик Telegram; клиент — генератор UniConnect + своё ядро.
+# Плюс сверка Go-логики (desktop/logic) с JS-версией и тесты приложения.
+name: protocols
+on:
+  push:
+    paths: ['app/src/**', 'desktop/**', 'test/protocols/**', '.github/workflows/protocols.yml']
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 4 * * 1' # раз в неделю: вдруг сломалось в новом ядре
+permissions:
+  contents: read
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: parewes/uniconnect-core
+          path: core-src
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: core-src/go.mod
+          cache-dependency-path: core-src/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Tests of the app (JS)
+        working-directory: app
+        run: npm test
+      - name: Go logic vs JS (golden)
+        run: |
+          node desktop/logic/testdata/gen-fixtures.mjs > desktop/logic/testdata/fixtures.json
+          cd desktop && go vet ./... && go test ./...
+      - name: Build core, Xray server and AmneziaWG test server
+        working-directory: core-src
+        run: |
+          mkdir -p ../bin
+          go build -tags "$(cat BUILD_TAGS)" -ldflags "$(cat BUILD_LDFLAGS)" -o ../bin/core .
+          go build -o ../bin/xray github.com/xtls/xray-core/main
+          cp -r ../test/protocols/awgsrv ./awgtestsrv
+          go build -o ../bin/awgsrv ./awgtestsrv
+      - name: Build Go config generator
+        working-directory: desktop
+        run: go build -o ../bin/ucgen ./cmd/ucgen
+      - name: Protocols — Go generator
+        env: { CORE: bin/core, XRAY: bin/xray, AWGSRV: bin/awgsrv, GEN: bin/ucgen, WORK: /tmp/bench-go }
+        run: python3 test/protocols/bench.py
+      - name: Protocols — JS generator (current app)
+        if: always()
+        env: { CORE: bin/core, XRAY: bin/xray, AWGSRV: bin/awgsrv, WORK: /tmp/bench-js }
+        run: python3 test/protocols/bench.py
+      - name: Logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-logs
+          path: /tmp/bench-*/

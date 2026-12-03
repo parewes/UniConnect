@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import { parseClashLink, CLASH_LINK_SCHEMES } from './clash.js';
 import { inflateSync } from 'node:zlib';
-import { parseWgConf } from './awg.js';
+import { parseWgConf, AWG_KEYS } from './awg.js';
 
 const shortId = (s) => createHash('sha1').update(s).digest('hex').slice(0, 8);
 const nameOf = (u, fallback) => (u.hash ? decodeURIComponent(u.hash.slice(1)) : fallback);
@@ -42,7 +42,7 @@ function streamFrom(q) {
     sni: q.get('sni') || q.get('peer') || '',
     fp: q.get('fp') || '',
     alpn: q.get('alpn') || '',
-    allowInsecure: q.get('allowInsecure') === '1',
+    allowInsecure: q.get('allowInsecure') === '1' || q.get('insecure') === '1',
     reality: { pbk: q.get('pbk') || '', sid: q.get('sid') || '', spx: q.get('spx') || '' },
     path: q.get('path') || '',
     host: q.get('host') || '',
@@ -72,7 +72,8 @@ export function parseServerLink(link) {
     const j = JSON.parse(Buffer.from(raw.slice(8), 'base64').toString('utf8'));
     const q = new URLSearchParams({
       type: j.net || 'tcp', security: j.tls || 'none', sni: j.sni || j.host || '',
-      path: j.path || '', host: j.host || '',
+      path: j.path || '', host: j.host || '', alpn: j.alpn || '', fp: j.fp || '',
+      ...(j.allowInsecure === true || j.allowInsecure === 1 || j.allowInsecure === '1' || j.allowInsecure === 'true' || j['skip-cert-verify'] === true ? { allowInsecure: '1' } : {}),
     });
     return { id, name: j.ps || j.add, protocol: 'vmess', address: j.add, port: Number(j.port),
       uuid: j.id, security: j.scy || 'auto', stream: streamFrom(q) };
@@ -114,12 +115,26 @@ export function parseServerLink(link) {
         congestion: q.get('congestion_control') || 'bbr', udpRelayMode: q.get('udp_relay_mode') || 'native',
         alpn: q.get('alpn') || 'h3' };
     case 'wireguard':
-    case 'wg': {
-      const reserved = (q.get('reserved') || '').split(',').map(Number).filter((n) => Number.isInteger(n));
-      return { ...base, protocol: 'wireguard', privateKey: decodeURIComponent(u.username),
-        publicKey: q.get('publickey') || q.get('publicKey') || '',
-        localAddresses: (q.get('address') || '172.16.0.2/32').split(',').map((x) => x.trim()),
+    case 'wg':
+    case 'awg':
+    case 'amneziawg': {
+      const reserved = (q.get('reserved') || '').split(',').filter((x) => x.trim() !== '').map(Number).filter((n) => Number.isInteger(n));
+      // AmneziaWG в ссылке: параметры обфускации Jc, Jmin… S1, S2, H1…H4, I1…I5 — в любом регистре
+      const awg = {};
+      for (const k of AWG_KEYS) for (const [key, v] of q) if (key.toLowerCase() === k.toLowerCase() && v !== '') awg[k] = v;
+      const protocol = scheme === 'awg' || scheme === 'amneziawg' || Object.keys(awg).length ? 'amneziawg' : 'wireguard';
+      const out = { ...base, protocol, privateKey: decodeURIComponent(u.username),
+        publicKey: q.get('publickey') || q.get('publicKey') || q.get('public_key') || '',
+        localAddresses: (q.get('address') || q.get('ip') || '172.16.0.2/32').split(',').map((x) => x.trim()),
         reserved: reserved.length === 3 ? reserved : null, mtu: Number(q.get('mtu')) || 1280 };
+      if (protocol === 'amneziawg') {
+        out.awg = awg;
+        const psk = q.get('presharedkey') || q.get('presharedKey') || q.get('psk');
+        if (psk) out.presharedKey = psk;
+        out.allowedIps = ['0.0.0.0/0', '::/0'];
+        out.keepalive = Number(q.get('keepalive')) || 25;
+      }
+      return out;
     }
     case 'socks':
     case 'socks5': {
@@ -139,6 +154,13 @@ export function parseAmneziaKey(raw) {
   try { json = JSON.parse(inflateSync(b.subarray(4)).toString('utf8')); } catch {
     try { json = JSON.parse(inflateSync(b).toString('utf8')); } catch { throw new Error('Ключ vpn:// не разобран'); }
   }
+  return amneziaFrom(json);
+}
+
+// подписка, которая отдаёт сам JSON AmneziaVPN (как внутри vpn://, но без сжатия)
+export const parseAmneziaJson = (text) => amneziaFrom(JSON.parse(text));
+
+function amneziaFrom(json) {
   // ищем конфиг с [Interface] где угодно внутри (containers[].awg.last_config — строка с JSON, а в нём config)
   const found = [];
   const walk = (v) => {

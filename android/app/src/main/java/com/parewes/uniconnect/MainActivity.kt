@@ -49,6 +49,14 @@ class MainActivity : Activity() {
         }
     }
 
+    /** «Назад» сначала закрывает шторку или вкладку в интерфейсе, на главном экране сворачивает приложение (VPN продолжает работать). */
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        web.evaluateJavascript("window.ucBack ? window.ucBack() : false") { r ->
+            if (r != "true") moveTaskToBack(true)
+        }
+    }
+
     /** Ответ на асинхронный вызов из JS: window.__uc.cb(id, json). */
     fun callback(id: String, json: String) {
         runOnUiThread {
@@ -108,7 +116,7 @@ class MainActivity : Activity() {
     }
 
     companion object {
-        const val BG = 0xFF120C1F.toInt()
+        const val BG = 0xFF0A120B.toInt()
         const val REQ_VPN = 1
         const val REQ_NOTIFY = 2
         const val REQ_QR = 3

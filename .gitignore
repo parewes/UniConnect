@@ -21,3 +21,6 @@ Thumbs.db
 !app/test/fixtures/zapret/
 # временный архив для загрузки
 _upload.zip
+
+# Android: собранные библиотеки gomobile
+android/app/libs/

@@ -22,6 +22,7 @@ import (
 	"github.com/sagernet/sing/service"
 
 	"github.com/parewes/uniconnect-core/clashout"
+	"github.com/parewes/uniconnect-core/unblock"
 	"github.com/parewes/uniconnect-core/xrayout"
 )
 
@@ -54,6 +55,7 @@ func uniContext() context.Context {
 	outbounds := include.OutboundRegistry()
 	xrayout.Register(outbounds)
 	clashout.Register(outbounds)
+	unblock.RegisterOutbound(outbounds) // «Разблокировать сервер»: исходящий type "unblock" (detour у сервера)
 	return box.Context(context.Background(), include.InboundRegistry(), outbounds, include.EndpointRegistry(),
 		include.DNSTransportRegistry(), include.ServiceRegistry(), include.CertificateProviderRegistry())
 }

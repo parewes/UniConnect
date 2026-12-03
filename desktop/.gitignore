@@ -1,0 +1,7 @@
+logic/testdata/fixtures.json
+
+# окно собирается из app/renderer (build-windows.sh)
+cmd/uniconnect/web/*
+!cmd/uniconnect/web/.keep
+cmd/uniconnect/*.syso
+dist/

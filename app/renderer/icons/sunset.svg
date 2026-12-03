@@ -1,9 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff7a59"/><stop offset=".55" stop-color="#ff4f8b"/><stop offset="1" stop-color="#7a3cff"/></linearGradient>
-  </defs>
-  <rect width="256" height="256" rx="58" fill="url(#bg)"/>
-  <circle cx="128" cy="118" r="62" fill="#ffd36e" fill-opacity=".9"/>
-  <path d="M40 168h176M60 188h136M84 208h88" stroke="#fff" stroke-opacity=".55" stroke-width="8" stroke-linecap="round"/>
-  <path d="M104 76v40a24 24 0 0 0 48 0V76" fill="none" stroke="#7a2b5c" stroke-width="16" stroke-linecap="round"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><defs><clipPath id="sq"><rect width="256" height="256" rx="58"/></clipPath><linearGradient id="hl" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".2"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3b0764"/><stop offset=".55" stop-color="#9d174d"/><stop offset="1" stop-color="#f97316"/></linearGradient><linearGradient id="sun" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fde047"/><stop offset="1" stop-color="#fb7185"/></linearGradient><mask id="m"><rect width="256" height="256" fill="#fff"/><g fill="#000"><rect y="130" width="256" height="6"/><rect y="148" width="256" height="8"/><rect y="168" width="256" height="10"/></g></mask><filter id="g" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="10" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs><g clip-path="url(#sq)"><rect width="256" height="256" fill="url(#bg)"/><circle cx="128" cy="128" r="70" fill="url(#sun)" mask="url(#m)" filter="url(#g)"/><path d="M0 200l52-36 40 22 46-40 54 38 64-30v102H0z" fill="#1e0a2e"/><path d="M0 222l64-24 58 18 72-26 62 20v46H0z" fill="#12061d"/><path d="M0 0h256v118C190 96 66 96 0 130z" fill="url(#hl)"/></g><rect x="1.5" y="1.5" width="253" height="253" rx="57" fill="none" stroke="#fff" stroke-opacity=".14" stroke-width="3"/></svg>

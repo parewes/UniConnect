@@ -1,0 +1,994 @@
+package logic
+
+import (
+	"errors"
+	"fmt"
+	"net/url"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+// RemoteExes — программы удалённого доступа (мимо VPN при «Удалённый доступ напрямую»).
+var RemoteExes = []string{"mstsc.exe", "msrdc.exe", "AnyDesk.exe", "TeamViewer.exe", "TeamViewer_Service.exe", "rustdesk.exe", "parsecd.exe", "pservice.exe", "Radmin.exe", "RServer3.exe", "sunshine.exe", "Moonlight.exe", "vncviewer.exe", "tvnviewer.exe", "chrome_remote_desktop_host.exe", "remoting_host.exe"}
+
+// SbFlow — варианты Vision из Xray → «xtls-rprx-vision» для sing-box.
+func SbFlow(flow string) any {
+	if flow == "" {
+		return nil
+	}
+	if re(`(?i)^xtls-rprx-vision`).MatchString(flow) {
+		return "xtls-rprx-vision"
+	}
+	return flow
+}
+
+var sbLevels = map[string]string{"debug": "debug", "info": "info", "warning": "warn", "error": "error", "none": "panic"}
+
+func isIP(h string) bool   { return re(`^[0-9.]+$`).MatchString(h) || strings.Contains(h, ":") }
+func bare(h string) string { return re(`^\[|\]$`).ReplaceAllString(h, "") }
+func cidr(e string) string {
+	if strings.Contains(e, "/") {
+		return e
+	}
+	if strings.Contains(e, ":") {
+		return e + "/128"
+	}
+	return e + "/32"
+}
+func safeName(t string) string { return re(`[<>:"/\\|?*]`).ReplaceAllString(t, "_") }
+
+// RulesetURLs — откуда качать наборы правил (.srs).
+func RulesetURLs(kind, name string) []string {
+	return []string{
+		fmt.Sprintf("https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-%s/%s-%s.srs", kind, kind, name),
+		fmt.Sprintf("https://cdn.jsdelivr.net/gh/runetfreedom/russia-v2ray-rules-dat@release/sing-box/rule-set-%s/%s-%s.srs", kind, kind, name),
+		fmt.Sprintf("https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/%s/%s.srs", kind, name),
+		fmt.Sprintf("https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/%s/%s.srs", kind, name),
+		fmt.Sprintf("https://raw.githubusercontent.com/SagerNet/sing-%s/rule-set/%s-%s.srs", kind, kind, name),
+	}
+}
+
+func tlsFrom(server M, st M) M {
+	if st == nil || Str(st["security"]) == "none" || !Truthy(st["security"]) {
+		return nil
+	}
+	tls := M{"enabled": true, "server_name": OrS(Str(st["sni"]), Str(server["address"]))}
+	if Truthy(st["allowInsecure"]) {
+		tls["insecure"] = true
+	}
+	if a := Str(st["alpn"]); a != "" {
+		tls["alpn"] = ToL(strings.Split(a, ","))
+	}
+	if Truthy(st["fp"]) || Str(st["security"]) == "reality" {
+		tls["utls"] = M{"enabled": true, "fingerprint": OrS(Str(st["fp"]), "chrome")}
+	}
+	if Str(st["security"]) == "reality" {
+		tls["reality"] = M{"enabled": true, "public_key": PS(st, "reality", "pbk"), "short_id": PS(st, "reality", "sid")}
+	}
+	return tls
+}
+
+func transportFrom(st M) M {
+	host := Str(st["host"])
+	path := OrS(Str(st["path"]), "/")
+	switch Str(st["network"]) {
+	case "ws":
+		var h any
+		if host != "" {
+			h = M{"Host": host}
+		}
+		return M{"type": "ws", "path": path, "headers": h}
+	case "grpc":
+		return M{"type": "grpc", "service_name": st["serviceName"]}
+	case "httpupgrade":
+		return M{"type": "httpupgrade", "path": path, "host": orNil(host)}
+	case "h2", "http":
+		var h any
+		if host != "" {
+			h = ToL(strings.Split(host, ","))
+		}
+		return M{"type": "http", "path": path, "host": h}
+	}
+	return nil
+}
+
+func needsXray(server M) bool { return XrayOnly(server) != "" || Path(server, "group", "xray") != nil }
+
+type sbNode struct {
+	kind  string // outbound | endpoint
+	obj   M
+	extra []M
+}
+
+func xrayNode(server M, tag string, warnings *[]string, detour string) *sbNode {
+	if detour != "" {
+		*warnings = append(*warnings, fmt.Sprintf("«%s»: сервер на Xray нельзя пустить через мост, мост пропущен.", Str(server["name"])))
+	}
+	if g := Obj(Path(server, "group", "xray")); g != nil {
+		outs, bal, watch := XrayBuildGroup(g, "auto")
+		return &sbNode{kind: "outbound", obj: Merge(M{"type": "xray", "tag": tag, "outbounds": outs, "balancer": bal}, watch)}
+	}
+	ob := XrayOutbound(server, "node", warnings)
+	if ob == nil {
+		return nil
+	}
+	return &sbNode{kind: "outbound", obj: M{"type": "xray", "tag": tag, "outbounds": L{ob}}}
+}
+
+// UnblockTCP — протоколы, у которых соединение с сервером идёт по TCP: им помогает дробление первых пакетов.
+func UnblockTCP(server M) bool {
+	if Obj(server["clash"]) != nil {
+		t := PS(server, "clash", "type")
+		return t != "hysteria" && t != "hysteria2" && t != "tuic" && t != "wireguard" && t != "mieru" || t == "mieru" && PS(server, "clash", "transport") != "UDP"
+	}
+	switch Str(server["protocol"]) {
+	case "hysteria2", "hysteria", "tuic", "wireguard", "amneziawg":
+		return false
+	}
+	if n := Path(server, "stream", "network"); n == "kcp" || n == "quic" || n == "xhttp" && PS(server, "stream", "xhttpMode") == "h3" {
+		return false
+	}
+	return true
+}
+
+func buildSingboxNode(server M, tag string, warnings *[]string, detour string, uni bool) *sbNode {
+	// «Разблокировать сервер»: только в UniConnect Core и только для звена, которое соединяется с сервером само
+	ub := Obj(server["unblock"])
+	if !uni || detour != "" || !UnblockTCP(server) {
+		ub = nil
+	}
+	if uni {
+		if cp := ClashProxyOf(server); cp != nil {
+			if detour != "" {
+				*warnings = append(*warnings, fmt.Sprintf("«%s»: %s пока нельзя пустить через мост, мост пропущен.", Str(server["name"]), Str(server["protocol"])))
+			}
+			n := &sbNode{kind: "outbound", obj: M{"type": "clash", "tag": tag, "proxy": Merge(cp, M{"name": tag})}}
+			if ub != nil {
+				n.obj["unblock"] = ub
+			}
+			return n
+		}
+		if needsXray(server) {
+			n := xrayNode(server, tag, warnings, detour)
+			if n != nil && ub != nil {
+				n.obj["unblock"] = ub
+			}
+			return n
+		}
+	}
+	dial := M{}
+	if detour != "" {
+		dial["detour"] = detour
+	}
+	var ubOut []M
+	if ub != nil && Str(server["protocol"]) != "wireguard" {
+		dial["detour"] = tag + "-ub"
+		ubOut = []M{Merge(M{"type": "unblock", "tag": tag + "-ub"}, ub)}
+	}
+	if n := buildNativeNode(server, tag, warnings, dial); n != nil {
+		n.extra = append(n.extra, ubOut...)
+		return n
+	}
+	return nil
+}
+
+func buildNativeNode(server M, tag string, warnings *[]string, dial M) *sbNode {
+	base := M{"tag": tag, "server": server["address"], "server_port": server["port"]}
+	if x := XrayOnly(server); x != "" {
+		*warnings = append(*warnings, fmt.Sprintf("«%s»: %s в sing-box не работает, нужен Xray.", Str(server["name"]), x))
+		return nil
+	}
+	st := Obj(server["stream"])
+	out := func(m M) *sbNode { return &sbNode{kind: "outbound", obj: Merge(m, dial)} }
+	switch Str(server["protocol"]) {
+	case "vless":
+		return out(Merge(M{"type": "vless"}, base, M{"uuid": server["uuid"], "flow": SbFlow(Str(server["flow"])), "packet_encoding": "xudp",
+			"tls": tlsFrom(server, st), "transport": transportFrom(st)}))
+	case "vmess":
+		return out(Merge(M{"type": "vmess"}, base, M{"uuid": server["uuid"], "security": OrS(Str(server["security"]), "auto"), "alter_id": 0,
+			"tls": tlsFrom(server, st), "transport": transportFrom(st)}))
+	case "trojan":
+		tls := tlsFrom(server, st)
+		if tls == nil {
+			tls = M{"enabled": true, "server_name": server["address"]}
+		}
+		return out(Merge(M{"type": "trojan"}, base, M{"password": server["password"], "tls": tls, "transport": transportFrom(st)}))
+	case "shadowsocks":
+		plugin := M{}
+		if n := PS(server, "plugin", "name"); n != "" {
+			plugin = M{"plugin": n, "plugin_opts": orNil(PS(server, "plugin", "opts"))}
+			if n != "obfs-local" && n != "v2ray-plugin" {
+				*warnings = append(*warnings, fmt.Sprintf("«%s»: плагин %s не поддерживается (есть obfs-local, v2ray-plugin и ShadowTLS).", Str(server["name"]), n))
+				return nil
+			}
+		}
+		if stl := Obj(server["shadowTls"]); stl != nil {
+			ver := orNum(stl["version"], 3)
+			var pw any = stl["password"]
+			if Int(stl["version"]) == 1 {
+				pw = nil
+			}
+			var insecure any
+			if Truthy(stl["insecure"]) {
+				insecure = stl["insecure"]
+			}
+			stls := Merge(M{"type": "shadowtls"}, base, M{"tag": tag + "-stls", "version": ver, "password": pw,
+				"tls": M{"enabled": true, "server_name": OrS(Str(stl["host"]), Str(server["address"])), "insecure": insecure, "utls": M{"enabled": true, "fingerprint": OrS(Str(stl["fp"]), "chrome")}}}, dial)
+			return &sbNode{kind: "outbound", obj: Merge(M{"type": "shadowsocks", "tag": tag, "method": server["method"], "password": server["password"], "detour": tag + "-stls"}, plugin), extra: []M{stls}}
+		}
+		return out(Merge(M{"type": "shadowsocks"}, base, M{"method": server["method"], "password": server["password"]}, plugin))
+	case "hysteria2":
+		var obfs any
+		if Truthy(server["obfs"]) {
+			obfs = M{"type": server["obfs"], "password": server["obfsPassword"]}
+		}
+		var insecure any
+		if Truthy(server["insecure"]) {
+			insecure = server["insecure"]
+		}
+		var alpn any
+		if a := Str(server["alpn"]); a != "" {
+			alpn = ToL(strings.Split(a, ","))
+		}
+		return out(Merge(M{"type": "hysteria2"}, base, M{"password": server["password"], "obfs": obfs,
+			"tls": M{"enabled": true, "server_name": OrS(Str(server["sni"]), Str(server["address"])), "insecure": insecure, "alpn": alpn}}))
+	case "tuic":
+		var insecure any
+		if Truthy(server["insecure"]) {
+			insecure = server["insecure"]
+		}
+		return out(Merge(M{"type": "tuic"}, base, M{"uuid": server["uuid"], "password": server["password"],
+			"congestion_control": OrS(Str(server["congestion"]), "bbr"), "udp_relay_mode": OrS(Str(server["udpRelayMode"]), "native"),
+			"tls": M{"enabled": true, "server_name": OrS(Str(server["sni"]), Str(server["address"])), "insecure": insecure, "alpn": ToL(strings.Split(OrS(Str(server["alpn"]), "h3"), ","))}}))
+	case "socks":
+		return out(Merge(M{"type": "socks"}, base, M{"version": "5", "username": nilIfFalsy(server["username"]), "password": nilIfFalsy(server["password"])}))
+	case "wireguard":
+		addr := bare(Str(server["address"]))
+		obj := M{"type": "wireguard", "tag": tag, "address": server["localAddresses"], "private_key": server["privateKey"], "mtu": Or(server["mtu"], 1280),
+			"peers": L{M{"address": addr, "port": server["port"], "public_key": server["publicKey"], "allowed_ips": L{"0.0.0.0/0", "::/0"},
+				"reserved": nilIfFalsy(server["reserved"]), "persistent_keepalive_interval": 25}}}
+		if !isIP(addr) {
+			obj["domain_resolver"] = "dns-local"
+		}
+		return &sbNode{kind: "endpoint", obj: Merge(obj, dial)}
+	}
+	*warnings = append(*warnings, fmt.Sprintf("«%s»: протокол %s в sing-box не поддерживается.", Str(server["name"]), Str(server["protocol"])))
+	return nil
+}
+
+func sbBuildChain(server M, tag string, byID map[string]M, warnings *[]string, uni bool) (outs, eps []M, err error) {
+	chain, err := ChainOf(server, byID, 3)
+	if err != nil {
+		return nil, nil, err
+	}
+	for i, srv := range chain {
+		t := tag
+		if i > 0 {
+			t = fmt.Sprintf("%s-via%d", tag, i)
+		}
+		next := ""
+		if i+1 < len(chain) {
+			next = fmt.Sprintf("%s-via%d", tag, i+1)
+		}
+		node := buildSingboxNode(srv, t, warnings, next, uni)
+		if node == nil {
+			return nil, nil, fmt.Errorf("«%s» не получится запустить в sing-box.", Str(srv["name"]))
+		}
+		if node.kind == "endpoint" {
+			eps = append(eps, node.obj)
+		} else {
+			outs = append(outs, node.obj)
+		}
+		outs = append(outs, node.extra...)
+	}
+	return
+}
+
+func dnsServer(d M, tag string, detour string, warnings *[]string) M {
+	raw := strings.TrimSpace(Str(d["address"]))
+	if raw == "" || re(`(?i)^(system|local)$`).MatchString(raw) {
+		return M{"type": "local", "tag": tag}
+	}
+	dial := M{}
+	if detour != "" {
+		dial["detour"] = detour
+	}
+	needResolver := func(host string) M {
+		if isIP(host) {
+			return M{}
+		}
+		return M{"domain_resolver": "dns-boot"}
+	}
+	if Str(d["type"]) == "DoH" {
+		s := raw
+		if !re(`(?i)^https?://`).MatchString(s) {
+			s = "https://" + s
+		}
+		u, err := url.Parse(s)
+		if err != nil || u.Host == "" {
+			*warnings = append(*warnings, fmt.Sprintf("DNS «%s» не разобран, использован 1.1.1.1.", raw))
+			return Merge(M{"type": "udp", "tag": tag, "server": "1.1.1.1"}, dial)
+		}
+		host := bare(u.Hostname())
+		if strings.Contains(u.Host, "[") {
+			host = bare(u.Hostname())
+		}
+		var port any
+		if u.Port() != "" {
+			port = Int(u.Port())
+		}
+		path := u.EscapedPath()
+		if path == "" {
+			path = "/"
+		}
+		return Merge(M{"type": "https", "tag": tag, "server": host, "server_port": port, "path": path}, needResolver(host), dial)
+	}
+	clean := re(`(?i)^(tls|tcp|udp)://`).ReplaceAllString(raw, "")
+	host, port := clean, any(nil)
+	if m := re(`^\[?([^\]]+?)\]?(?::(\d+))?$`).FindStringSubmatch(clean); m != nil {
+		host = m[1]
+		if m[2] != "" {
+			port = Int(m[2])
+		}
+	}
+	typ := "udp"
+	switch Str(d["type"]) {
+	case "DoT":
+		typ = "tls"
+	case "TCP":
+		typ = "tcp"
+	}
+	return Merge(M{"type": typ, "tag": tag, "server": host, "server_port": port}, needResolver(host), dial)
+}
+
+type classified struct {
+	dom                 M
+	ip, domSets, ipSets []string
+	ipPrivate           bool
+}
+
+func procRegex(exes []string) M {
+	var low []string
+	for _, e := range exes {
+		low = append(low, strings.ToLower(e))
+	}
+	var esc []string
+	for _, e := range uniq(low) {
+		esc = append(esc, regexp.QuoteMeta(e))
+	}
+	return M{"process_path_regex": L{`(?i)(^|[\\/])(` + strings.Join(esc, "|") + `)$`}}
+}
+
+// GenerateSingboxConfig — конфиг sing-box (1.12+) из профиля.
+func GenerateSingboxConfig(in GenInput) (*GenResult, error) {
+	s := SettingsFrom(in.Settings, true)
+	if in.RuleSetDir == "" {
+		in.RuleSetDir = "rulesets"
+	}
+	var warnings []string
+	byID := byIDOf(in.Servers)
+	selected := byID[in.SelectedServerID]
+	if selected == nil {
+		return nil, errors.New("Выбранный сервер не найден")
+	}
+	profile := in.Profile
+	uni := in.Uni
+
+	type rset struct{ tag, kind, name, file string }
+	var ruleSets []rset
+	useSet := func(kind, rawName string) string {
+		name := strings.ToLower(rawName)
+		tag := kind + "-" + name
+		if in.AvailableRuleSets != nil && !in.AvailableRuleSets[tag] {
+			warnings = append(warnings, fmt.Sprintf("Набор правил %s:%s недоступен, пропущен.", kind, name))
+			return ""
+		}
+		for _, r := range ruleSets {
+			if r.tag == tag {
+				return tag
+			}
+		}
+		ruleSets = append(ruleSets, rset{tag, kind, name, safeName(tag) + ".srs"})
+		return tag
+	}
+	classify := func(ents []string) classified {
+		var domain, suffix, keyword, regex []string
+		c := classified{}
+		for _, raw := range ents {
+			e := strings.TrimSpace(raw)
+			if e == "" {
+				continue
+			}
+			if m := re(`(?i)^geosite:(.+)$`).FindStringSubmatch(e); m != nil {
+				if t := useSet("geosite", m[1]); t != "" {
+					c.domSets = append(c.domSets, t)
+				}
+			} else if m := re(`(?i)^geoip:(.+)$`).FindStringSubmatch(e); m != nil {
+				if strings.ToLower(m[1]) == "private" {
+					c.ipPrivate = true
+				} else if t := useSet("geoip", m[1]); t != "" {
+					c.ipSets = append(c.ipSets, t)
+				}
+			} else if m := re(`(?i)^domain:(.+)$`).FindStringSubmatch(e); m != nil {
+				suffix = append(suffix, m[1])
+			} else if m := re(`(?i)^full:(.+)$`).FindStringSubmatch(e); m != nil {
+				domain = append(domain, m[1])
+			} else if m := re(`(?i)^regexp:(.+)$`).FindStringSubmatch(e); m != nil {
+				regex = append(regex, m[1])
+			} else if m := re(`(?i)^keyword:(.+)$`).FindStringSubmatch(e); m != nil {
+				keyword = append(keyword, m[1])
+			} else if IsIPEntry(e) {
+				c.ip = append(c.ip, cidr(e))
+			} else {
+				keyword = append(keyword, e)
+			}
+		}
+		c.dom = M{}
+		for k, v := range map[string][]string{"domain": domain, "domain_suffix": suffix, "domain_keyword": keyword, "domain_regex": regex} {
+			if len(v) > 0 {
+				c.dom[k] = ToL(v)
+			}
+		}
+		return c
+	}
+	domainRules := func(c classified, to M) L {
+		r := L{}
+		if len(c.dom) > 0 {
+			r = append(r, Merge(c.dom, to))
+		}
+		if len(c.domSets) > 0 {
+			r = append(r, Merge(M{"rule_set": ToL(c.domSets)}, to))
+		}
+		return r
+	}
+	ipRules := func(c classified, to M) L {
+		r := L{}
+		if len(c.ip) > 0 {
+			r = append(r, Merge(M{"ip_cidr": ToL(c.ip)}, to))
+		}
+		if c.ipPrivate {
+			r = append(r, Merge(M{"ip_is_private": true}, to))
+		}
+		if len(c.ipSets) > 0 {
+			r = append(r, Merge(M{"rule_set": ToL(c.ipSets)}, to))
+		}
+		return r
+	}
+
+	var outbounds, endpoints []M
+	addChain := func(srv M, tag string) error {
+		o, e, err := sbBuildChain(srv, tag, byID, &warnings, uni)
+		if err != nil {
+			return err
+		}
+		outbounds = append(outbounds, o...)
+		endpoints = append(endpoints, e...)
+		return nil
+	}
+	tagExists := func(tag string) bool { return hasTag(outbounds, tag) || hasTag(endpoints, tag) }
+	// маршрут-ползунок: селектор [куда ведёт, через VPN, напрямую]; выключенный — как всё остальное
+	routeSel := M{}
+	serverTags := M{}
+	follow := Tags["proxy"]
+	if in.MainOff {
+		follow = Tags["direct"]
+	}
+	via := Tags["proxy"] // куда идут маршруты «через VPN»: за основным или в свой канал svc
+	routeTag := func(key, target string) string {
+		if !in.RouteSwitch || target == Tags["direct"] {
+			return target
+		}
+		tag := "rt-" + re(`[^\w.-]+`).ReplaceAllString(key, "-")
+		if !tagExists(tag) {
+			def := target
+			if slices.Contains(in.RoutesOff, key) {
+				def = follow
+			}
+			outbounds = append(outbounds, M{"type": "selector", "tag": tag, "outbounds": ToL(uniq([]string{target, via, Tags["proxy"], Tags["direct"]})), "default": def})
+			routeSel[key] = M{"tag": tag, "target": target}
+		}
+		return tag
+	}
+	if s.API != nil && len(in.Servers) > 1 {
+		used := map[string]bool{}
+		for _, t := range Tags {
+			used[t] = true
+		}
+		used["dns-boot"], used["dns-local"], used["dns-remote"] = true, true, true
+		label := func(x M) string {
+			b := strings.TrimSpace(Str(Or(Or(x["name"], x["address"]), x["id"])))
+			if b == "" {
+				b = Str(x["id"])
+			}
+			t := b
+			for i := 2; used[t]; i++ {
+				t = fmt.Sprintf("%s (%d)", b, i)
+			}
+			used[t] = true
+			return t
+		}
+		selTag := label(selected)
+		if err := addChain(selected, selTag); err != nil {
+			return nil, err
+		}
+		serverTags[Str(selected["id"])] = selTag
+		members := L{selTag}
+		for _, x := range in.Servers {
+			if Str(x["id"]) == Str(selected["id"]) || Str(x["id"]) == "hybrid-hop" || len(members) >= 200 {
+				continue
+			}
+			var w []string
+			tmp := "tmp-" + Str(x["id"])
+			o, e, err := sbBuildChain(x, tmp, byID, &w, uni)
+			if err != nil {
+				continue
+			}
+			t := label(x)
+			rename := func(m M) M {
+				c := Merge(m)
+				c["tag"] = strings.Replace(Str(m["tag"]), tmp, t, 1)
+				if Truthy(m["detour"]) {
+					c["detour"] = strings.Replace(Str(m["detour"]), tmp, t, 1)
+				}
+				return c
+			}
+			for _, x := range o {
+				outbounds = append(outbounds, rename(x))
+			}
+			for _, x := range e {
+				endpoints = append(endpoints, rename(x))
+			}
+			serverTags[Str(x["id"])] = t
+			members = append(members, t)
+		}
+		outbounds = append(outbounds, M{"type": "selector", "tag": Tags["proxy"], "outbounds": members, "default": selTag, "interrupt_exist_connections": true})
+		if in.ServiceVia != "" {
+			def := Tags["proxy"]
+			if t := Str(serverTags[in.ServiceVia]); t != "" {
+				def = t
+			}
+			outbounds = append(outbounds, M{"type": "selector", "tag": "svc", "outbounds": append(L{Tags["proxy"]}, members...), "default": def, "interrupt_exist_connections": true})
+			via = "svc"
+		}
+	} else if err := addChain(selected, Tags["proxy"]); err != nil {
+		return nil, err
+	}
+	outbounds = append(outbounds, M{"type": "direct", "tag": Tags["direct"]})
+
+	var bindingRules L
+	for _, b := range Arr(profile["serverBindings"]) {
+		bm := Obj(b)
+		srv := byID[Str(bm["server"])]
+		if srv == nil {
+			warnings = append(warnings, fmt.Sprintf("Привязка: сервер %s не найден, правило пропущено.", Str(bm["server"])))
+			continue
+		}
+		tag := "srv-" + Str(srv["id"])
+		if !tagExists(tag) {
+			if err := addChain(srv, tag); err != nil {
+				warnings = append(warnings, fmt.Sprintf("Привязка «%s» пропущена: %s", Str(srv["name"]), err.Error()))
+				continue
+			}
+		}
+		c := classify(entries(bm["match"]))
+		bindingRules = append(bindingRules, domainRules(c, M{"outbound": tag})...)
+		bindingRules = append(bindingRules, ipRules(c, M{"outbound": tag})...)
+	}
+
+	v4only := s.IPType == "ipv4"
+	var ipStrategy any
+	if v, ok := map[string]string{"ipv4": "ipv4_only", "prefer4": "prefer_ipv4", "prefer6": "prefer_ipv6", "ipv6": "prefer_ipv6"}[s.IPType]; ok {
+		ipStrategy = v
+	}
+	var exclIP []string
+	for _, e := range entries(profile["excludedRoutes"]) {
+		if IsIPEntry(e) {
+			exclIP = append(exclIP, cidr(e))
+		}
+	}
+	inbounds := L{}
+	if Truthy(s.Tun["enabled"]) {
+		exclude := append(append([]string{}, exclIP...), s.Exclude...)
+		addr := L{"198.18.0.1/30", "fdfe:dcba:9876::1/126"}
+		if v4only {
+			addr = L{"198.18.0.1/30"}
+		}
+		var ex any
+		if len(exclude) > 0 {
+			ex = ToL(exclude)
+		}
+		inbounds = append(inbounds, M{"type": "tun", "tag": Tags["tun"], "interface_name": s.Tun["name"], "mtu": s.Tun["mtu"], "address": addr,
+			"auto_route": true, "strict_route": true, "stack": "mixed", "route_exclude_address": ex})
+	}
+	if Truthy(s.SystemProxy["enabled"]) {
+		inbounds = append(inbounds,
+			M{"type": "socks", "tag": Tags["socks"], "listen": s.SystemProxy["listen"], "listen_port": s.SystemProxy["socksPort"]},
+			M{"type": "http", "tag": Tags["http"], "listen": s.SystemProxy["listen"], "listen_port": s.SystemProxy["httpPort"]})
+	}
+	if s.Probe != nil {
+		inbounds = append(inbounds, M{"type": "http", "tag": "in-probe", "listen": "127.0.0.1", "listen_port": s.Probe["port"]})
+	}
+	if len(inbounds) == 0 {
+		return nil, errors.New("Включите хотя бы один режим: TUN или системный прокси")
+	}
+
+	sniffer := L{"dns", "http", "tls"}
+	if Truthy(s.Sniffing["quic"]) {
+		sniffer = append(sniffer, "quic")
+	}
+	rules := L{M{"action": "sniff", "sniffer": sniffer}, M{"protocol": "dns", "action": "hijack-dns"}, M{"ip_is_private": true, "outbound": Tags["direct"]}}
+	if s.Probe != nil {
+		rules = append(L{M{"inbound": L{"in-probe"}, "outbound": Tags["proxy"]}}, rules...)
+	}
+	if len(exclIP) > 0 {
+		rules = append(rules, M{"ip_cidr": ToL(exclIP), "outbound": Tags["direct"]})
+	}
+
+	tagOfApp := func(a M) string {
+		mode := Str(a["mode"])
+		if !Truthy(a["serverId"]) || (mode != "vpn" && mode != "proxy") {
+			if mode == "vpn" {
+				return via
+			}
+			return Tags["proxy"]
+		}
+		srv := byID[Str(a["serverId"])]
+		if srv == nil {
+			warnings = append(warnings, fmt.Sprintf("%s: выбранный сервер не найден, использован общий.", Str(a["exe"])))
+			return Tags["proxy"]
+		}
+		if t := Str(serverTags[Str(srv["id"])]); t != "" && in.ServiceVia != "" {
+			return t // свой сервер программы: не следует за основным, даже когда совпадает с ним
+		}
+		if Str(srv["id"]) == Str(selected["id"]) {
+			return Tags["proxy"]
+		}
+		tag := "srv-" + Str(srv["id"])
+		if !tagExists(tag) {
+			if err := addChain(srv, tag); err != nil {
+				warnings = append(warnings, fmt.Sprintf("%s: сервер «%s» не запускается в sing-box (%s), использован общий.", Str(a["exe"]), Str(srv["name"]), err.Error()))
+				return Tags["proxy"]
+			}
+		}
+		return tag
+	}
+	type grp struct {
+		tag  string
+		exes []string
+	}
+	var byDirect []string
+	var byVPN, byProxy []*grp
+	put := func(list *[]*grp, tag, exe string) {
+		for _, g := range *list {
+			if g.tag == tag {
+				g.exes = append(g.exes, exe)
+				return
+			}
+		}
+		*list = append(*list, &grp{tag, []string{exe}})
+	}
+	for _, a := range in.Apps {
+		switch Str(a["mode"]) {
+		case "direct":
+			byDirect = append(byDirect, Str(a["exe"]))
+		case "vpn":
+			put(&byVPN, routeTag("app:"+strings.ToLower(OrS(Str(a["of"]), Str(a["exe"]))), tagOfApp(a)), Str(a["exe"])) // все exe одной программы — один ползунок
+		case "proxy":
+			put(&byProxy, tagOfApp(a), Str(a["exe"]))
+		}
+	}
+	if len(byDirect) > 0 {
+		rules = append(rules, Merge(procRegex(byDirect), M{"outbound": Tags["direct"]}))
+	}
+	for _, g := range byVPN {
+		rules = append(rules, Merge(procRegex(g.exes), M{"outbound": g.tag}))
+	}
+	var proxyAll []string
+	for _, g := range byProxy {
+		rules = append(rules, Merge(M{"inbound": L{Tags["socks"], Tags["http"]}}, procRegex(g.exes), M{"outbound": g.tag}))
+		proxyAll = append(proxyAll, g.exes...)
+	}
+	if len(proxyAll) > 0 {
+		rules = append(rules, Merge(M{"inbound": L{Tags["tun"]}}, procRegex(proxyAll), M{"outbound": Tags["direct"]}))
+	}
+
+	setTarget := func(t string) M {
+		switch t {
+		case "block":
+			return M{"action": "reject"}
+		case "direct":
+			return M{"outbound": Tags["direct"]}
+		case "proxy":
+			return M{"outbound": via}
+		}
+		srv := byID[t]
+		if srv == nil {
+			return nil
+		}
+		if st := Str(serverTags[Str(srv["id"])]); st != "" && in.ServiceVia != "" {
+			return M{"outbound": st}
+		}
+		if Str(srv["id"]) == Str(selected["id"]) {
+			return M{"outbound": Tags["proxy"]}
+		}
+		tag := "srv-" + Str(srv["id"])
+		if !tagExists(tag) {
+			if err := addChain(srv, tag); err != nil {
+				warnings = append(warnings, fmt.Sprintf("Набор: сервер «%s» не запускается (%s), использован общий.", Str(srv["name"]), err.Error()))
+				return M{"outbound": Tags["proxy"]}
+			}
+		}
+		return M{"outbound": tag}
+	}
+	var setIPRules L
+	var directSetCls, blockSetCls []classified
+	for _, set := range in.ServiceSets {
+		to := setTarget(Str(set["target"]))
+		if to != nil && to["outbound"] != nil && Str(set["target"]) != "direct" {
+			to = M{"outbound": routeTag("set:"+Str(set["id"]), Str(to["outbound"]))}
+		}
+		if to == nil {
+			warnings = append(warnings, fmt.Sprintf("Набор «%s»: сервер не найден, набор пропущен.", Str(set["name"])))
+			continue
+		}
+		c := classify(entries(set["match"]))
+		if Str(set["target"]) == "direct" {
+			directSetCls = append(directSetCls, c)
+		}
+		if Str(set["target"]) == "block" {
+			blockSetCls = append(blockSetCls, c)
+		}
+		// набор — это и сайты (geosite/домены), и программа на ПК: её трафик целиком, даже без домена (голос, игры по UDP)
+		if exes := StrList(set["apps"]); len(exes) > 0 {
+			rules = append(rules, Merge(procRegex(exes), to))
+		}
+		rules = append(rules, domainRules(c, to)...)
+		setIPRules = append(setIPRules, ipRules(c, to)...)
+	}
+	if len(setIPRules) > 0 {
+		rules = append(rules, M{"action": "resolve", "strategy": ipStrategy})
+		rules = append(rules, setIPRules...)
+	}
+	var forcedE []string
+	for _, d := range entries(s.ForceDirect["domains"]) {
+		if re(`(?i)^(domain|full|regexp|keyword|geosite):`).MatchString(d) {
+			forcedE = append(forcedE, d)
+		} else {
+			forcedE = append(forcedE, "domain:"+d)
+		}
+	}
+	for _, ip := range entries(s.ForceDirect["ips"]) {
+		if IsIPEntry(ip) {
+			forcedE = append(forcedE, ip)
+		}
+	}
+	forced := classify(forcedE)
+	rules = append(rules, domainRules(forced, M{"outbound": Tags["direct"]})...)
+	rules = append(rules, ipRules(forced, M{"outbound": Tags["direct"]})...)
+	if s.RemoteDirect {
+		rules = append(rules, M{"network": "tcp", "port": L{22, 3389, 5900, 5938, 7070}, "outbound": Tags["direct"]})
+		rules = append(rules, Merge(procRegex(RemoteExes), M{"outbound": Tags["direct"]}))
+	}
+	if s.BypassMesh {
+		rules = append(rules, M{"ip_cidr": ToL(MeshDirectIPs), "outbound": Tags["direct"]})
+		rules = append(rules, M{"network": "udp", "port": L{41641}, "outbound": Tags["direct"]})
+	}
+
+	groups := map[string]M{"block": {"action": "reject"}, "direct": {"outbound": Tags["direct"]}, "proxy": {"outbound": Tags["proxy"]}}
+	cls := map[string]classified{}
+	for _, g := range []string{"block", "direct", "proxy"} {
+		r := Obj(Path(profile, "rules", g))
+		cls[g] = classify(append(entries(r["domains"]), entries(r["ips"])...))
+	}
+	// «Сайты моей страны — напрямую»: раньше остальных правил, чтобы, например, польский сайт из списков
+	// блокировок РКН (ru-blocked) не ушёл на сервер VPN, а открывался напрямую, как и должен в Польше
+	home := classify(append(entries(Path(profile, "home", "domains")), entries(Path(profile, "home", "ips"))...))
+	isIPBinding := func(r M) bool {
+		rs := StrList(r["rule_set"])
+		return Truthy(r["ip_cidr"]) || Truthy(r["ip_is_private"]) || (len(rs) > 0 && strings.HasPrefix(rs[0], "geoip-"))
+	}
+	if s.Mode == "rules" {
+		for _, r := range bindingRules {
+			if !isIPBinding(Obj(r)) {
+				rules = append(rules, r)
+			}
+		}
+		order := entries(profile["routeOrder"])
+		rules = append(rules, domainRules(home, groups["direct"])...)
+		for _, g := range order {
+			if groups[g] != nil {
+				rules = append(rules, domainRules(cls[g], groups[g])...)
+			}
+		}
+		var ipPart, ipBind L
+		ipPart = append(ipPart, ipRules(home, groups["direct"])...)
+		for _, g := range order {
+			if groups[g] != nil {
+				ipPart = append(ipPart, ipRules(cls[g], groups[g])...)
+			}
+		}
+		for _, r := range bindingRules {
+			if isIPBinding(Obj(r)) {
+				ipBind = append(ipBind, r)
+			}
+		}
+		if len(ipPart) > 0 || len(ipBind) > 0 {
+			rules = append(rules, M{"action": "resolve", "strategy": ipStrategy})
+			rules = append(rules, ipBind...)
+			rules = append(rules, ipPart...)
+		}
+	}
+	finalTag := Tags["direct"]
+	if s.Mode == "global" || Truthy(profile["globalProxy"]) {
+		finalTag = Tags["proxy"]
+	}
+
+	dnsServers := L{
+		dnsServer(objOr(profile["remoteDns"]), "dns-remote", Tags["proxy"], &warnings),
+		dnsServer(objOr(profile["localDns"]), "dns-local", "", &warnings),
+		M{"type": "local", "tag": "dns-boot"},
+	}
+	dnsRules := L{}
+	if hosts := objOr(profile["dnsHosts"]); len(hosts) > 0 {
+		pre := M{}
+		var names L
+		for _, k := range sortedKeys(hosts) {
+			v := hosts[k]
+			if a := Arr(v); a != nil {
+				pre[k] = a
+			} else {
+				pre[k] = L{v}
+			}
+			names = append(names, k)
+		}
+		dnsServers = append(dnsServers, M{"type": "hosts", "tag": "dns-hosts", "predefined": pre})
+		dnsRules = append(dnsRules, M{"domain": names, "server": "dns-hosts"})
+	}
+	if uni {
+		var hosts []string
+		for _, x := range in.Servers {
+			hosts = append(hosts, Str(x["address"]))
+			if g := Obj(Path(x, "group", "xray")); g != nil {
+				var outs []M
+				for _, o := range Arr(g["outbounds"]) {
+					outs = append(outs, Obj(o))
+				}
+				hosts = append(hosts, HostsOf(outs)...)
+			}
+		}
+		var keep []string
+		for _, h := range uniq(hosts) {
+			if h != "" && !isIP(bare(h)) {
+				keep = append(keep, h)
+			}
+		}
+		if len(keep) > 0 {
+			dnsRules = append(dnsRules, M{"domain": ToL(keep), "server": "dns-local"})
+		}
+	}
+	// блокировка и в DNS: реклама и трекеры не получают адреса вовсе (NXDOMAIN), как в AdGuard/pi-hole
+	dnsBlock := M{"action": "predefined", "rcode": "NXDOMAIN"}
+	if s.Mode == "rules" {
+		dnsRules = append(dnsRules, domainRules(cls["block"], dnsBlock)...)
+	}
+	for _, c := range blockSetCls {
+		dnsRules = append(dnsRules, domainRules(c, dnsBlock)...)
+	}
+	if s.Mode == "rules" {
+		dnsRules = append(dnsRules, domainRules(home, M{"server": "dns-local"})...)
+		dnsRules = append(dnsRules, domainRules(cls["direct"], M{"server": "dns-local"})...)
+	}
+	for _, c := range directSetCls {
+		dnsRules = append(dnsRules, domainRules(c, M{"server": "dns-local"})...)
+	}
+	if Truthy(profile["fakeDns"]) {
+		warnings = append(warnings, "FakeDNS в sing-box пока не поддерживается, он отключён. Для FakeDNS выберите ядро Xray.")
+	}
+
+	var ruleSetDefs L
+	var rsOut []M
+	for _, r := range ruleSets {
+		ruleSetDefs = append(ruleSetDefs, M{"tag": r.tag, "type": "local", "format": "binary", "path": filepath.Join(in.RuleSetDir, r.file)})
+		rsOut = append(rsOut, M{"tag": r.tag, "kind": r.kind, "name": r.name, "file": r.file})
+	}
+	level := sbLevels[s.LogLevel]
+	if level == "" {
+		level = "warn"
+	}
+	// защита от утечек: выбранные программы, наборы и сайты при выключенном VPN блокируются, а не идут напрямую
+	if g := in.Guard; g != nil && (in.MainOff || in.RouteSwitch) {
+		to, dnsTo := M{"action": "reject"}, M{"action": "predefined", "rcode": "REFUSED"}
+		if in.RouteSwitch {
+			to["clash_mode"], dnsTo["clash_mode"] = "Routes", "Routes"
+		}
+		gc := classify(StrList(g["entries"]))
+		var guard L
+		if apps := StrList(g["apps"]); len(apps) > 0 {
+			guard = append(guard, Merge(procRegex(apps), to))
+		}
+		guard = append(append(guard, domainRules(gc, to)...), ipRules(gc, to)...)
+		// в конце, после маршрутов: сервис со своим маршрутом идёт по нему, остальное из списка — не напрямую
+		rules = append(rules, guard...)
+		dnsRules = append(dnsRules, domainRules(gc, dnsTo)...)
+	}
+	route := M{"rules": rules, "final": finalTag, "auto_detect_interface": true, "default_domain_resolver": "dns-local"}
+	if len(ruleSetDefs) > 0 {
+		route["rule_set"] = ruleSetDefs
+	}
+	if s.API != nil {
+		route["find_process"] = true
+	}
+	ob := make(L, len(outbounds))
+	for i, o := range outbounds {
+		ob[i] = o
+	}
+	config := M{"log": M{"level": level, "timestamp": true}, "dns": M{"servers": dnsServers, "rules": dnsRules, "final": "dns-remote", "strategy": ipStrategy},
+		"inbounds": inbounds, "outbounds": ob, "route": route}
+	if len(endpoints) > 0 {
+		ep := make(L, len(endpoints))
+		for i, e := range endpoints {
+			ep[i] = e
+		}
+		config["endpoints"] = ep
+	}
+	if s.API != nil {
+		ca := M{"external_controller": fmt.Sprintf("127.0.0.1:%s", Str(s.API["port"])), "secret": s.API["secret"]}
+		if Truthy(s.API["ui"]) {
+			ca["external_ui"] = s.API["ui"]
+		}
+		config["experimental"] = M{"clash_api": ca}
+	}
+	if in.BindAddress != "" {
+		for _, o := range outbounds {
+			if Truthy(o["server"]) {
+				o["inet4_bind_address"] = in.BindAddress
+			}
+		}
+	}
+	if rsOut == nil {
+		rsOut = []M{}
+	}
+	return &GenResult{Config: Clean(config).(M), Warnings: uniq(warnings), Meta: metaOf(s), RuleSets: rsOut, RouteSel: routeSel, ServerTags: serverTags}, nil
+}
+
+// ProbeConfig — конфиг для самотеста «Проверить обход»: один и тот же сервер несколько раз, у каждой копии
+// свой профиль дробления (nil — без дробления). Без TUN и входящих; соединения идут мимо TUN.
+func ProbeConfig(server M, byID map[string]M, names []string, variants map[string]M) (M, []string, error) {
+	var outs, eps []M
+	var warnings []string
+	var tags []string
+	for _, name := range names {
+		s := Merge(M{}, server)
+		delete(s, "unblock")
+		if ub := variants[name]; ub != nil {
+			s["unblock"] = ub
+		}
+		o, e, err := sbBuildChain(s, "p-"+name, byID, &warnings, true)
+		if err != nil {
+			return nil, nil, err
+		}
+		outs, eps = append(outs, o...), append(eps, e...)
+		tags = append(tags, "p-"+name)
+	}
+	outs = append(outs, M{"type": "direct", "tag": "direct"})
+	cfg := M{
+		"log":       M{"level": "error"},
+		"dns":       M{"servers": L{M{"type": "local", "tag": "local"}}},
+		"route":     M{"auto_detect_interface": true, "default_domain_resolver": "local", "final": "direct"},
+		"outbounds": anyL(outs),
+	}
+	if len(eps) > 0 {
+		cfg["endpoints"] = anyL(eps)
+	}
+	return cfg, tags, nil
+}
+
+func anyL(ms []M) L {
+	out := make(L, len(ms))
+	for i, m := range ms {
+		out[i] = m
+	}
+	return out
+}

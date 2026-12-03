@@ -35,8 +35,8 @@ function streamSettings(server) {
     };
   } else if (st.security === 'reality') {
     out.realitySettings = {
-      serverName: st.sni, fingerprint: st.fp || 'chrome', publicKey: st.reality.pbk,
-      shortId: st.reality.sid, spiderX: st.reality.spx || undefined,
+      serverName: st.sni, fingerprint: st.fp || 'chrome', publicKey: st.reality?.pbk,
+      shortId: st.reality?.sid, spiderX: st.reality?.spx || undefined,
     };
   }
   if (out.network === 'xhttp') out.xhttpSettings = { path: st.path || '/', host: st.host || undefined, mode: st.mode || 'auto', extra: st.extra || undefined }; // extra — из JSON-подписок
@@ -110,6 +110,11 @@ export function buildGroup(grp, tag) {
   const selector = grp.balancer.selector.map(map);
   const strategy = grp.balancer.strategy ?? { type: 'leastPing' };
   const balancer = { tag, selector, strategy, ...(grp.balancer.fallbackTag && grp.outbounds.some((o) => o.tag === grp.balancer.fallbackTag) ? { fallbackTag: map(grp.balancer.fallbackTag) } : {}) };
+  // пока замеры не пришли или все узлы упали, Xray отправил бы трафик в первый выход (бывает direct): запасной — первый узел группы
+  if (!balancer.fallbackTag) {
+    const first = outbounds.find((o) => selector.some((p) => p && String(o.tag ?? '').startsWith(p)));
+    if (first) balancer.fallbackTag = first.tag;
+  }
   const obs = grp.observatory ?? {};
   const probeUrl = obs.probeUrl || 'https://www.gstatic.com/generate_204';
   const probeInterval = obs.probeInterval || '1m';

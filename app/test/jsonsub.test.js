@@ -43,7 +43,8 @@ test('«АВТО» запускается балансировщиком Xray: �
   const nodes = config.outbounds.filter((o) => o.tag.startsWith('proxy-g-'));
   assert.deepEqual(nodes.map((o) => o.tag), ['proxy-g-proxy', 'proxy-g-proxy-2', 'proxy-g-proxy-3', 'proxy-g-proxy-4']);
   assert.ok(!config.outbounds.some((o) => o.tag === 'proxy'), 'отдельного «proxy» нет: им стал балансировщик');
-  assert.deepEqual(config.routing.balancers, [{ tag: 'proxy', selector: ['proxy-g-proxy'], strategy: { settings: { maxRTT: '1s', baselines: ['1s'], expected: 2, tolerance: 0.01 }, type: 'leastLoad' } }]);
+  // fallbackTag — первый узел группы: при отказе всех трафик остаётся в VPN, а не уходит напрямую
+  assert.deepEqual(config.routing.balancers, [{ tag: 'proxy', selector: ['proxy-g-proxy'], fallbackTag: 'proxy-g-proxy', strategy: { settings: { maxRTT: '1s', baselines: ['1s'], expected: 2, tolerance: 0.01 }, type: 'leastLoad' } }]);
   assert.deepEqual(config.burstObservatory.subjectSelector, ['proxy-g-proxy']);
   assert.ok(!config.routing.rules.some((r) => r.outboundTag === 'proxy'), 'на балансировщик правила ссылаются balancerTag');
   assert.ok(config.routing.rules.some((r) => r.balancerTag === 'proxy' && r.network === 'tcp,udp'), '«всё остальное» — в автовыбор');

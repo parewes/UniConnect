@@ -38,7 +38,7 @@ function tlsFrom(server, st) {
   if (st.allowInsecure) tls.insecure = true;
   if (st.alpn) tls.alpn = st.alpn.split(',');
   if (st.fp || st.security === 'reality') tls.utls = { enabled: true, fingerprint: st.fp || 'chrome' };
-  if (st.security === 'reality') tls.reality = { enabled: true, public_key: st.reality.pbk, short_id: st.reality.sid };
+  if (st.security === 'reality') tls.reality = { enabled: true, public_key: st.reality?.pbk ?? "", short_id: st.reality?.sid ?? "" };
   return tls;
 }
 
@@ -120,7 +120,7 @@ export function buildSingboxNode(server, tag, warnings, detour, uni = false) {
         type: 'wireguard', tag, address: server.localAddresses, private_key: server.privateKey, mtu: server.mtu || 1280,
         peers: [{ address: bare(server.address), port: server.port, public_key: server.publicKey,
           allowed_ips: ['0.0.0.0/0', '::/0'], reserved: server.reserved || undefined, persistent_keepalive_interval: 25 }],
-        ...(isIp(bare(server.address)) ? {} : { domain_resolver: 'dns-boot' }), ...dial } };
+        ...(isIp(bare(server.address)) ? {} : { domain_resolver: 'dns-local' }), ...dial } };
     default:
       warnings.push(`«${server.name}»: протокол ${server.protocol} в sing-box не поддерживается.`);
       return null;
@@ -144,6 +144,7 @@ function buildChain(server, tag, byId, warnings, uni = false) {
 
 function dnsServer(d, tag, detour, warnings) {
   const raw = String(d.address || '').trim();
+  if (!raw || /^(system|local)$/i.test(raw)) return { type: 'local', tag }; // системный DNS: работает там, где публичные DNS режутся
   const dial = detour ? { detour } : {};
   const needResolver = (host) => (isIp(host) ? {} : { domain_resolver: 'dns-boot' });
   try {
@@ -337,12 +338,15 @@ export function generateSingboxConfig({ profile, servers, selectedServerId, apps
     }
     return { outbound: tag };
   };
-  const setIpRules = [], directSetCls = [];
+  const setIpRules = [], directSetCls = [], blockSetCls = [];
   for (const set of serviceSets) {
     const to = setTarget(set.target);
     if (!to) { warnings.push(`Набор «${set.name}»: сервер не найден, набор пропущен.`); continue; }
     const c = classify(set.match);
     if (set.target === 'direct') directSetCls.push(c);
+    if (set.target === 'block') blockSetCls.push(c);
+    // набор — это и сайты (geosite/домены), и программа на ПК: её трафик целиком, даже без домена (голос, игры по UDP)
+    if (set.apps?.length) rules.push({ ...procs(set.apps), ...to });
     rules.push(...domainRules(c, to));
     setIpRules.push(...ipRules(c, to));
   }
@@ -383,17 +387,22 @@ export function generateSingboxConfig({ profile, servers, selectedServerId, apps
     { type: 'local', tag: 'dns-boot' },
   ];
   const dnsRules = [];
+  // свои записи hosts — важнее всех правил
+  const hostEntries = Object.entries(profile.dnsHosts ?? {});
+  if (hostEntries.length) {
+    dnsServers.push({ type: 'hosts', tag: 'dns-hosts', predefined: Object.fromEntries(hostEntries.map(([k, v]) => [k, Array.isArray(v) ? v : [v]])) });
+    dnsRules.push({ domain: hostEntries.map(([k]) => k), server: 'dns-hosts' });
+  }
   // Адреса самих серверов — всегда напрямую: встроенный Xray и mihomo спрашивают их у системы, запрос приходит в TUN,
   // и через VPN его не разрешить (VPN ещё ждёт этот адрес)
   if (uni) {
     const hosts = [...new Set(servers.flatMap((x) => [x.address, ...(x.group?.xray ? hostsOf(x.group.xray.outbounds) : [])]).filter((h) => h && !isIp(bare(h))))];
     if (hosts.length) dnsRules.push({ domain: hosts, server: 'dns-local' });
   }
-  const hostEntries = Object.entries(profile.dnsHosts ?? {});
-  if (hostEntries.length) {
-    dnsServers.push({ type: 'hosts', tag: 'dns-hosts', predefined: Object.fromEntries(hostEntries.map(([k, v]) => [k, Array.isArray(v) ? v : [v]])) });
-    dnsRules.push({ domain: hostEntries.map(([k]) => k), server: 'dns-hosts' });
-  }
+  // блокировка и в DNS: реклама и трекеры не получают адреса вовсе (NXDOMAIN)
+  const dnsBlock = { action: 'predefined', rcode: 'NXDOMAIN' };
+  if (s.mode === 'rules') dnsRules.push(...domainRules(cls.block, dnsBlock));
+  for (const c of blockSetCls) dnsRules.push(...domainRules(c, dnsBlock));
   if (s.mode === 'rules') dnsRules.push(...domainRules(cls.direct, { server: 'dns-local' }));
   for (const c of directSetCls) dnsRules.push(...domainRules(c, { server: 'dns-local' })); // «напрямую» из наборов — и DNS свой, без VPN
   if (profile.fakeDns) warnings.push('FakeDNS в sing-box пока не поддерживается, он отключён. Для FakeDNS выберите ядро Xray.');
@@ -403,7 +412,7 @@ export function generateSingboxConfig({ profile, servers, selectedServerId, apps
     log: { level: LEVELS[s.logLevel] ?? 'warn', timestamp: true }, // цвета убирает coremgr (поля disable_color у sing-box нет)
     dns: { servers: dnsServers, rules: dnsRules, final: 'dns-remote', strategy: ipStrategy },
     inbounds, outbounds, ...(endpoints.length ? { endpoints } : {}),
-    route: { rules, rule_set: ruleSetDefs.length ? ruleSetDefs : undefined, final: finalTag, auto_detect_interface: true, default_domain_resolver: 'dns-boot', ...(s.api ? { find_process: true } : {}) },
+    route: { rules, rule_set: ruleSetDefs.length ? ruleSetDefs : undefined, final: finalTag, auto_detect_interface: true, default_domain_resolver: 'dns-local', ...(s.api ? { find_process: true } : {}) },
     ...(s.api ? { experimental: { clash_api: { external_controller: `127.0.0.1:${s.api.port}`, secret: s.api.secret, ...(s.api.ui ? { external_ui: s.api.ui } : {}) } } } : {}),
   };
 

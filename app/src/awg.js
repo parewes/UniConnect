@@ -12,7 +12,7 @@ const run = promisify(execFile);
 export const TUNNEL_NAME = 'uc-awg';
 export const AWG_DOWNLOAD = 'https://github.com/amnezia-vpn/amneziawg-windows-client/releases';
 export const AWG_INSTALL_URL = AWG_DOWNLOAD;
-const AWG_KEYS = ['Jc', 'Jmin', 'Jmax', 'S1', 'S2', 'S3', 'S4', 'H1', 'H2', 'H3', 'H4', 'I1', 'I2', 'I3', 'I4', 'I5'];
+export const AWG_KEYS = ['Jc', 'Jmin', 'Jmax', 'S1', 'S2', 'S3', 'S4', 'H1', 'H2', 'H3', 'H4', 'I1', 'I2', 'I3', 'I4', 'I5'];
 
 const splitList = (v) => String(v ?? '').split(',').map((x) => x.trim()).filter(Boolean);
 

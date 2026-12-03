@@ -1,41 +1,46 @@
-# Тег вида v1.0.0 → установщики для Windows (.exe), macOS (.dmg) и Linux (.deb, AppImage, tar.gz).
-# Ядро UniConnect Core берётся готовым из последнего релиза отдельного репозитория parewes/uniconnect-core.
+# Установщик Windows (версия на Go) с ядром UniConnect Core внутри. Запуск вручную: Actions → release → Run workflow.
+# Релизы выпускаются из проверенной на Windows сборки, поэтому тег сам по себе ничего не пересобирает и не заменяет.
+# Поле tag — приложить собранный установщик и SHA256SUMS к существующему релизу (файлы с теми же именами заменятся).
+# macOS, Linux и Android пока остаются на версии 1.0 (packaging/, android.yml).
 name: release
 on:
-  push:
-    tags: ['v*']
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Обновить файлы в существующем релизе (тег, например v1.0.0)'
+        description: 'Приложить к релизу (тег, например v2.0.0). Пусто — только артефакт сборки'
         required: false
         default: ''
+      core_ref:
+        description: 'Ветка или тег parewes/uniconnect-core'
+        required: false
+        default: 'main'
 permissions:
   contents: write
-env:
-  CORE_REPO: parewes/uniconnect-core
 jobs:
   windows:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Get UniConnect Core from parewes/uniconnect-core
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir -p app/bin
-          gh release download --repo "$CORE_REPO" --pattern "uniconnect-core-windows-amd64.exe" --dir /tmp/core
-          cp /tmp/core/uniconnect-core-windows-amd64.exe app/bin/uniconnect-core.exe
+      - uses: actions/checkout@v4
+        with:
+          repository: parewes/uniconnect-core
+          ref: ${{ inputs.core_ref }}
+          path: core-src
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: core-src/go.mod
+          cache-dependency-path: |
+            core-src/go.sum
+            desktop/go.sum
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - uses: actions/setup-go@v5
-        with:
-          go-version: '1.24'
       - name: Tests
-        working-directory: app
-        run: node --test
-      - name: Download Zapret bundle (Flowseal/zapret-discord-youtube)
+        run: |
+          (cd app && node --test)
+          node desktop/logic/testdata/gen-fixtures.mjs > desktop/logic/testdata/fixtures.json
+          (cd desktop && go test ./...)
+      - name: Zapret bundle (Flowseal/zapret-discord-youtube)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -44,108 +49,18 @@ jobs:
           mkdir -p /tmp/zapret && unzip -q /tmp/zapret.zip -d /tmp/zapret
           src=$(dirname "$(find /tmp/zapret -path '*/bin/winws.exe' | head -1)")/..
           cp -r "$src"/. zapret/
-          ls zapret
       - name: Build installer
         run: |
-          chmod +x installer/build.sh
-          ./installer/build.sh
-          mv dist/UniConnect-windows-setup.exe dist/uniconnect-windows-setup.exe
+          cd installer && CORE_SRC="$GITHUB_WORKSPACE/core-src" bash build-go.sh
+          cd ../dist && sha256sum uniconnect-windows-setup.exe > SHA256SUMS && cat SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
           name: windows
-          path: dist/uniconnect-windows-setup.exe
-
-  linux:
-    runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        arch: [x64, arm64]
-    steps:
-      - uses: actions/checkout@v4
-      - name: Get UniConnect Core from parewes/uniconnect-core
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir -p app/bin
-          gh release download --repo "$CORE_REPO" --pattern "uniconnect-core-linux-${{ matrix.arch == 'x64' && 'amd64' || 'arm64' }}" --dir /tmp/core
-          cp /tmp/core/uniconnect-core-linux-* app/bin/uniconnect-core && chmod +x app/bin/uniconnect-core
-      - name: Package
-        run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq libfuse2 >/dev/null || true
-          chmod +x packaging/package-unix.sh
-          ./packaging/package-unix.sh linux ${{ matrix.arch }}
-      - uses: actions/upload-artifact@v4
-        with:
-          name: linux-${{ matrix.arch }}
           path: |
-            dist/*.deb
-            dist/*.tar.gz
-            dist/*.AppImage
-
-  macos:
-    runs-on: macos-latest
-    strategy:
-      matrix:
-        arch: [arm64, x64]
-    steps:
-      - uses: actions/checkout@v4
-      - name: Get UniConnect Core from parewes/uniconnect-core
+            dist/uniconnect-windows-setup.exe
+            dist/SHA256SUMS
+      - name: Attach to release
+        if: inputs.tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir -p app/bin
-          gh release download --repo "$CORE_REPO" --pattern "uniconnect-core-macos-${{ matrix.arch == 'x64' && 'intel' || 'arm64' }}" --dir /tmp/core
-          cp /tmp/core/uniconnect-core-macos-* app/bin/uniconnect-core && chmod +x app/bin/uniconnect-core
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Tests (macOS)
-        working-directory: app
-        continue-on-error: true   # первая сборка на Mac: тесты не останавливают выпуск
-        run: node --test
-      - name: Package
-        run: |
-          chmod +x packaging/package-unix.sh
-          ./packaging/package-unix.sh darwin ${{ matrix.arch }}
-      - uses: actions/upload-artifact@v4
-        with:
-          name: macos-${{ matrix.arch }}
-          path: dist/*.dmg
-
-  release:
-    needs: [windows, linux, macos]
-    if: startsWith(github.ref, 'refs/tags/') || inputs.tag != ''
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          path: out
-          merge-multiple: true
-      - name: SHA256SUMS
-        run: cd out && sha256sum * > SHA256SUMS && cat SHA256SUMS
-      - uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ inputs.tag != '' && inputs.tag || github.ref_name }}
-          name: UniConnect ${{ inputs.tag != '' && inputs.tag || github.ref_name }}
-          make_latest: true
-          files: out/*
-          body: |
-            **Download / Скачать**
-
-            | System | File |
-            |---|---|
-            | Windows 10/11 | `uniconnect-windows-setup.exe` |
-            | macOS Apple Silicon (M1–M4) | `uniconnect-macos-arm64.dmg` |
-            | macOS Intel | `uniconnect-macos-intel.dmg` |
-            | Ubuntu / Debian / Mint (x64) | `uniconnect-linux-x64.deb` |
-            | Ubuntu / Debian (ARM64) | `uniconnect-linux-arm64.deb` |
-            | Any Linux (x64) | `uniconnect-linux-x64.AppImage` |
-            | Linux without install | `uniconnect-linux-*-portable.tar.gz` |
-            | Android 7+ / Meta Quest (arm64) — **beta** | `uniconnect-android-arm64.apk` |
-
-            The core **UniConnect Core** (sing-box + Xray + mihomo) is already inside the installers. On its own: [parewes/uniconnect-core](https://github.com/parewes/uniconnect-core/releases/latest).
-
-            Android / Meta Quest (beta, not yet tested on a real device / бета, на устройстве ещё не проверялась): same core, subscriptions, all protocols, routing presets, per-app VPN; no Zapret and WARP. Quest 3: install with SideQuest or `adb install -r uniconnect-android-arm64.apk`, the app is in Library → Unknown sources.
-
-            macOS: after copying to Applications run once `xattr -cr /Applications/UniConnect.app` (the app is not notarized by Apple).
-          generate_release_notes: true
+        run: gh release upload "${{ inputs.tag }}" dist/uniconnect-windows-setup.exe dist/SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"

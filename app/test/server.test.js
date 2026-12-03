@@ -63,7 +63,7 @@ test('сервер: новые страницы отдаются, методы Z
     assert.ok(token);
     // все скрипты интерфейса подключены в нужном порядке и отдаются
     const order = [...html.matchAll(/<script src="([^"]+)"/g)].map((m) => m[1]);
-    assert.deepEqual(order, ['bridge.js', 'i18n-data.js', 'i18n.js', 'apppicker.js', 'zapret.js', 'panel.js', 'app.js']);
+    assert.deepEqual(order, ['bridge.js', 'icons.js', 'dialog.js', 'motion.js', 'theme.js', 'i18n-data.js', 'i18n.js', 'apppicker.js', 'zapret.js', 'unblock.js', 'panel.js', 'brands.js', 'look.js', 'onboard.js', 'app.js']);
     for (const f of order) assert.ok((await fetch(`${url}/${f}`)).ok, f);
 
     const api = async (method, ...args) => (await (await fetch(`${url}/api`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-token': token }, body: JSON.stringify({ method, args }) })).json());

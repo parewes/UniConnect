@@ -1,0 +1,131 @@
+[
+ {
+  "label": "Valorant",
+  "kind": "game",
+  "exes": [
+   "VALORANT.exe",
+   "VALORANT-Win64-Shipping.exe",
+   "RiotClientServices.exe",
+   "RiotClientUx.exe",
+   "vgc.exe"
+  ]
+ },
+ {
+  "label": "Counter-Strike 2",
+  "kind": "game",
+  "exes": [
+   "cs2.exe"
+  ]
+ },
+ {
+  "label": "Steam",
+  "kind": "game",
+  "exes": [
+   "steam.exe",
+   "steamwebhelper.exe",
+   "steamservice.exe"
+  ]
+ },
+ {
+  "label": "League of Legends",
+  "kind": "game",
+  "exes": [
+   "LeagueClient.exe",
+   "LeagueClientUx.exe",
+   "LeagueClientUxRender.exe",
+   "League of Legends.exe"
+  ]
+ },
+ {
+  "label": "Fortnite",
+  "kind": "game",
+  "exes": [
+   "FortniteLauncher.exe",
+   "FortniteClient-Win64-Shipping.exe",
+   "FortniteClient-Win64-Shipping_EAC_EOS.exe"
+  ]
+ },
+ {
+  "label": "Roblox",
+  "kind": "game",
+  "exes": [
+   "RobloxPlayerLauncher.exe",
+   "RobloxPlayerBeta.exe",
+   "RobloxPlayerInstaller.exe"
+  ]
+ },
+ {
+  "label": "Escape from Tarkov",
+  "kind": "game",
+  "exes": [
+   "BsgLauncher.exe",
+   "EscapeFromTarkov.exe"
+  ]
+ },
+ {
+  "label": "Epic Games",
+  "kind": "game",
+  "exes": [
+   "EpicGamesLauncher.exe",
+   "EpicWebHelper.exe"
+  ]
+ },
+ {
+  "label": "Battle.net",
+  "kind": "game",
+  "exes": [
+   "Battle.net.exe",
+   "Agent.exe"
+  ]
+ },
+ {
+  "label": "Minecraft",
+  "kind": "game",
+  "exes": [
+   "MinecraftLauncher.exe",
+   "Minecraft.exe"
+  ]
+ },
+ {
+  "label": "FACEIT",
+  "kind": "game",
+  "exes": [
+   "FACEIT.exe"
+  ]
+ },
+ {
+  "label": "Discord",
+  "kind": "chat",
+  "exes": [
+   "Discord.exe"
+  ]
+ },
+ {
+  "label": "Telegram",
+  "kind": "chat",
+  "exes": [
+   "Telegram.exe"
+  ]
+ },
+ {
+  "label": "Chrome",
+  "kind": "browser",
+  "exes": [
+   "chrome.exe"
+  ]
+ },
+ {
+  "label": "Edge",
+  "kind": "browser",
+  "exes": [
+   "msedge.exe"
+  ]
+ },
+ {
+  "label": "Firefox",
+  "kind": "browser",
+  "exes": [
+   "firefox.exe"
+  ]
+ }
+]

@@ -61,7 +61,8 @@ func main() {
 func install(auto bool) {
 	dir := installDir()
 	_, statErr := os.Stat(filepath.Join(dir, "app", "server.js"))
-	update := statErr == nil
+	_, goErr := os.Stat(filepath.Join(dir, "UniConnect.exe"))
+	update := statErr == nil || goErr == nil
 	st := &uiState{progress: -1, showChecks: true, button: win.L("Установить", "Install"), title: win.L("Установка UniConnect ", "Install UniConnect ") + version,
 		text: win.L("VPN-клиент для Windows: Xray и sing-box, Zapret, WARP, веб-панель.\n\nПапка установки:\n", "VPN client for Windows: Xray and sing-box, Zapret, WARP, web panel.\n\nInstall folder:\n") + dir}
 	if update {
@@ -146,7 +147,12 @@ func doInstall(dir string, desktop bool, progress func(string, float64)) error {
 	}
 	os.Remove(filepath.Join(dir, "uninstall.exe")) // старое имя из 0.7.0
 
-	if win.ElectronReady(dir) {
+	if goPayload() {
+		// версия на Go: окно и backend в UniConnect.exe, ядро в bin; Electron и Node больше не нужны
+		for _, old := range []string{"launcher", filepath.Join("runtime", "electron"), "Запустить.bat", "Собрать UniConnect.exe.bat"} {
+			os.RemoveAll(filepath.Join(dir, old))
+		}
+	} else if win.ElectronReady(dir) {
 		progress(win.L("Окно приложения уже скачано", "App window already downloaded"), 0.9)
 		if err := win.RefreshStub(dir); err != nil {
 			return err
@@ -164,6 +170,20 @@ func doInstall(dir string, desktop bool, progress func(string, float64)) error {
 }
 
 // Закрыть UniConnect из этой папки (окно, ядра, winws), иначе файлы заняты
+// goPayload — внутри установщика версия на Go (нет app/server.js).
+func goPayload() bool {
+	zr, err := zip.NewReader(bytes.NewReader(payload), int64(len(payload)))
+	if err != nil {
+		return false
+	}
+	for _, f := range zr.File {
+		if f.Name == "UniConnect/app/server.js" {
+			return false
+		}
+	}
+	return true
+}
+
 func stopRunning(dir string) {
 	win.PowerShell(`$d = ` + win.PSQuote(dir) + `
 Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($d, [StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force -ErrorAction SilentlyContinue`)
@@ -193,7 +213,9 @@ function Make($path) {
   $l = $ws.CreateShortcut($path)
   $l.TargetPath = Join-Path $dir 'UniConnect.exe'
   $l.WorkingDirectory = $dir
-  $l.IconLocation = (Join-Path $dir 'app\assets\icon.ico') + ',0'
+  $ico = Join-Path $dir 'app\assets\icon.ico'
+  if (-not (Test-Path $ico)) { $ico = Join-Path $dir 'UniConnect.exe' }
+  $l.IconLocation = $ico + ',0'
   $l.Description = 'UniConnect VPN'
   $l.Save()
 }
@@ -202,7 +224,7 @@ if (%s) { Make (Join-Path ([Environment]::GetFolderPath('Desktop')) 'UniConnect.
 $k = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\UniConnect'
 New-Item -Path $k -Force | Out-Null
 $un = Join-Path $dir 'Uninstall UniConnect.exe'
-$s = @{ DisplayName = 'UniConnect'; DisplayVersion = %s; Publisher = 'UniConnect'; DisplayIcon = (Join-Path $dir 'app\assets\icon.ico'); InstallLocation = $dir; UninstallString = ('"' + $un + '" /uninstall') }
+$s = @{ DisplayName = 'UniConnect'; DisplayVersion = %s; Publisher = 'UniConnect'; DisplayIcon = (Join-Path $dir 'UniConnect.exe'); InstallLocation = $dir; UninstallString = ('"' + $un + '" /uninstall') }
 foreach ($n in $s.Keys) { New-ItemProperty -Path $k -Name $n -Value $s[$n] -PropertyType String -Force | Out-Null }
 foreach ($n in 'NoModify', 'NoRepair') { New-ItemProperty -Path $k -Name $n -Value 1 -PropertyType DWord -Force | Out-Null }
 New-ItemProperty -Path $k -Name EstimatedSize -Value %d -PropertyType DWord -Force | Out-Null

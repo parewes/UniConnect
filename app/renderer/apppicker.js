@@ -87,12 +87,14 @@ function catalogRows(selected) {
   for (const a of CAT.installed ?? []) {
     if (!a?.exe) continue;
     const r = get(a.exe);
+    r.cat = true;
     r.listed = true; r.title = a.title || a.name || r.title; r.path ||= a.path || ''; r.source = a.source || r.source;
     if (a.kind === 'game') r.kind = 'game';
   }
   for (const p of CAT.running ?? []) {
     if (!p?.exe) continue;
     const r = get(p.exe);
+    r.cat = true;
     r.running = true; r.known ||= p.known ?? null;
     if (p.known) { r.listed = true; if (p.known.kind === 'game') r.kind = 'game'; }
   }
@@ -100,10 +102,19 @@ function catalogRows(selected) {
     if (!e?.exe) continue;
     const r = get(e.exe);
     r.listed = true; r.path ||= e.path || '';
+    if (!r.cat || /вручную|файл/i.test(e.source ?? '')) r.manual = true; // добавлено руками: файлом или по имени
     if (e.name && r.title === r.exe) r.title = e.name;
     if (e.known && !r.known) r.known = e.known;
   }
   return rows;
+}
+
+// папка-заготовка показывается, только если программа или игра есть на компьютере (или уже выбрана)
+function folderInstalled(f) {
+  const have = new Set([...(CAT.installed ?? []), ...(CAT.running ?? [])].map((x) => exeKey(x?.exe)).filter(Boolean));
+  if (f.exes.some((e) => have.has(exeKey(e)))) return true;
+  const word = f.name.split(/[\s+/]/)[0].toLowerCase();
+  return word.length >= 4 && (CAT.installed ?? []).some((x) => String(x?.title || x?.name || '').toLowerCase().startsWith(word));
 }
 
 const hueOf = (s) => { let x = 7; for (const c of String(s)) x = (x * 31 + c.codePointAt(0)) >>> 0; return x % 360; };
@@ -170,7 +181,7 @@ function appPicker(o) {
   const info = h('div', { class: 'meta pinfo' });
   const listBox = h('div', { class: 'plist' });
   const ctx = { st, rebuild: () => rebuild(), toggleOpen: (k) => { st.open = st.open === k ? '' : k; rebuild(); } };
-  const FILTERS = [['all', 'Все'], ['game', 'Игры'], ['app', 'Приложения'], ['running', 'Запущенные'], ['sel', o.selectedLabel ?? 'Выбранные']];
+  const FILTERS = [['all', 'Все'], ['game', 'Игры'], ['app', 'Приложения'], ['running', 'Запущенные'], ['manual', 'Вручную'], ['sel', o.selectedLabel ?? 'Выбранные']];
 
   const folderNode = (f, sel) => {
     const key = 'folder:' + f.id;
@@ -218,6 +229,7 @@ function appPicker(o) {
       const isSel = sel.has(exeKey(r.exe));
       if (st.f === 'sel') return isSel;
       if (st.f === 'running') return r.running;
+      if (st.f === 'manual') return !!r.manual;
       if (!r.listed && !q && !isSel) return false; // «Все»: служебные процессы без поиска не показываем
       if (st.f === 'game') return r.kind === 'game';
       if (st.f === 'app') return r.kind !== 'game';
@@ -227,7 +239,9 @@ function appPicker(o) {
     list.sort((a, b) => (sel.has(exeKey(b.exe)) - sel.has(exeKey(a.exe))) || (b.running - a.running) || a.title.localeCompare(b.title, 'ru'));
 
     // папки — сверху; в «Выбранных» только те, где что-то выбрано
-    const folders = (o.onFolder || o.folderControl) && st.f !== 'running' ? APP_FOLDERS.filter((f) => {
+    const folders = (o.onFolder || o.folderControl) && st.f !== 'running' && st.f !== 'manual' ? APP_FOLDERS.filter((f) => {
+      const picked = f.exes.some((e) => sel.has(exeKey(e)));
+      if (!picked && !folderInstalled(f)) return false; // игры и программы, которых нет на компьютере, не предлагаем
       if (st.f === 'game' && f.kind !== 'game') return false;
       if (st.f === 'app' && f.kind === 'game') return false;
       if (st.f === 'sel' && !f.exes.some((e) => sel.has(exeKey(e)))) return false;
@@ -237,6 +251,7 @@ function appPicker(o) {
     const shown = list.slice(0, st.limit);
     const emptyText = CAT.loading && CAT.installed === null ? 'Ищу установленные программы и игры…'
       : st.f === 'sel' ? 'Пока ничего не выбрано. Включите переключатель у нужной программы или добавьте файл.'
+      : st.f === 'manual' ? 'Здесь будут программы, добавленные вручную или файлом: кнопки «Вручную» и «Добавить файл…» выше.'
       : q ? 'Ничего не найдено. Программу можно добавить вручную или файлом.'
       : (o.emptyHint ?? 'Список пуст. Нажмите «Обновить» или добавьте файл.');
     listBox.replaceChildren(...[
@@ -292,7 +307,7 @@ function appPicker(o) {
     h('div', { class: 'grow' }),
     h('button', { class: 'btn', onclick: () => fileInput.click() }, 'Импорт'),
     h('button', { class: 'btn', onclick: exportJson }, 'Экспорт'),
-    h('button', { class: 'btn danger', onclick: safe(async () => { if (o.selected().size && confirm('Очистить список выбранного?')) { await o.onClear(); toast('Список очищен'); } }) }, 'Очистить'),
+    h('button', { class: 'btn danger', onclick: safe(async () => { if (o.selected().size && await ask('Очистить список выбранного?')) { await o.onClear(); toast('Список очищен'); } }) }, 'Очистить'),
     fileInput);
 
   rebuild();

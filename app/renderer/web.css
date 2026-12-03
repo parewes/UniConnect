@@ -1,0 +1,115 @@
+/* Веб-панель UniConnect в браузере (web.html). Базовые цвета и элементы — из style.css, оформление — theme.js */
+body.web { overflow: auto; }
+body.web #app { display: block; height: auto; min-height: 100%; position: relative; z-index: 1; }
+.wp { max-width: 1400px; margin: 0 auto; padding: 22px 26px 60px; }
+.wp-top { display: flex; align-items: center; gap: 14px; margin-bottom: 18px; }
+.wp-top img { width: 42px; height: 42px; border-radius: 12px; box-shadow: 0 6px 20px color-mix(in srgb, var(--accent) 40%, transparent); }
+.wp-top h1 { margin: 0; font-size: 1.5em; letter-spacing: .2px; }
+.wp-top .sub { color: var(--muted); font-size: .9em; }
+.wp-clock { font-variant-numeric: tabular-nums; font-size: 1.25em; color: var(--muted); }
+.wp-grid { display: grid; grid-template-columns: repeat(var(--cols, 2), minmax(0, 1fr)); gap: 14px; align-items: start; }
+.wp-grid > .card { margin: 0; min-width: 0; }
+.wp-grid > .card.wide { grid-column: 1 / -1; }
+.w-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.w-head h2 { margin: 0; font-size: 1.02em; flex: 1; }
+.w-head .meta { color: var(--muted); font-size: .85em; }
+.big { font-size: 2em; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.1; }
+.mid { font-size: 1.35em; font-weight: 650; font-variant-numeric: tabular-nums; }
+.muted { color: var(--muted); }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }
+.kpi { background: color-mix(in srgb, var(--panel2) 85%, transparent); border: 1px solid var(--border); border-radius: calc(var(--radius) - 4px); padding: 10px 12px; }
+.kpi .l { color: var(--muted); font-size: .8em; margin-bottom: 4px; }
+.up { color: #ffb547; } .down { color: var(--accent); }
+.wp-hero { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+.wp-hero .dot { width: 14px; height: 14px; border-radius: 50%; background: var(--muted); box-shadow: 0 0 0 6px color-mix(in srgb, var(--muted) 20%, transparent); }
+.wp-hero .dot.on { background: var(--ok); box-shadow: 0 0 0 6px color-mix(in srgb, var(--ok) 22%, transparent), 0 0 24px var(--ok); }
+.wp-hero .dot.routes { background: var(--accent); box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 22%, transparent); }
+.wp-hero .dot.connecting { background: var(--warn); animation: wpblink 1s infinite; }
+@keyframes wpblink { 50% { opacity: .35; } }
+.chart { width: 100%; height: 200px; display: block; }
+.wp[data-compact="on"] .chart { height: 140px; }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: .85em; color: var(--muted); }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+.wbars { display: flex; flex-direction: column; gap: 7px; }
+.wbar { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; font-size: .9em; }
+.wbar .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wbar .val { color: var(--muted); font-variant-numeric: tabular-nums; }
+.wbar .track { grid-column: 1 / -1; height: 6px; border-radius: 4px; background: color-mix(in srgb, var(--text) 8%, transparent); overflow: hidden; }
+.wbar .track i { display: block; height: 100%; border-radius: 4px; background: linear-gradient(90deg, var(--accent), color-mix(in srgb, var(--accent) 55%, #e879f9)); transition: width .6s var(--ease, ease); }
+.donut-wrap { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+.donut { width: 150px; height: 150px; flex: none; }
+.donut text { fill: var(--text); font-size: 13px; font-weight: 600; }
+.ctable { width: 100%; border-collapse: collapse; font-size: .86em; }
+.ctable th { text-align: left; color: var(--muted); font-weight: 500; padding: 6px 8px; border-bottom: 1px solid var(--border); position: sticky; top: 0; background: var(--panel); }
+.ctable td { padding: 6px 8px; border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ctable tr:hover td { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.cwrap { max-height: 420px; overflow: auto; }
+.route { display: inline-block; padding: 1px 8px; border-radius: 6px; font-size: .85em; background: var(--panel2); border: 1px solid var(--border); }
+.route.vpn { border-color: color-mix(in srgb, var(--accent) 50%, transparent); color: var(--accent); }
+.route.direct { border-color: color-mix(in srgb, var(--ok) 50%, transparent); color: var(--ok); }
+.route.block { border-color: color-mix(in srgb, var(--bad) 50%, transparent); color: var(--bad); }
+.x { border: none; background: none; color: var(--muted); cursor: pointer; font-size: 1em; padding: 2px 6px; border-radius: 6px; }
+.x:hover { color: var(--bad); background: color-mix(in srgb, var(--bad) 12%, transparent); }
+.srv { display: flex; align-items: center; gap: 10px; padding: 7px 4px; border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+.srv:last-child { border-bottom: none; }
+.srv .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.srv.cur .name { color: var(--accent); font-weight: 600; }
+.ping { font-variant-numeric: tabular-nums; min-width: 64px; text-align: right; }
+.ping.good { color: var(--ok); } .ping.mid { color: var(--warn); } .ping.bad { color: var(--bad); }
+.wlog { font-family: ui-monospace, Consolas, monospace; font-size: .8em; max-height: 300px; overflow: auto; white-space: pre-wrap; color: var(--muted); }
+.wlog div { padding: 1px 0; }
+.wlog .err { color: var(--bad); }
+.insights { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
+.insight { border-radius: calc(var(--radius) - 4px); padding: 12px 14px; background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 16%, var(--panel2)), color-mix(in srgb, var(--panel2) 92%, transparent)); border: 1px solid var(--border); }
+.insight .l { color: var(--muted); font-size: .8em; }
+.insight .v { font-size: 1.12em; font-weight: 650; margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* свечение (можно выключить в оформлении) */
+.wp[data-glow="on"] .card { box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 10%, transparent), 0 10px 40px -18px color-mix(in srgb, var(--accent) 55%, transparent); }
+.wp[data-glow="on"] .big { text-shadow: 0 0 22px color-mix(in srgb, var(--accent) 45%, transparent); }
+/* настройки оформления */
+.drawer-bg { position: fixed; inset: 0; background: rgba(0, 0, 0, .35); z-index: 20; }
+.drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(440px, 100%); background: var(--panel); border-left: 1px solid var(--border); z-index: 21; overflow-y: auto; padding: 18px 18px 40px; box-shadow: -20px 0 60px rgba(0, 0, 0, .35); animation: wpslide .25s var(--ease, ease); }
+@keyframes wpslide { from { transform: translateX(30px); opacity: 0; } }
+.drawer h3 { margin: 18px 0 8px; font-size: .95em; color: var(--muted); text-transform: uppercase; letter-spacing: .6px; }
+.drawer .row { padding: 6px 0; }
+.drawer .row .title { flex: 1; }
+.swatches { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.swatch { width: 26px; height: 26px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; }
+.swatch.on { border-color: var(--text); }
+.looks { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; }
+.look { border: 1px solid var(--border); border-radius: 10px; padding: 10px; cursor: pointer; background: var(--panel2); text-align: left; color: var(--text); font: inherit; }
+.look .sw { height: 26px; border-radius: 6px; margin-bottom: 6px; }
+.look:hover { border-color: var(--accent); }
+.wlist .row { border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+.mini { padding: 3px 8px; font-size: .85em; }
+@media (max-width: 900px) { .wp-grid { grid-template-columns: 1fr !important; } .wp { padding: 14px; } }
+
+/* ---- премиальный слой веб-панели ---- */
+.drawer { background: color-mix(in srgb, var(--panel) 86%, transparent); backdrop-filter: blur(26px) saturate(150%); -webkit-backdrop-filter: blur(26px) saturate(150%); border-left: 1px solid var(--hair2); box-shadow: var(--sh-3); animation: none; }
+.drawer.anim { animation: drawerIn .6s var(--ease); }
+.drawer-bg { background: rgb(0 0 0 / .3); backdrop-filter: blur(3px); }
+.drawer-bg.anim { animation: wpFade .4s var(--ease-out); }
+@keyframes drawerIn { from { transform: translateX(70px); opacity: 0; } }
+@keyframes wpFade { from { opacity: 0; } }
+.drawer h3 { display: flex; align-items: center; gap: 9px; margin: 22px 0 10px; font-size: .78em; font-weight: 650; letter-spacing: .12em; color: color-mix(in srgb, var(--muted) 85%, var(--text)); }
+.wp-ico { display: inline-grid; place-items: center; flex: none; width: 30px; height: 30px; border-radius: 9px; color: var(--accent);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 24%, transparent), color-mix(in srgb, var(--accent) 6%, transparent)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent); }
+.drawer h3 .wp-ico { width: 24px; height: 24px; border-radius: 7px; }
+.wp-ico.big { width: 36px; height: 36px; border-radius: 11px; }
+.w-head { gap: 11px; }
+.wlooks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.wlooks .look-card { padding: 5px 5px 8px; }
+.wlooks .look-pv { height: 56px; margin-bottom: 4px; }
+.wlooks .look-pv .lp-card { height: 18px; } .wlooks .look-pv .lp-card.b { display: none; } .wlooks .look-pv .lp-btn { top: 32px; width: 24px; height: 13px; }
+.wlooks .look-name { font-size: .82em; }
+.wlist .row { gap: 8px; }
+.kpi { border: 1px solid var(--hair); background-color: color-mix(in srgb, var(--panel2) 80%, transparent); box-shadow: inset 0 1px 0 var(--hi); transition: transform .45s var(--ease), border-color .25s, box-shadow .3s; }
+.kpi:hover { transform: translateY(-2px); border-color: color-mix(in srgb, var(--accent) 40%, var(--hair)); box-shadow: inset 0 1px 0 var(--hi), var(--sh-2); }
+.wp.enter .wp-grid > .card { animation: pfRise .75s var(--ease) both; animation-delay: calc(var(--i) * 55ms + 60ms); }
+:root[data-pagefx=fade] .wp.enter .wp-grid > .card { animation-name: pfFade; }
+:root[data-pagefx=slide] .wp.enter .wp-grid > .card { animation-name: pfSlide; }
+:root[data-pagefx=zoom] .wp.enter .wp-grid > .card { animation-name: pfZoom; }
+:root[data-pagefx=blur] .wp.enter .wp-grid > .card { animation-name: pfBlur; }
+:root[data-pagefx=flip] .wp.enter .wp-grid > .card { animation-name: pfFlip; transform-origin: 50% 0; }
+:root[data-pagefx=none] .wp.enter .wp-grid > .card { animation: none; }
+.wp-top img { box-shadow: 0 10px 26px -8px color-mix(in srgb, var(--accent) 70%, transparent), inset 0 0 0 1px rgb(255 255 255 / .1); }

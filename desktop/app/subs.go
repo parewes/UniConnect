@@ -1,0 +1,865 @@
+package app
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"net/url"
+	"os"
+	"regexp"
+	"runtime"
+	"runtime/debug"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	. "github.com/parewes/UniConnect/desktop/logic"
+)
+
+var reInterface = regexp.MustCompile(`(?im)^\s*\[Interface\]`)
+
+func (b *Backend) AddLinks(text string) (M, error) {
+	added, bad, tg := 0, 0, 0
+	kind := ""
+	b.mu.Lock()
+	have := map[string]bool{}
+	for _, x := range b.servers() {
+		have[Str(x["id"])] = true
+	}
+	add := func(s M) {
+		if !have[Str(s["id"])] {
+			b.state["servers"] = append(Arr(b.state["servers"]), s)
+			have[Str(s["id"])] = true
+			added++
+		}
+	}
+	var err error
+	switch {
+	case reInterface.MatchString(text):
+		var s M
+		if s, err = ParseWgConf(text, ""); err == nil {
+			add(s)
+			kind = Str(s["protocol"])
+		} else {
+			err = fmt.Errorf("Конфиг не разобран: %v", err)
+		}
+	case LooksLikeOvpn(text):
+		var s M
+		if s, err = ParseOvpn(text, ""); err == nil {
+			add(s)
+			kind = "openvpn"
+		} else {
+			err = fmt.Errorf("Конфиг OpenVPN не разобран: %v", err)
+		}
+	case LooksLikeClash(text):
+		var list []M
+		list, bad, err = ParseClashYaml(text)
+		for _, s := range list {
+			add(s)
+		}
+		kind = "clash"
+	default:
+		for _, l := range strings.Split(text, "\n") {
+			l = strings.TrimSpace(l)
+			if l == "" {
+				continue
+			}
+			if t := ParseTelegramProxy(l); t != nil {
+				if b.addTelegramProxy(t, nil) {
+					tg++
+				}
+				continue
+			}
+			if s, e := ParseServerLink(l); e == nil {
+				add(s)
+			} else {
+				bad++
+			}
+		}
+	}
+	if err != nil {
+		b.mu.Unlock()
+		return nil, err
+	}
+	if b.state["selectedServerId"] == nil {
+		b.fixSelection()
+	}
+	b.mu.Unlock()
+	b.saveAndPush()
+	out := M{"added": added, "bad": bad}
+	if kind != "" {
+		out["kind"] = kind
+	}
+	if tg > 0 {
+		out["telegram"] = tg
+	}
+	return out, nil
+}
+
+// под mu
+func (b *Backend) addTelegramProxy(t M, subID any) bool {
+	for _, x := range objs(b.state["telegramProxies"]) {
+		if Str(x["id"]) == Str(t["id"]) {
+			return false
+		}
+	}
+	t = CopyM(t)
+	t["subId"] = subID
+	b.state["telegramProxies"] = append(Arr(b.state["telegramProxies"]), t)
+	return true
+}
+
+func (b *Backend) RemoveTelegramProxy(id string) {
+	b.mu.Lock()
+	out := L{}
+	for _, x := range objs(b.state["telegramProxies"]) {
+		if Str(x["id"]) != id {
+			out = append(out, x)
+		}
+	}
+	b.state["telegramProxies"] = out
+	b.mu.Unlock()
+	b.saveAndPush()
+}
+
+func (b *Backend) TelegramProxyLink(id string) any {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, x := range objs(b.state["telegramProxies"]) {
+		if Str(x["id"]) == id {
+			return x["link"]
+		}
+	}
+	return nil
+}
+
+func (b *Backend) TelegramLink(kind string) string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	set := b.settings()
+	key, pkey := "socks", "socksPort"
+	if kind == "http" {
+		key, pkey = "http", "httpPort"
+	}
+	port := Int(set[pkey])
+	if b.ports != nil && Int(b.ports[key]) > 0 {
+		port = Int(b.ports[key])
+	}
+	var user, pass string
+	if a := Obj(set["proxyAuth"]); a != nil && Truthy(a["enabled"]) {
+		user, pass = Str(a["user"]), Str(a["pass"])
+	}
+	return TelegramLinkFor(OrS(kind, "socks"), "127.0.0.1", port, user, pass)
+}
+
+func (b *Backend) hwidHeaders() map[string]string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.settings()["sendHwid"] == false {
+		return map[string]string{}
+	}
+	if Str(b.state["hwid"]) == "" {
+		u := uid() + uid() + uid() + uid()
+		b.state["hwid"] = strings.ToUpper(u[:8] + "-" + u[8:12] + "-4" + u[13:16] + "-a" + u[17:20] + "-" + u[20:32])
+	}
+	osn := map[string]string{"win32": "Windows", "darwin": "macOS", "linux": "Linux"}[osName]
+	return map[string]string{"x-hwid": Str(b.state["hwid"]), "x-device-os": OrS(osn, osName), "x-ver-os": osVersion(), "x-device-model": "PC " + runtime.GOARCH}
+}
+
+func osVersion() string {
+	if b, err := os.ReadFile("/proc/sys/kernel/osrelease"); err == nil {
+		return strings.TrimSpace(string(b))
+	}
+	return winVersion()
+}
+
+// subKey — ссылка подписки без мелких различий (регистр домена, «/» в конце, #метка, порядок параметров).
+func subKey(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Scheme == "" {
+		return strings.TrimRight(strings.TrimSpace(raw), "/")
+	}
+	q := u.Query().Encode()
+	if q != "" {
+		q = "?" + q
+	}
+	return u.Scheme + "://" + strings.ToLower(u.Host) + strings.TrimRight(u.Path, "/") + q
+}
+
+func serverKey(x M) string {
+	return fmt.Sprintf("%v|%v|%v|%v", x["protocol"], x["address"], x["port"], x["name"])
+}
+
+// под mu
+func (b *Backend) remapServerIDs(idMap map[string]string) {
+	if len(idMap) == 0 {
+		return
+	}
+	m := func(id string) string {
+		if v, ok := idMap[id]; ok {
+			return v
+		}
+		return id
+	}
+	for _, a := range objs(b.state["apps"]) {
+		if s := Str(a["serverId"]); s != "" {
+			a["serverId"] = m(s)
+		}
+		if s := Str(a["server"]); s != "" && !strings.HasPrefix(s, "proto:") {
+			a["server"] = m(s)
+		}
+	}
+	if s := Str(b.state["selectedServerId"]); s != "" {
+		b.state["selectedServerId"] = m(s)
+	}
+	set := b.settings()
+	if auto := Obj(set["auto"]); auto != nil {
+		ids := []string{}
+		for _, x := range StrList(auto["ids"]) {
+			ids = append(ids, m(x))
+		}
+		auto["ids"] = ToL(uniqStr(ids))
+	}
+	for k, v := range Obj(set["serviceSets"]) {
+		Obj(set["serviceSets"])[k] = m(Str(v))
+	}
+	for _, x := range objs(Path(b.state, "profile", "serverBindings")) {
+		x["server"] = m(Str(x["server"]))
+	}
+	for _, x := range b.servers() { // участники своих групп «Авто»
+		if ag := Obj(x["autoGroup"]); ag != nil {
+			ids := []string{}
+			for _, id := range StrList(ag["members"]) {
+				ids = append(ids, m(id))
+			}
+			ag["members"] = ToL(ids)
+		}
+	}
+	if sv := Obj(set["svc"]); sv != nil && Str(sv["server"]) != "" {
+		sv["server"] = m(Str(sv["server"]))
+	}
+}
+
+func (b *Backend) dropDuplicateSubs() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	keep := map[string]M{}
+	drop := map[string]bool{}
+	for _, sub := range objs(b.state["subscriptions"]) {
+		k := subKey(Str(sub["url"]))
+		if keep[k] != nil {
+			drop[Str(sub["id"])] = true
+		} else {
+			keep[k] = sub
+		}
+	}
+	if len(drop) == 0 {
+		return 0
+	}
+	subByID := map[string]M{}
+	for _, s := range objs(b.state["subscriptions"]) {
+		subByID[Str(s["id"])] = s
+	}
+	idMap := map[string]string{}
+	list := b.servers()
+	for _, x := range list {
+		if !drop[Str(x["subId"])] {
+			continue
+		}
+		main := keep[subKey(Str(subByID[Str(x["subId"])]["url"]))]
+		for _, y := range list {
+			if Str(y["subId"]) == Str(main["id"]) && serverKey(y) == serverKey(x) {
+				idMap[Str(x["id"])] = Str(y["id"])
+				break
+			}
+		}
+	}
+	b.remapServerIDs(idMap)
+	if sel := b.serverByID(Str(b.state["selectedServerId"])); sel != nil && drop[Str(sel["subId"])] {
+		b.state["selectedServerId"] = nil
+		for _, x := range list {
+			if !drop[Str(x["subId"])] {
+				b.state["selectedServerId"] = x["id"]
+				break
+			}
+		}
+	}
+	subs, srv := L{}, L{}
+	for _, s := range objs(b.state["subscriptions"]) {
+		if !drop[Str(s["id"])] {
+			subs = append(subs, s)
+		}
+	}
+	for _, x := range list {
+		if !drop[Str(x["subId"])] {
+			srv = append(srv, x)
+		}
+	}
+	b.state["subscriptions"], b.state["servers"] = subs, srv
+	go b.Log(fmt.Sprintf("Убраны повторы подписок: %d.", len(drop)))
+	return len(drop)
+}
+
+type subFetch struct {
+	servers         []M
+	skipped, extra  int
+	routing         M
+	telegram        []M
+	title, announce string
+	routingText     string // правила провайдера из заголовка routing
+	userinfo        M
+	intervalHours   int
+}
+
+// autoUAs — форматы для «Авто»: ссылки, JSON Xray (балансировщики, XHTTP), Clash/mihomo (AmneziaWG и др.).
+var autoUAs = []struct{ ua, name string }{{"v2rayN/7.0", "ссылки v2rayN"}, {"Happ/3.0", "JSON Xray (Happ)"}, {"clash.meta", "Clash / mihomo"}}
+
+// fetchSubscriptionAuto — «Авто»: подписка запрашивается во всех форматах сразу, берётся тот, где больше серверов.
+func fetchSubscriptionAuto(rawURL string, headers map[string]string) (*subFetch, string, error) {
+	type res struct {
+		f   *subFetch
+		err error
+	}
+	out := make([]res, len(autoUAs))
+	var wg sync.WaitGroup
+	for i, u := range autoUAs {
+		wg.Add(1)
+		go func(i int, ua string) {
+			defer wg.Done()
+			f, err := fetchSubscription(rawURL, ua, headers)
+			out[i] = res{f, err}
+		}(i, u.ua)
+	}
+	wg.Wait()
+	best, bestN := -1, 0
+	var firstErr error
+	for i, r := range out {
+		if r.err != nil {
+			if firstErr == nil {
+				firstErr = r.err
+			}
+			continue
+		}
+		if n := len(r.f.servers); n > bestN { // при равенстве остаётся раньше стоящий (ссылки — самый совместимый)
+			best, bestN = i, n
+		}
+	}
+	if best < 0 {
+		return nil, "", firstErr
+	}
+	return out[best].f, autoUAs[best].name, nil
+}
+
+func fetchSubscription(rawURL, ua string, headers map[string]string) (*subFetch, error) {
+	get := func(agent string) (int, string, map[string]string, error) {
+		h := map[string]string{"User-Agent": agent}
+		for k, v := range headers {
+			h[k] = v
+		}
+		res, err := httpGet(rawURL, h, 20*time.Second)
+		if err != nil {
+			return 0, "", nil, err
+		}
+		defer res.Body.Close()
+		body, _ := io.ReadAll(io.LimitReader(res.Body, 32<<20))
+		hd := map[string]string{}
+		for _, k := range []string{"profile-title", "subscription-userinfo", "profile-update-interval", "announce", "routing"} {
+			hd[k] = res.Header.Get(k)
+		}
+		return res.StatusCode, string(body), hd, nil
+	}
+	code, text, hd, err := get(ua)
+	if err != nil {
+		return nil, fmt.Errorf("Подписка не загрузилась: %v", err)
+	}
+	if code < 200 || code > 299 {
+		return nil, fmt.Errorf("Подписка вернула HTTP %d", code)
+	}
+	parsed, perr := ParseSubscriptionText(text)
+	if parsed == nil {
+		parsed = &SubResult{}
+	}
+	out := &subFetch{servers: append([]M{}, parsed.Servers...), skipped: parsed.Skipped, routing: parsed.Routing, telegram: parsed.Telegram}
+	if !LooksLikeClash(DecodeMaybeBase64(text)) && !regexp.MustCompile(`(?i)mihomo|clash`).MatchString(ua) {
+		if c2, t2, _, e2 := get(ClashUA); e2 == nil && c2 >= 200 && c2 < 300 {
+			t2 = DecodeMaybeBase64(t2)
+			if LooksLikeClash(t2) {
+				have := map[string]bool{}
+				for _, x := range out.servers {
+					have[ServerKey(x)] = true
+				}
+				if list, _, err := ParseClashYaml(t2); err == nil {
+					for _, x := range list {
+						if !have[ServerKey(x)] {
+							out.servers = append(out.servers, x)
+							have[ServerKey(x)] = true
+							out.extra++
+						}
+					}
+				}
+			}
+		}
+	}
+	if len(out.servers) == 0 {
+		if perr != nil {
+			return nil, perr
+		}
+		return nil, errors.New("В подписке не найдено ни одного сервера, старый список не тронут.")
+	}
+	out.title = TitleFrom(hd["profile-title"])
+	out.userinfo = ParseUserInfo(hd["subscription-userinfo"])
+	out.announce = TitleFrom(hd["announce"])
+	out.intervalHours = OrInt(Int(hd["profile-update-interval"]), 12)
+	out.routingText = strings.TrimSpace(hd["routing"]) // Happ и панели кладут ссылку happ://routing/… в заголовок
+	return out, nil
+}
+
+func OrInt(a, b int) int {
+	if a != 0 {
+		return a
+	}
+	return b
+}
+
+func (b *Backend) AddSubscription(rawURL, name string) (string, error) {
+	rawURL = strings.TrimSpace(rawURL)
+	if !regexp.MustCompile(`(?i)^https?://`).MatchString(rawURL) {
+		return "", errors.New("Ссылка подписки должна начинаться с http:// или https://")
+	}
+	b.mu.Lock()
+	for _, x := range objs(b.state["subscriptions"]) {
+		if subKey(Str(x["url"])) == subKey(rawURL) {
+			b.mu.Unlock()
+			if _, err := b.RefreshSubscription(Str(x["id"])); err != nil {
+				return "", err
+			}
+			b.Log(fmt.Sprintf("Подписка «%s» уже добавлена, обновил её.", OrS(Str(x["name"]), Str(x["url"]))))
+			return Str(x["id"]), nil
+		}
+	}
+	id := uid()
+	b.state["subscriptions"] = append(Arr(b.state["subscriptions"]), M{"id": id, "name": name, "url": rawURL, "updatedAt": 0, "userinfo": nil})
+	b.mu.Unlock()
+	if _, err := b.RefreshSubscription(id); err != nil {
+		b.mu.Lock()
+		out := L{}
+		for _, x := range objs(b.state["subscriptions"]) {
+			if Str(x["id"]) != id {
+				out = append(out, x)
+			}
+		}
+		b.state["subscriptions"] = out
+		b.mu.Unlock()
+		return "", err
+	}
+	return id, nil
+}
+
+func (b *Backend) subByID(id string) M {
+	for _, x := range objs(b.state["subscriptions"]) {
+		if Str(x["id"]) == id {
+			return x
+		}
+	}
+	return nil
+}
+
+func (b *Backend) RefreshSubscription(id string) (M, error) {
+	b.mu.Lock()
+	sub := b.subByID(id)
+	if sub == nil {
+		b.mu.Unlock()
+		return nil, errors.New("Подписка не найдена")
+	}
+	subURL, ua := Str(sub["url"]), OrS(Str(b.settings()["userAgent"]), "auto")
+	b.mu.Unlock()
+	var res *subFetch
+	var err error
+	format := ""
+	if ua == "auto" {
+		res, format, err = fetchSubscriptionAuto(subURL, b.hwidHeaders())
+	} else {
+		res, err = fetchSubscription(subURL, ua, b.hwidHeaders())
+	}
+	if err != nil {
+		return nil, err
+	}
+	b.mu.Lock()
+	sub = b.subByID(id)
+	if sub == nil {
+		b.mu.Unlock()
+		return nil, errors.New("Подписка не найдена")
+	}
+	var old, rest []M
+	for _, x := range b.servers() {
+		if Str(x["subId"]) == id {
+			old = append(old, x)
+		} else {
+			rest = append(rest, x)
+		}
+	}
+	fresh := []M{}
+	for _, x := range res.servers {
+		x = CopyM(x)
+		x["subId"] = id
+		fresh = append(fresh, x)
+	}
+	idMap := map[string]string{}
+	for _, o := range old {
+		var n M
+		for _, x := range fresh {
+			if Str(x["id"]) == Str(o["id"]) {
+				n = x
+				break
+			}
+		}
+		if n == nil {
+			for _, x := range fresh {
+				if serverKey(x) == serverKey(o) {
+					n = x
+					break
+				}
+			}
+		}
+		if n == nil {
+			continue
+		}
+		idMap[Str(o["id"])] = Str(n["id"])
+		if o["via"] != nil {
+			n["via"] = o["via"]
+		}
+	}
+	all := append(rest, fresh...)
+	b.state["servers"] = toL(all)
+	for _, x := range all {
+		if v, ok := idMap[Str(x["via"])]; ok {
+			x["via"] = v
+		}
+	}
+	b.remapServerIDs(idMap)
+	b.dropDanglingVia()
+	if Str(sub["name"]) == "" {
+		sub["name"] = OrS(res.title, hostOf(subURL))
+	}
+	sub["json"] = false
+	for _, x := range res.servers {
+		if Truthy(x["json"]) {
+			sub["json"] = true
+		}
+	}
+	if res.routingText != "" {
+		b.providerFromSub(sub, res.routingText)
+	}
+	if res.routing != nil {
+		b.saveSubRouting(sub, res.routing)
+	}
+	sub["userinfo"] = res.userinfo
+	sub["announce"] = res.announce
+	sub["updatedAt"] = time.Now().UnixMilli()
+	tgs := L{}
+	for _, t := range objs(b.state["telegramProxies"]) {
+		if Str(t["subId"]) != id {
+			tgs = append(tgs, t)
+		}
+	}
+	b.state["telegramProxies"] = tgs
+	for _, t := range res.telegram {
+		b.addTelegramProxy(t, id)
+	}
+	b.fixSelection()
+	name := Str(sub["name"])
+	b.mu.Unlock()
+	if res.extra > 0 {
+		b.Log(fmt.Sprintf("Подписка «%s»: из формата Clash добавлено ещё %d (AmneziaWG, WireGuard и др.).", name, res.extra))
+	}
+	if format != "" {
+		b.Log(fmt.Sprintf("Подписка «%s»: формат выбран автоматически — %s, серверов: %d.", name, format, len(res.servers)))
+	}
+	b.saveAndPush()
+	return M{"count": len(res.servers), "skipped": res.skipped}, nil
+}
+
+// под mu
+func (b *Backend) saveSubRouting(sub M, routing M) {
+	total := 0
+	for _, g := range Obj(routing["rules"]) {
+		total += len(Arr(Obj(g)["domains"])) + len(Arr(Obj(g)["ips"]))
+	}
+	if total == 0 {
+		return
+	}
+	b.providerFromSubRules(sub, "", Obj(routing["rules"]), total) // и слоем в «Правила провайдеров»
+	name := []rune("Подписка: " + Str(sub["name"]))
+	if len(name) > 60 {
+		name = name[:60]
+	}
+	nm := string(name)
+	raw := DefaultProfile()
+	raw["name"], raw["globalProxy"], raw["rules"] = nm, routing["globalProxy"], routing["rules"]
+	p, err := NormalizeProfile(raw)
+	if err != nil {
+		return
+	}
+	list := Arr(b.state["profiles"])
+	for i, x := range objs(list) {
+		if Str(x["subId"]) == Str(sub["id"]) || Str(x["name"]) == nm {
+			list[i] = M{"id": x["id"], "name": nm, "savedAt": time.Now().UnixMilli(), "profile": p, "subId": sub["id"]}
+			return
+		}
+	}
+	b.state["profiles"] = append(list, M{"id": uid(), "name": nm, "savedAt": time.Now().UnixMilli(), "profile": p, "subId": sub["id"]})
+	go b.Log(fmt.Sprintf("В подписке «%s» есть свои правила маршрутизации (%d записей). Они сохранены как профиль «%s»: включить можно в Маршрутизация → Профили.", sub["name"], total, nm))
+}
+
+// под mu
+func (b *Backend) dropDanglingVia() {
+	ids := map[string]bool{}
+	for _, x := range b.servers() {
+		ids[Str(x["id"])] = true
+	}
+	for _, x := range b.servers() {
+		if v := Str(x["via"]); v != "" && !ids[v] {
+			go b.Log(fmt.Sprintf("Мост для «%s» пропал из подписки и убран.", x["name"]))
+			delete(x, "via")
+		}
+	}
+	for _, a := range objs(b.state["apps"]) {
+		if v := Str(a["serverId"]); v != "" && !ids[v] {
+			delete(a, "serverId")
+		}
+	}
+}
+
+func (b *Backend) subCfg() M {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return Merge(Obj(defaultSettings()["subs"]), Obj(b.settings()["subs"]))
+}
+
+func (b *Backend) RefreshAllSubscriptions() L {
+	b.mu.Lock()
+	var ids []string
+	for _, s := range objs(b.state["subscriptions"]) {
+		ids = append(ids, Str(s["id"]))
+	}
+	b.mu.Unlock()
+	out := L{}
+	for _, id := range ids {
+		if r, err := b.RefreshSubscription(id); err != nil {
+			out = append(out, M{"id": id, "error": err.Error()})
+		} else {
+			out = append(out, Merge(M{"id": id}, r))
+		}
+	}
+	return out
+}
+
+func (b *Backend) subTick() {
+	c := b.subCfg()
+	if !Truthy(c["autoUpdate"]) || b.subBusy {
+		return
+	}
+	interval := time.Duration(max(15, Int(c["intervalMin"]))) * time.Minute
+	b.mu.Lock()
+	var due []M
+	for _, x := range objs(b.state["subscriptions"]) {
+		if time.Since(time.UnixMilli(int64(Int(x["updatedAt"])))) > interval {
+			due = append(due, x)
+		}
+	}
+	b.mu.Unlock()
+	if len(due) == 0 {
+		return
+	}
+	b.subBusy = true
+	defer func() { b.subBusy = false }()
+	for _, x := range due {
+		r, err := b.RefreshSubscription(Str(x["id"]))
+		if err != nil {
+			b.Log(fmt.Sprintf("Автообновление «%s»: %s", x["name"], strings.SplitN(err.Error(), "\n", 2)[0]))
+			b.mu.Lock()
+			x["updatedAt"] = time.Now().Add(-interval + 15*time.Minute).UnixMilli() // повторим через 15 минут
+			b.mu.Unlock()
+		} else if Truthy(c["notify"]) {
+			b.notice("Подписка обновлена", fmt.Sprintf("«%s»: серверов %v", x["name"], r["count"]))
+		}
+	}
+	b.checkExpiry()
+}
+
+func (b *Backend) checkExpiry() {
+	c := b.subCfg()
+	if !Truthy(c["expiryNotify"]) {
+		return
+	}
+	day := time.Now().Format("2006-01-02")
+	type warn struct{ t, x string }
+	var out []warn
+	b.mu.Lock()
+	for _, x := range objs(b.state["subscriptions"]) {
+		exp, _ := Num(Path(x, "userinfo", "expire"))
+		if exp == 0 {
+			continue
+		}
+		left := int((exp*1000 - float64(time.Now().UnixMilli()) + 86400000 - 1) / 86400000)
+		if left > Int(c["expiryDays"]) || Str(x["expiryWarned"]) == day {
+			continue
+		}
+		x["expiryWarned"] = day
+		w := "дней"
+		if left == 1 {
+			w = "день"
+		} else if left > 1 && left < 5 {
+			w = "дня"
+		}
+		if left <= 0 {
+			out = append(out, warn{"Подписка скоро закончится", fmt.Sprintf("«%s» закончилась.", x["name"])})
+		} else {
+			out = append(out, warn{"Подписка скоро закончится", fmt.Sprintf("«%s» закончится через %d %s.", x["name"], left, w)})
+		}
+	}
+	b.mu.Unlock()
+	for _, w := range out {
+		b.notice(w.t, w.x)
+	}
+}
+
+func (b *Backend) RemoveSubscription(id string) {
+	b.mu.Lock()
+	subs, srv := L{}, L{}
+	for _, s := range objs(b.state["subscriptions"]) {
+		if Str(s["id"]) != id {
+			subs = append(subs, s)
+		}
+	}
+	for _, x := range b.servers() {
+		if Str(x["subId"]) != id {
+			srv = append(srv, x)
+		}
+	}
+	b.state["subscriptions"], b.state["servers"] = subs, srv
+	pr, prOn := L{}, false // правила, пришедшие с этой подпиской, уходят вместе с ней
+	for _, y := range b.providerList() {
+		if Str(y["subId"]) == id {
+			prOn = prOn || Truthy(y["enabled"])
+			continue
+		}
+		pr = append(pr, y)
+	}
+	b.state["providerRules"] = pr
+	b.dropDanglingVia()
+	b.fixSelection()
+	b.mu.Unlock()
+	b.saveAndPush()
+	if prOn {
+		b.reconnectIfOn(300, "удалены правила подписки")
+	}
+}
+
+func (b *Backend) RemoveServer(id string) error {
+	b.mu.Lock()
+	if s := b.serverByID(id); s != nil && Str(s["subId"]) != "" {
+		b.mu.Unlock()
+		return errors.New("Серверы подписки нельзя удалять по одному. Можно удалить подписку целиком.")
+	}
+	srv := L{}
+	for _, x := range b.servers() {
+		if Str(x["id"]) == id {
+			continue
+		}
+		if Str(x["via"]) == id {
+			delete(x, "via")
+		}
+		srv = append(srv, x)
+	}
+	b.state["servers"] = srv
+	b.fixSelection()
+	b.mu.Unlock()
+	b.saveAndPush()
+	return nil
+}
+
+func (b *Backend) SelectServer(id string) error {
+	b.mu.Lock()
+	s := b.serverByID(id)
+	if s == nil {
+		b.mu.Unlock()
+		return errors.New("Сервер не найден")
+	}
+	b.state["selectedServerId"] = id
+	name := Str(s["name"])
+	if set := b.settings(); Truthy(set["autoPick"]) { // выбрали сервер руками — «Авто-выбор» выключается
+		set["autoPick"] = false
+	}
+	b.mu.Unlock()
+	b.saveAndPush()
+	if b.hotSwitch(id) { // постоянный туннель: только селектор, без переподключения и без утечки
+		return nil
+	}
+	b.reconnectIfOn(200, "выбран сервер «"+name+"»")
+	return nil
+}
+
+// ---------- таймеры ----------
+
+func (b *Backend) every(d time.Duration, fn func()) {
+	t := time.NewTicker(d)
+	b.timers = append(b.timers, t)
+	go func() {
+		for range t.C {
+			b.safe(fn)
+		}
+	}()
+}
+
+// safe — фоновая задача: паника пишется в журнал, программа продолжает работать.
+func (b *Backend) safe(fn func()) {
+	defer func() {
+		if r := recover(); r != nil {
+			b.Log(fmt.Sprintf("Внутренняя ошибка в фоновой задаче: %v\n%s", r, debug.Stack()))
+		}
+	}()
+	fn()
+}
+
+func (b *Backend) stopTimers() {
+	for _, t := range b.timers {
+		t.Stop()
+	}
+	b.timers = nil
+}
+
+func (b *Backend) startTimers() {
+	b.every(time.Minute, func() { b.subTick(); b.geoTick() })
+	b.every(2*time.Minute, b.runHealth)
+	time.AfterFunc(1500*time.Millisecond, func() { b.safe(b.runHealth) })
+	c := b.subCfg()
+	b.mu.Lock()
+	nSubs, nSrv := len(Arr(b.state["subscriptions"])), len(Arr(b.state["servers"]))
+	b.mu.Unlock()
+	time.AfterFunc(4*time.Second, func() {
+		b.safe(func() {
+			if Truthy(c["onStart"]) && nSubs > 0 {
+				b.RefreshAllSubscriptions()
+			}
+			if Truthy(c["pingOnStart"]) && nSrv > 0 {
+				_, _ = b.PingServers("all", nil)
+			}
+		})
+	})
+	time.AfterFunc(6*time.Second, func() { b.safe(b.checkExpiry) })
+	// обновления с GitHub: через 20 с после запуска и раз в 6 часов
+	time.AfterFunc(20*time.Second, func() { b.safe(func() { b.updateTick(true) }) })
+	b.every(6*time.Hour, func() { b.updateTick(false) })
+	b.every(time.Hour, b.providerTick) // правила провайдеров по ссылкам — раз в 12 часов
+}
+
+func sortedKeys(m M) []string {
+	var k []string
+	for x := range m {
+		k = append(k, x)
+	}
+	sort.Strings(k)
+	return k
+}
