@@ -1,0 +1,45 @@
+/* Экономия ресурсов для слабых видеокарт и ноутбуков.
+   Работает по признакам на <html>:
+     data-perf=low|mid|high — выбранный профиль «Слабый / Средний / Мощный»;
+     data-saver=on          — включился сам: ноутбук на батарее или окно тормозит (см. perf.js);
+     data-idle=on           — окно не в фокусе или свёрнуто: анимации стоят.
+   Главное, что грузит видеокарту: размытие фона под стеклом (backdrop-filter) и огромные размытые пятна «Сияния».
+   Они заменены дешёвыми аналогами: выглядит так же, а считать нечего. */
+
+/* пятна «Сияния»: градиент вместо blur(90px) — тот же вид, но без пересчёта размытия каждый кадр */
+html[data-perf=low] #bg i, html[data-perf=mid] #bg i, html[data-saver=on] #bg i {
+  filter: none; background: radial-gradient(closest-side, var(--accent), transparent 72%); opacity: .2; }
+html[data-perf=low] #bg i, html[data-saver=on] #bg i { animation: none; }
+
+/* окно без фокуса: замирают только бесконечные украшения. Разовые появления не трогаем, иначе блок, начатый
+   с прозрачности, так и оставался бы невидимым, пока в окно не щёлкнут */
+html[data-idle=on] :is(#bg i, .orb, .orb *, .dot.up, .nav .badge, .chip.on, .count, .auto-dot, .tdot),
+html[data-idle=on] :is(.orb, .orb *)::before, html[data-idle=on] :is(.orb, .orb *)::after { animation-play-state: paused !important; }
+
+/* Слабый и режим экономии: стекло выключено полностью */
+html[data-perf=low] *, html[data-perf=low] *::before, html[data-perf=low] *::after,
+html[data-saver=on] *, html[data-saver=on] *::before, html[data-saver=on] *::after {
+  backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+html[data-perf=low] :is(#side, .banner, .menu, .sug, .toast, .dlg-wrap, .sheet-wrap, .pal-wrap, .pfx-show, .drawer),
+html[data-saver=on] :is(#side, .banner, .menu, .sug, .toast, .pal) { background-color: color-mix(in srgb, var(--panel) 96%, transparent); }
+html[data-perf=low] :is(.dlg-wrap, .sheet-wrap, .pal-wrap, .pfx-show), html[data-saver=on] :is(.dlg-wrap, .sheet-wrap, .pal-wrap, .pfx-show) { background: rgb(4 6 12 / .72); }
+
+/* Средний: стекло остаётся только у всплывающих окон, которые видны недолго; постоянные панели без размытия */
+html[data-perf=mid] :is(#side, .banner, .toast, .card, .panel, .subcard, .stat, .optbox, .cbar) {
+  backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+html[data-perf=mid] #side { background: color-mix(in srgb, var(--panel) 94%, transparent); }
+
+/* бесконечные украшения (мигающие точки, свечение, пульс кнопки, значки) — только в «Мощном» и когда есть питание */
+html[data-perf=low] .dot.up, html[data-perf=mid] .dot.up, html[data-saver=on] .dot.up,
+html[data-perf=low] .nav .badge, html[data-perf=mid] .nav .badge, html[data-saver=on] .nav .badge,
+html[data-perf=low] .power.on, html[data-perf=mid] .power.on, html[data-saver=on] .power.on,
+html[data-perf=low] .orbit, html[data-saver=on] .orbit,
+html[data-perf=low] .auto-chip.on .auto-dot, html[data-perf=mid] .auto-chip.on .auto-dot, html[data-saver=on] .auto-chip.on .auto-dot,
+html[data-perf=low] .hbtn.toggle.on .tdot, html[data-perf=mid] .hbtn.toggle.on .tdot, html[data-saver=on] .hbtn.toggle.on .tdot,
+html[data-perf=low] .chip.on, html[data-perf=low] .count, html[data-saver=on] .chip.on, html[data-saver=on] .count { animation: none !important; }
+html[data-perf=low] .orb.on::before, html[data-saver=on] .orb.on::before { animation: none !important; opacity: .55; transform: scale(1.2); }
+html[data-perf=low] .orb.on .wave, html[data-saver=on] .orb.on .wave { animation: none !important; opacity: 0; }
+
+/* зерно и свечение краёв — самые дорогие эффекты, при экономии выключены */
+html[data-saver=on][data-grain=on]::after, html[data-saver=on] .grain { display: none !important; }
+html[data-saver=on] { --fx-blur: 0px; }

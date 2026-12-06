@@ -94,6 +94,7 @@ function applyMotion(t) {
   MOTION = m;
   const root = document.documentElement;
   root.dataset.anim = m.anim;
+  root.dataset.perf = t?.perf || ''; // профиль «Слабый / Средний / Мощный» — по нему perf.css убирает размытие и бесконечные украшения
   root.dataset.motion = m.anim === 'off' ? 'off' : 'on';
   root.dataset.pagefx = m.pageFx;
   root.dataset.spot = m.spot && m.anim !== 'off' ? 'on' : 'off';
@@ -174,9 +175,10 @@ const GLYPHS = 'アイウエオカキクケコサシスセソタチツテトナ�
 function tickBg(now) {
   if (!BG.cv) return;
   BG.raf = requestAnimationFrame(tickBg);
-  if (document.hidden) return;
-  // 30 кадров в секунду хватает фону, процессор не греется
-  if (now - BG.last < 33 && !BG.still) return;
+  if (document.hidden || document.documentElement.dataset.idle === 'on') return; // окно не видно или без фокуса — не рисуем
+  // 30 кадров в секунду хватает фону; на слабом профиле и при экономии — 20, процессор и батарея отдыхают
+  const lite = document.documentElement.dataset.perf === 'low' || document.documentElement.dataset.saver === 'on';
+  if (now - BG.last < (lite ? 50 : 33) && !BG.still) return;
   if (BG.still && BG.last) return; // анимации выключены — рисуем один кадр
   const dt = Math.min(50, now - (BG.last || now)) * RATE;
   BG.last = now;

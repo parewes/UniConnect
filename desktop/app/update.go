@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -153,6 +154,11 @@ func (b *Backend) CheckUpdate() (M, error) {
 			// установщик: *setup*.exe, иначе архив, где он лежит
 			score := func(n string) int {
 				n = strings.ToLower(n)
+				// архитектура: на ARM64 берём сборку arm64, на x64 — не arm64 (в имени «arm64»/«aarch64»)
+				isArm := strings.Contains(n, "arm64") || strings.Contains(n, "aarch64")
+				if isArm != (runtime.GOARCH == "arm64") {
+					return 0
+				}
 				switch {
 				case strings.HasSuffix(n, ".exe") && strings.Contains(n, "setup"):
 					return 3
@@ -220,7 +226,7 @@ func (b *Backend) updateTick(first bool) {
 	}
 	if Truthy(b.updateCfg()["autoInstall"]) {
 		b.mu.Lock()
-		busy := Str(b.status["state"]) == "on" || Str(b.status["state"]) == "connecting"
+		busy := Str(b.status["state"]) == "on" || Str(b.status["state"]) == "connecting" || b.gameMode.Load() // не мешаем играм
 		b.mu.Unlock()
 		if _, err := b.downloadUpdate(); err != nil {
 			b.Log("Обновление не скачалось: " + err.Error())
@@ -419,12 +425,19 @@ func (b *Backend) InstallUpdate() (M, error) {
 	}
 	b.upd.started = true
 	b.upd.mu.Unlock()
+	// До запуска установщика сами выключаем Zapret и VPN: иначе winws, драйвер WinDivert и ядро держат файлы,
+	// а принудительное закрытие оставило бы системный прокси и блокировки. Настройки не меняются:
+	// новая версия включит Zapret снова.
+	b.Log("Обновление: выключаю Zapret и VPN, чтобы файлы не были заняты…")
+	b.zapret.Shutdown()
+	b.Disconnect()
 	cmd := exec.Command(exe, "/update")
 	cmd.Dir = filepath.Dir(exe)
 	if err := cmd.Start(); err != nil {
 		b.upd.mu.Lock()
 		b.upd.started = false
 		b.upd.mu.Unlock()
+		b.zapret.SyncWatch() // установщик не запустился — возвращаем Zapret
 		return nil, fmt.Errorf("не удалось запустить установщик: %w", err)
 	}
 	b.Log("Обновление: установщик запущен, UniConnect закроется и откроется уже новой версией.")

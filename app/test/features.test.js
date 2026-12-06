@@ -28,7 +28,7 @@ const idOf = (b, name) => b.state.servers.find((s) => s.name === name).id;
 
 test('нормализация автоподключения и WARP', () => {
   assert.deepEqual(normalizeAuto({ mode: 'weird', ids: ['a', 'a', 5], failover: false }), { mode: 'selected', ids: ['a'], failover: false });
-  assert.deepEqual(normalizeAuto(undefined), { mode: 'selected', ids: [], failover: true });
+  assert.deepEqual(normalizeAuto(undefined), { mode: 'selected', ids: [], failover: false });
   assert.deepEqual(normalizeWarp({ on: 1, mode: 'solo' }), { on: true, mode: 'solo' });
   assert.deepEqual(normalizeWarp({ mode: 'x' }), { on: false, mode: 'chain' });
 });

@@ -41,6 +41,7 @@ func showWindow() {
 func runUI(url, _ string, minimized bool) {
 	appURL = url
 	fmt.Println("UniConnect:", url)
+	backend.WatchGames(func(bool) {}) // вкладку браузера закрыть нельзя, но фоновые проверки серверов в игре приостанавливаются
 	if !minimized && os.Getenv("UNICONNECT_NO_WINDOW") == "" {
 		showWindow()
 	}

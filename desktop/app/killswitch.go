@@ -2,7 +2,9 @@ package app
 
 import (
 	"fmt"
+	"os"
 	"regexp"
+	"strings"
 	"sync"
 
 	. "github.com/parewes/UniConnect/desktop/logic"
@@ -71,7 +73,13 @@ func (k *KillSwitch) Engage(reason string) error {
 		return err
 	}
 	for _, p := range uniqStr(k.Programs()) {
-		if p == "" {
+		if p == "" || strings.Contains(p, `"`) {
+			continue
+		}
+		// Разрешаем только существующие файлы: правило с битым путём netsh не примет,
+		// а без ядра в списке аварийная блокировка отрежет и сам VPN — «конфликт» с ядром.
+		if st, err := os.Stat(p); err != nil || st.IsDir() {
+			k.Log("Аварийное отключение: пропускаю несуществующий файл " + p)
 			continue
 		}
 		if err := add(fmt.Sprintf(`program="%s"`, p)); err != nil {

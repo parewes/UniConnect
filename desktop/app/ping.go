@@ -42,6 +42,12 @@ func (b *Backend) PingServers(scope string, override M) (M, error) {
 	var list []M
 	for _, x := range b.servers() {
 		sub := Str(x["subId"])
+		if id, one := strings.CutPrefix(scope, "id:"); one { // точечная проверка одного сервера
+			if Str(x["id"]) == id {
+				list = append(list, x)
+			}
+			continue
+		}
 		if scope == "all" || (scope == "manual" && sub == "") || (scope != "manual" && sub == scope) {
 			list = append(list, x)
 		}
@@ -166,6 +172,9 @@ func (b *Backend) pingOne(s M, cfg M) int {
 		})
 	}
 	host := Str(s["address"])
+	// Использование физического адаптера для DNS-запроса, если это возможно,
+	// но в текущей реализации DNS-резолвер не поддерживает bindDirect.
+	// Для улучшения стабильности проверки при активном TUN, доверяем локальному кэшу или резолвим через системный DNS.
 	if ips := b.lookup(host, 0, 4*time.Second); len(ips) > 0 { // проверка всегда спрашивает свежий адрес и обновляет кэш
 		host = ips[0]
 	}
@@ -315,12 +324,13 @@ func (b *Backend) withTempProxy(server M, bind string, fn func(port int) int) in
 
 func (b *Backend) runHealth() {
 	b.mu.Lock()
-	if !Truthy(b.settings()["autoHealth"]) || b.pingRun != nil {
+	if !Truthy(b.settings()["autoHealth"]) || b.pingRun != nil || b.gameMode.Load() { // в игре фоновые проверки не нужны: они добавляют пинг
 		b.mu.Unlock()
 		return
 	}
 	list := b.servers()
-	exact := Truthy(Obj(b.settings()["ping"])["exact"])
+	// точная проверка в фоне — только через уже работающее ядро: поднимать ядро на каждый сервер каждые 2 минуты слишком тяжело
+	exact := Truthy(Obj(b.settings()["ping"])["exact"]) && Str(b.status["state"]) == "on"
 	b.mu.Unlock()
 	jobs := make(chan M)
 	var wg sync.WaitGroup
@@ -337,6 +347,9 @@ func (b *Backend) runHealth() {
 		}()
 	}
 	for _, s := range list {
+		if b.gameMode.Load() { // игра запустилась посреди проверки — остальные серверы подождут
+			break
+		}
 		jobs <- s
 	}
 	close(jobs)

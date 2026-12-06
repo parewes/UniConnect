@@ -60,11 +60,19 @@ type jsURL struct {
 }
 
 func parseURL(raw string) (*jsURL, error) {
+	// «#имя» режем сами: Go отвергает всю ссылку из-за «100%» в имени, а WHATWG URL такое терпит
+	frag, hasFrag := "", false
+	if i := strings.Index(raw, "#"); i >= 0 {
+		raw, frag, hasFrag = raw[:i], raw[i+1:], true
+	}
 	u, err := url.Parse(raw)
 	if err != nil {
 		return nil, fmt.Errorf("Invalid URL: %s", raw)
 	}
 	j := &jsURL{u: u, q: u.Query()}
+	if hasFrag && frag != "" {
+		j.hash = "#" + frag
+	}
 	host := u.Host
 	if strings.HasPrefix(host, "[") {
 		if i := strings.Index(host, "]"); i >= 0 {
@@ -84,11 +92,6 @@ func parseURL(raw string) (*jsURL, error) {
 			j.password, j.hasPass = encUser(p), true
 		}
 	}
-	if u.Fragment != "" || strings.Contains(raw, "#") {
-		if f := u.EscapedFragment(); f != "" {
-			j.hash = "#" + f
-		}
-	}
 	return j, nil
 }
 
@@ -97,11 +100,36 @@ func encUser(s string) string {
 	return strings.NewReplacer("%", "%25", "@", "%40", ":", "%3A", "/", "%2F", "#", "%23", "?", "%3F", " ", "%20").Replace(s)
 }
 
+// safeDecode — имя из #фрагмента: «100%» и прочие некорректные %-последовательности не роняют разбор ссылки,
+// раскодируются только корректные куски.
+func safeDecode(t string) string {
+	return re(`(?i)(%[0-9a-f]{2})+`).ReplaceAllStringFunc(t, func(m string) string {
+		if d, err := DecodeURIComponent(m); err == nil {
+			return d
+		}
+		return m
+	})
+}
+
 func nameOf(u *jsURL, fallback string) string {
 	if u.hash != "" {
-		return mustDec(u.hash[1:])
+		return safeDecode(u.hash[1:])
 	}
 	return fallback
+}
+
+// legacySs — старый формат Shadowsocks: ss://base64(метод:пароль@хост:порт)#имя → SIP002.
+func legacySs(raw string) string {
+	m := re(`(?i)^ss://([^#?@]+)(\?[^#]*)?(#.*)?$`).FindStringSubmatch(raw)
+	if m == nil {
+		return raw
+	}
+	dec := string(B64(strings.ReplaceAll(m[1], " ", "+")))
+	at := strings.LastIndex(dec, "@")
+	if at < 0 || !strings.Contains(dec[:at], ":") {
+		return raw
+	}
+	return "ss://" + base64.RawURLEncoding.EncodeToString([]byte(dec[:at])) + "@" + dec[at+1:] + m[2] + m[3]
 }
 
 // SSPlugin — плагины Shadowsocks (SIP002) и ShadowTLS.
@@ -171,7 +199,7 @@ func streamFrom(q url.Values) M {
 		"sni":           OrS(q.Get("sni"), q.Get("peer")),
 		"fp":            q.Get("fp"),
 		"alpn":          q.Get("alpn"),
-		"allowInsecure": q.Get("allowInsecure") == "1" || q.Get("insecure") == "1",
+		"allowInsecure": truthyQ(q.Get("allowInsecure")) || truthyQ(q.Get("insecure")),
 		"reality":       M{"pbk": q.Get("pbk"), "sid": q.Get("sid"), "spx": q.Get("spx")},
 		"path":          q.Get("path"),
 		"host":          q.Get("host"),
@@ -223,6 +251,12 @@ func ParseServerLink(link string) (M, error) {
 		set("host", Str(j["host"]))
 		set("alpn", Str(j["alpn"]))
 		set("fp", Str(j["fp"]))
+		if Str(j["net"]) == "grpc" { // VMess gRPC: serviceName лежит в path
+			set("serviceName", Str(j["path"]))
+			if Str(j["type"]) == "multi" {
+				set("mode", "multi")
+			}
+		}
 		ai := j["allowInsecure"]
 		if ai == true || ai == float64(1) || ai == "1" || ai == "true" || j["skip-cert-verify"] == true {
 			set("allowInsecure", "1")
@@ -235,12 +269,23 @@ func ParseServerLink(link string) (M, error) {
 			"uuid": j["id"], "security": OrS(Str(j["scy"]), "auto"), "stream": streamFrom(q)}, nil
 	}
 
+	if scheme == "ss" {
+		raw = legacySs(raw)
+	}
 	u, err := parseURL(raw)
 	if err != nil {
 		return nil, err
 	}
 	q := u.q
-	base := M{"id": id, "name": nameOf(u, u.hostname), "address": u.hostname, "port": Int(u.port)}
+	// IPv6 в ссылке пишется в квадратных скобках, а ядру нужен голый адрес
+	host := strings.TrimSuffix(strings.TrimPrefix(u.hostname, "["), "]")
+	base := M{"id": id, "name": nameOf(u, host), "address": host, "port": Int(u.port)}
+	// без адреса или порта сервер всё равно не запустится: лучше отказать сразу, чем держать «призрак» в списке
+	if (scheme != "socks" && scheme != "socks5") || u.port != "" {
+		if host == "" || Int(u.port) < 1 || Int(u.port) > 65535 {
+			return nil, errors.New("В ссылке нет адреса или порта")
+		}
+	}
 	with := func(extra M) M { return Merge(base, extra) }
 
 	switch scheme {
@@ -265,22 +310,38 @@ func ParseServerLink(link string) (M, error) {
 		}
 		return with(M{"protocol": "vless", "uuid": mustDec(u.username), "flow": q.Get("flow"), "encryption": enc, "stream": streamFrom(q)}), nil
 	case "trojan":
+		if u.username == "" {
+			return nil, errors.New("В ссылке Trojan нет пароля")
+		}
 		return with(M{"protocol": "trojan", "password": mustDec(u.username), "stream": streamFrom(q)}), nil
 	case "hysteria2", "hy2":
 		pw := u.username
 		if u.password != "" {
 			pw += ":" + u.password
 		}
-		return with(M{"protocol": "hysteria2", "password": mustDec(pw), "sni": q.Get("sni"),
-			"insecure": q.Get("insecure") == "1" || q.Get("allowInsecure") == "1",
-			"obfs": q.Get("obfs"), "obfsPassword": q.Get("obfs-password"), "alpn": q.Get("alpn")}), nil
+		hy := with(M{"protocol": "hysteria2", "password": mustDec(pw), "sni": q.Get("sni"),
+			"insecure": truthyQ(q.Get("insecure")) || truthyQ(q.Get("allowInsecure")),
+			"obfs":     q.Get("obfs"), "obfsPassword": q.Get("obfs-password"), "alpn": q.Get("alpn")})
+		if mp := q.Get("mport"); mp != "" { // порты-«прыжки»: 20000-30000,40000
+			var ports []string
+			for _, x := range strings.Split(mp, ",") {
+				if x = strings.ReplaceAll(strings.TrimSpace(x), "-", ":"); x != "" {
+					ports = append(ports, x)
+				}
+			}
+			hy["serverPorts"] = ToL(ports)
+		}
+		if pin := q.Get("pinSHA256"); pin != "" {
+			hy["pinSha256"] = pin
+		}
+		return hy, nil
 	case "tuic":
 		user := mustDec(u.username)
 		if u.password == "" && !re(`(?i)^[0-9a-f-]{36}$`).MatchString(user) {
 			return ParseClashLink(raw)
 		}
 		return with(M{"protocol": "tuic", "uuid": user, "password": mustDec(u.password), "sni": q.Get("sni"),
-			"insecure":   q.Get("allow_insecure") == "1" || q.Get("allowInsecure") == "1" || q.Get("insecure") == "1",
+			"insecure":   truthyQ(q.Get("allow_insecure")) || truthyQ(q.Get("allowInsecure")) || truthyQ(q.Get("insecure")),
 			"congestion": OrS(q.Get("congestion_control"), "bbr"), "udpRelayMode": OrS(q.Get("udp_relay_mode"), "native"),
 			"alpn": OrS(q.Get("alpn"), "h3")}), nil
 	case "wireguard", "wg", "awg", "amneziawg":
@@ -314,13 +375,15 @@ func ParseServerLink(link string) (M, error) {
 		out := M{"protocol": proto, "privateKey": mustDec(u.username),
 			"publicKey": OrS(q.Get("publickey"), q.Get("publicKey"), q.Get("public_key")), "localAddresses": ToL(local),
 			"reserved": reserved, "mtu": orNum(q.Get("mtu"), 1280)}
+		if psk := OrS(q.Get("presharedkey"), q.Get("presharedKey"), q.Get("psk")); psk != "" {
+			out["presharedKey"] = psk
+		}
 		if proto == "amneziawg" {
 			out["awg"] = awg
-			if psk := OrS(q.Get("presharedkey"), q.Get("presharedKey"), q.Get("psk")); psk != "" {
-				out["presharedKey"] = psk
-			}
 			out["allowedIps"] = ToL([]string{"0.0.0.0/0", "::/0"})
 			out["keepalive"] = orNum(q.Get("keepalive"), 25)
+		} else if k := orNum(q.Get("keepalive"), 0); k != 0 {
+			out["keepalive"] = k
 		}
 		return with(out), nil
 	case "socks", "socks5":

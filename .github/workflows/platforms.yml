@@ -1,0 +1,84 @@
+# Сборка всех пакетов (desktop/build-all.sh) и запуск каждого на настоящей машине своей системы:
+# программа и ядро стартуют, тестовый сервер добавляется по ссылке, сайт открывается через него (desktop/tools/smoke).
+# TUN, системный прокси и окно здесь не проверяются.
+name: platforms
+on:
+  push:
+    branches: [main, cross-platform]
+    paths-ignore: ['**.md', 'android/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CORE_REF: ${{ github.ref_name == 'cross-platform' && 'cross-platform' || 'main' }}
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: parewes/uniconnect-core
+          ref: ${{ env.CORE_REF }}
+          path: core-src
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: core-src/go.mod
+          cache-dependency-path: |
+            core-src/go.sum
+            desktop/go.sum
+      - name: Build all platforms
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq zip python3
+          cd desktop
+          CORE_SRC="$GITHUB_WORKSPACE/core-src" bash build-all.sh > ../build.log 2>&1 || {
+            cat ../build.log
+            echo "::error::$(tail -n 25 ../build.log | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+            exit 1
+          }
+          cat ../build.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: desktop/dist/release/*
+  run:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, pkg: linux-x64 }
+          - { os: ubuntu-24.04-arm, pkg: linux-arm64 }
+          - { os: macos-15-intel, pkg: macos-x64 }
+          - { os: macos-15, pkg: macos-arm64 }
+          - { os: windows-2025, pkg: windows-x64 }
+          - { os: windows-11-arm, pkg: windows-arm64 }
+    name: ${{ matrix.pkg }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: desktop/go.mod
+          cache-dependency-path: desktop/go.sum
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: packages
+      - name: Start the package and open a site through it
+        run: |
+          mkdir pkg
+          case "${{ matrix.pkg }}" in
+            windows-*) unzip -q packages/UniConnect-*-${{ matrix.pkg }}.zip -d pkg ;;
+            *) tar -xzf packages/UniConnect-*-${{ matrix.pkg }}.tar.gz -C pkg ;;
+          esac
+          cd desktop && go run ./tools/smoke -dir ../pkg/UniConnect
+      - name: Installer replaces a running program
+        if: matrix.pkg == 'windows-x64'
+        working-directory: installer
+        run: go test ./win

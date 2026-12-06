@@ -11,9 +11,8 @@ UniConnect.exe
 installer/setup/payload.zip
 *.syso
 node_modules/
-# сборка Zapret (скачивается автоматически, см. zapret/README.md)
-zapret/*
-!zapret/README.md
+# Zapret 2 лежит в репозитории (пакеты Windows собираются из него); исходники самого zapret2 не нужны
+zapret/zapret2-v*/
 # прочее
 *.log
 .DS_Store

@@ -115,12 +115,15 @@ Cloudflare WARP поверх вашего сервера или отдельно
 
 | Система | Версия | Файл |
 |---|---|---|
-| **Windows 10/11** (x64) | **2.0.0** | [uniconnect-windows-setup.exe](https://github.com/parewes/UniConnect/releases/latest/download/uniconnect-windows-setup.exe) |
-| macOS Apple Silicon / Intel | 1.0.0 | [arm64.dmg](https://github.com/parewes/UniConnect/releases/download/v1.0.0/uniconnect-macos-arm64.dmg) · [intel.dmg](https://github.com/parewes/UniConnect/releases/download/v1.0.0/uniconnect-macos-intel.dmg) |
-| Linux x64 / ARM64 | 1.0.0 | [.deb x64](https://github.com/parewes/UniConnect/releases/download/v1.0.0/uniconnect-linux-x64.deb) · [.deb arm64](https://github.com/parewes/UniConnect/releases/download/v1.0.0/uniconnect-linux-arm64.deb) · [AppImage](https://github.com/parewes/UniConnect/releases/download/v1.0.0/uniconnect-linux-x64.AppImage) |
+| **Windows 10/11** (x64) | **2.0.0** | [uniconnect-windows-setup.exe](https://github.com/parewes/UniConnect/releases/latest/download/uniconnect-windows-setup.exe) · [zip](https://github.com/parewes/UniConnect/releases/latest/download/UniConnect-2.0.0-windows-x64.zip) |
+| **Windows 11 ARM64** | **2.0.0** | [uniconnect-windows-arm64-setup.exe](https://github.com/parewes/UniConnect/releases/latest/download/uniconnect-windows-arm64-setup.exe) · [zip](https://github.com/parewes/UniConnect/releases/latest/download/UniConnect-2.0.0-windows-arm64.zip) |
+| **Linux** x64 / ARM64 | **2.0.0** | [x64.tar.gz](https://github.com/parewes/UniConnect/releases/latest/download/UniConnect-2.0.0-linux-x64.tar.gz) · [arm64.tar.gz](https://github.com/parewes/UniConnect/releases/latest/download/UniConnect-2.0.0-linux-arm64.tar.gz) |
+| **macOS** Apple Silicon / Intel | **2.0.0** | [arm64.tar.gz](https://github.com/parewes/UniConnect/releases/latest/download/UniConnect-2.0.0-macos-arm64.tar.gz) · [x64.tar.gz](https://github.com/parewes/UniConnect/releases/latest/download/UniConnect-2.0.0-macos-x64.tar.gz) |
 | Android 7+ / Meta Quest — бета | 1.0.0 | [uniconnect-android-arm64.apk](https://github.com/parewes/UniConnect/releases/download/v1.0.0/uniconnect-android-arm64.apk) |
 
-Версия 2.0 пока только для Windows: macOS, Linux и Android получат её позже. Ядро уже внутри установщика, отдельно ничего скачивать не нужно. Версии для iPhone нет.
+Ядро уже внутри сборки, отдельно ничего скачивать не нужно. Версии для iPhone нет; версия 2.0 для Android выйдет позже.
+
+**Linux и macOS (2.0)**: распакуйте архив, запустите `./UniConnect` (нужны права root для TUN: `sudo ./UniConnect`). Окно открывается в браузере по адресу `http://127.0.0.1:17890`. На macOS при первом запуске выполните `xattr -dr com.apple.quarantine UniConnect/`: сборка без подписи Apple. Zapret и «защита от утечек» работают только в Windows; WinDivert-драйвер Zapret есть только для x64, поэтому в сборке для Windows ARM64 Zapret не входит.
 
 ### Установка в Windows
 
@@ -139,7 +142,13 @@ Cloudflare WARP поверх вашего сервера или отдельно
 - **Защита от утечек**: выбранным сервисам можно запретить выходить в интернет мимо VPN.
 - **DNS через DoT/DoH**, если обычный DNS заблокирован сетью; диагностика сама находит и чинит такие случаи.
 - **Оформление**: профили «Слабый / Средний / Мощный», готовые наборы эффектов, спокойная анимация по умолчанию.
-- **Обновления в программе** с проверкой SHA256 и автоматической установкой по желанию.
+- **Обновления в программе** с проверкой SHA256 и автоматической установкой по желанию (не во время игры и не при включённом VPN); на ARM64 берётся сборка arm64.
+- **Лаунчеры игр напрямую**: Epic Games, Steam, Battle.net, EA, Ubisoft, GOG, Riot, Rockstar и другие качают игры в обход VPN (процессы и домены загрузки, свой DNS), чтобы не терять скорость.
+- **Игра запущена — окно прячется**: пока идёт игра, окно закрывается, а фоновые проверки серверов ставятся на паузу; VPN работает как раньше. Выключается в настройках.
+- **Запуск до входа в Windows**: задача планировщика от SYSTEM поднимает VPN при загрузке, ещё до входа пользователя (Настройки → Запускать VPN при загрузке Windows).
+- **Пинг сервера** — настоящий запрос через сервер, а не TCP-ответ: точечная проверка по значку у сервера показывает реальную задержку.
+- **Подписки сворачиваются** в списке серверов; User-Agent подписок выставляется сам.
+- **По умолчанию «Переключаться при сбое» выключено**: программа не меняет сервер за вашей спиной.
 
 ## 🔒 Конфиденциальность
 
@@ -189,7 +198,7 @@ UniConnect — это клиент, серверов он не предоста�
 - **Apps and games** through their own route, **Cloudflare WARP** (over your server or alone), **Zapret** for Discord and YouTube without a server.
 - **Look**: 11 themes, live backgrounds, effects and three presets for your computer's power; live traffic panel; in-app updates with SHA256 check; 8 UI languages.
 
-**Download**: [Windows 10/11 — v2.0.0](https://github.com/parewes/UniConnect/releases/latest/download/uniconnect-windows-setup.exe). macOS, Linux and Android are still on [v1.0.0](https://github.com/parewes/UniConnect/releases/tag/v1.0.0) and will get 2.0 later. No iPhone version.
+**Download**: [Windows 10/11 x64 — v2.0.0](https://github.com/parewes/UniConnect/releases/latest/download/uniconnect-windows-setup.exe), [Windows ARM64](https://github.com/parewes/UniConnect/releases/latest/download/uniconnect-windows-arm64-setup.exe), and `.tar.gz` builds for Linux and macOS (x64 and ARM64) on the [releases page](https://github.com/parewes/UniConnect/releases/latest). On Linux and macOS the window opens in your browser; Zapret and the leak guard are Windows-only. Android is still on [v1.0.0](https://github.com/parewes/UniConnect/releases/tag/v1.0.0) and will get 2.0 later. No iPhone version.
 
 Windows SmartScreen may say *“Windows protected your PC”* because the installer isn't code-signed: click **More info → Run anyway**. Installing over an older version keeps your servers and settings.
 

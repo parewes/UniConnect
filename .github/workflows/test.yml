@@ -1,7 +1,7 @@
 name: tests
 on:
   push:
-    branches: [main]
+    branches: [main, cross-platform]
   pull_request:
 jobs:
   test:
@@ -15,10 +15,14 @@ jobs:
         with:
           go-version-file: desktop/go.mod
           cache-dependency-path: desktop/go.sum
+      # при ошибке конец вывода попадает в пометку шага: её видно без входа в GitHub
       - name: Interface and JS logic
         working-directory: app
-        run: node --test
+        run: |
+          node --test > t.log 2>&1 || { cat t.log; echo "::error::$(grep -E '^not ok|✖|Error|expected|actual' t.log | head -n 30 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"; exit 1; }
       - name: Go app (logic checked against the JS version)
         run: |
           node desktop/logic/testdata/gen-fixtures.mjs > desktop/logic/testdata/fixtures.json
-          cd desktop && go vet ./... && go test ./...
+          cd desktop
+          { go vet ./... && go test ./...; } > t.log 2>&1 || { cat t.log; echo "::error::$(grep -vE '^ok ' t.log | head -n 30 | cut -c1-300 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"; exit 1; }
+          cat t.log

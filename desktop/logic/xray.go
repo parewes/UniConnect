@@ -13,20 +13,22 @@ var Tags = map[string]string{"tun": "in-tun", "socks": "in-socks", "http": "in-h
 
 // Settings — настройки генератора (как settings в JS); отсутствующее берётся по умолчанию.
 type Settings struct {
-	Mode          string
-	Tun           M
-	SystemProxy   M
-	Sniffing      M
-	IPType        string
-	LogLevel      string
-	AccessLog     bool
-	BypassMesh    bool
-	ForceDirect   M
-	API           M
-	AccessLogFile string
-	Probe         M
-	RemoteDirect  bool
-	Exclude       []string
+	Mode           string
+	Tun            M
+	SystemProxy    M
+	Sniffing       M
+	IPType         string
+	LogLevel       string
+	AccessLog      bool
+	BypassMesh     bool
+	ForceDirect    M
+	API            M
+	AccessLogFile  string
+	Probe          M
+	RemoteDirect   bool
+	BlockQuic      bool // в режиме правил UDP 443 отклоняется: браузер переходит на TCP, где виден домен
+	LauncherDirect bool // загрузки лаунчеров игр (Epic, Steam…) идут напрямую, не через VPN
+	Exclude        []string
 }
 
 // SettingsFrom — settings-объект (как в JS) → Settings с умолчаниями.
@@ -40,16 +42,18 @@ func SettingsFrom(s M, singbox bool) Settings {
 		sniffDef = M{"quic": false}
 	}
 	out := Settings{
-		Mode:         OrS(Str(s["mode"]), "rules"),
-		Tun:          Merge(tunDef, objOr(s["tun"])),
-		SystemProxy:  Merge(M{"enabled": true, "socksPort": 10808, "httpPort": 10809, "listen": "127.0.0.1"}, objOr(s["systemProxy"])),
-		Sniffing:     Merge(sniffDef, objOr(s["sniffing"])),
-		IPType:       "auto",
-		LogLevel:     "warning",
-		AccessLog:    Truthy(s["accessLog"]),
-		BypassMesh:   true,
-		ForceDirect:  Merge(M{"domains": L{}, "ips": L{}}, objOr(s["forceDirect"])),
-		RemoteDirect: Truthy(s["remoteDirect"]),
+		Mode:           OrS(Str(s["mode"]), "rules"),
+		Tun:            Merge(tunDef, objOr(s["tun"])),
+		SystemProxy:    Merge(M{"enabled": true, "socksPort": 10808, "httpPort": 10809, "listen": "127.0.0.1"}, objOr(s["systemProxy"])),
+		Sniffing:       Merge(sniffDef, objOr(s["sniffing"])),
+		IPType:         "auto",
+		LogLevel:       "warning",
+		AccessLog:      Truthy(s["accessLog"]),
+		BypassMesh:     true,
+		ForceDirect:    Merge(M{"domains": L{}, "ips": L{}}, objOr(s["forceDirect"])),
+		RemoteDirect:   Truthy(s["remoteDirect"]),
+		LauncherDirect: Truthy(s["launcherDirect"]),
+		BlockQuic:      Truthy(s["blockQuic"]),
 	}
 	if s["mode"] == nil {
 		out.Mode = "rules"
@@ -646,6 +650,10 @@ func GenerateXrayConfig(in GenInput) (*GenResult, error) {
 		}
 	}
 	forced = append(forced, entries(s.ForceDirect["ips"])...)
+	if s.LauncherDirect { // Epic Games, Steam и другие лаунчеры: загрузки напрямую
+		rules = append(rules, M{"type": "field", "process": ToL(LauncherExes), "outboundTag": Tags["direct"]})
+		forced = append(forced, LauncherDomains...)
+	}
 	if len(forced) > 0 {
 		rules = append(rules, ruleFor(forced, Tags["direct"])...)
 	}
@@ -677,6 +685,11 @@ func GenerateXrayConfig(in GenInput) (*GenResult, error) {
 	for _, e := range entries(Path(profile, "rules", "direct", "domains")) {
 		if !IsIPEntry(e) {
 			directDomains = append(directDomains, e)
+		}
+	}
+	for _, d := range forced { // «напрямую» принудительно — и DNS местный: CDN отдаст ближайший к вам узел, а не к серверу VPN
+		if !IsIPEntry(d) {
+			directDomains = append(directDomains, d)
 		}
 	}
 	dnsServers := L{}

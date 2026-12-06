@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 	"unsafe"
 
 	"fyne.io/systray"
@@ -42,6 +43,7 @@ var (
 	messageBox     = user32.NewProc("MessageBoxW")
 	showWindowProc = user32.NewProc("ShowWindow")
 	setForeground  = user32.NewProc("SetForegroundWindow")
+	getForeground  = user32.NewProc("GetForegroundWindow")
 	isIconic       = user32.NewProc("IsIconic")
 	sendMessage    = user32.NewProc("SendMessageW")
 	loadImage      = user32.NewProc("LoadImageW")
@@ -185,6 +187,7 @@ func openWindow() {
 		return
 	}
 	win = w
+	winOpened.Store(time.Now().UnixNano())
 	winMu.Unlock()
 	setWindowIcon(uintptr(w.Window()))
 	applyTitleBar(uintptr(w.Window()), backend.TitleBar()) // цвет заголовка — сразу, до загрузки интерфейса
@@ -196,10 +199,43 @@ func openWindow() {
 	winMu.Unlock()
 	w.Destroy()
 	runtime.UnlockOSThread()
+	hidden := gameHidden.Swap(false)
 	backend.Log("Окно закрыто, UniConnect работает в трее.")
-	if !trayOnClose() {
+	if !hidden && !trayOnClose() { // окно скрыто из-за игры — программа остаётся в трее при любых настройках
 		quit()
 	}
+}
+
+// gameHidden — окно закрыто самой программой, потому что запущена игра.
+var gameHidden atomic.Bool
+
+// gameGrace — окно, открытое только что, не прячем: человек сам его открыл (в том числе когда игра уже идёт).
+const gameGrace = time.Minute
+
+var winOpened atomic.Int64 // когда открыли окно (UnixNano)
+
+// onGame — запустилась или закрылась игра: окно (WebView2, GPU и память) закрываем, чтобы не мешать игре.
+// Окно, которым сейчас пользуются, не трогаем.
+func onGame(on bool) {
+	if !on {
+		return
+	}
+	winMu.Lock()
+	w := win
+	winMu.Unlock()
+	if w == nil {
+		return
+	}
+	w.Dispatch(func() {
+		if fg, _, _ := getForeground.Call(); fg == uintptr(w.Window()) || time.Since(time.Unix(0, winOpened.Load())) < gameGrace {
+			return
+		}
+		gameHidden.Store(true)
+		backend.Log("Игра запущена: окно убрано в трей.")
+		// именно Destroy (WM_CLOSE): окно уничтожается и цикл сообщений завершается сам. Terminate() только
+		// останавливал цикл, и на экране оставалось мёртвое окно «Не отвечает».
+		w.Destroy()
+	})
 }
 
 func trayOnClose() bool {
@@ -238,6 +274,7 @@ func trayIcon(state string) []byte {
 
 func runUI(url, data string, minimized bool) {
 	appURL, dataDir = url, data
+	backend.WatchGames(onGame)
 	if !minimized {
 		go openWindow()
 	}

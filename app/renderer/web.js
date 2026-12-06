@@ -101,6 +101,7 @@ function applyLook() {
 
 /* ---------- данные ---------- */
 let S = null, watch = null, conns = null, exit = null, exitKey = '';
+let statusSig = ''; // одинаковые статусы не перерисовывают панель
 const logs = [];
 let series = [];            // {t, d, u}
 let peak = { d: 0, u: 0 };
@@ -111,16 +112,23 @@ window.api.onEvent((name, payload) => {
   if (name === 'state') {
     const first = !S;
     S = payload;
+    statusSig = JSON.stringify(S.status ?? {});
     if (first) look = { ...LOOK_DEFAULTS, ...(S.settings.webLook ?? {}) };
-    applyLook(); draw();
-  } else if (name === 'status' && S) { S.status = payload; draw(); }
+    applyLook(); drawSoon();
+  } else if (name === 'status' && S) {
+    const sig = JSON.stringify(payload);
+    if (sig === statusSig) return; // не перерисовываем одинаковое состояние
+    statusSig = sig;
+    S.status = payload;
+    drawSoon();
+  }
   else if (name === 'ping' && S) { (S.pings ??= {})[payload.id] = payload.ms; drawPart('servers'); }
   else if (name === 'log') { logs.push(payload); if (logs.length > 300) logs.shift(); drawPart('log'); }
   else if (name === 'offline') toast('Нет связи с приложением UniConnect. Оно закрыто?', true);
 });
 call('getLogs').then((l) => { logs.push(...(l ?? []).slice(-200)); drawPart('log'); }, () => {});
 // первое состояние могло прийти по событиям раньше, чем подписались, — спрашиваем сами
-call('getState').then((st) => { if (!S && st) { S = st; look = { ...LOOK_DEFAULTS, ...(S.settings.webLook ?? {}) }; applyLook(); draw(); } }, (e) => toast(e.message, true));
+call('getState').then((st) => { if (!S && st) { S = st; statusSig = JSON.stringify(S.status ?? {}); look = { ...LOOK_DEFAULTS, ...(S.settings.webLook ?? {}) }; applyLook(); draw(); } }, (e) => toast(e.message, true));
 
 async function poll() {
   try {
@@ -397,6 +405,12 @@ function drawPart(id, force = false) {
 }
 
 /* ---------- страница ---------- */
+let drawRaf = 0;
+// несколько событий подряд (включение VPN, смена статуса) собираем в одну перерисовку
+function drawSoon() {
+  if (drawRaf) return;
+  drawRaf = requestAnimationFrame(() => { drawRaf = 0; draw(); });
+}
 function draw() {
   const app = document.getElementById('app');
   if (!S) { app.replaceChildren(h('div', { class: 'wp' }, h('div', { class: 'muted' }, 'Подключаюсь к UniConnect…'))); return; }

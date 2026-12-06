@@ -7,6 +7,7 @@ import (
 	"archive/zip"
 	"encoding/base64"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"net/http"
 	"os"
@@ -185,13 +186,32 @@ func Unzip(r *zip.Reader, dest string, strip bool, skip func(rel string) bool, p
 	return nil
 }
 
+// sameFile — на диске уже ровно этот файл (размер и CRC32): переписывать незачем, даже если он занят.
+func sameFile(f *zip.File, p string) bool {
+	in, err := os.Open(p)
+	if err != nil {
+		return false
+	}
+	defer in.Close()
+	h := crc32.NewIEEE()
+	n, err := io.Copy(h, in)
+	return err == nil && uint64(n) == f.UncompressedSize64 && h.Sum32() == f.CRC32
+}
+
 func writeFile(f *zip.File, p string) error {
+	if sameFile(f, p) {
+		return nil
+	}
 	rc, err := f.Open()
 	if err != nil {
 		return err
 	}
 	defer rc.Close()
-	os.Remove(p)
+	// занятый файл (запущенный .exe, библиотека) удалить нельзя, а переименовать можно: отодвигаем его в сторону
+	if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+		os.Remove(p + ".old")
+		_ = os.Rename(p, p+".old")
+	}
 	w, err := os.Create(p)
 	if err != nil {
 		return err

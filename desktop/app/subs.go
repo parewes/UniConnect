@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -189,6 +190,20 @@ func subKey(raw string) string {
 
 func serverKey(x M) string {
 	return fmt.Sprintf("%v|%v|%v|%v", x["protocol"], x["address"], x["port"], x["name"])
+}
+
+func serverTriple(x M) string {
+	return fmt.Sprintf("%v|%v|%v", x["protocol"], x["address"], x["port"])
+}
+
+// serverIdentity — содержимое сервера без имени, id, подписки и моста: сервер тот же, если не изменилось ничего, кроме имени.
+func serverIdentity(x M) string {
+	c := CopyM(x)
+	for _, k := range []string{"id", "name", "subId", "via", "json"} {
+		delete(c, k)
+	}
+	data, _ := json.Marshal(c) // ключи map сортируются сами
+	return string(data)
 }
 
 // под mu
@@ -506,6 +521,7 @@ func (b *Backend) RefreshSubscription(id string) (M, error) {
 		fresh = append(fresh, x)
 	}
 	idMap := map[string]string{}
+	taken := map[string]bool{}
 	for _, o := range old {
 		var n M
 		for _, x := range fresh {
@@ -522,9 +538,37 @@ func (b *Backend) RefreshSubscription(id string) (M, error) {
 				}
 			}
 		}
+		// Панели постоянно меняют имена («Франкфурт | осталось 80 ГБ»), а id считается от всей ссылки: затем ищем по
+		// содержимому без имени, и в последнюю очередь по связке «протокол + адрес + порт», если она однозначна
+		if n == nil {
+			for _, x := range fresh {
+				if !taken[Str(x["id"])] && serverIdentity(x) == serverIdentity(o) {
+					n = x
+					break
+				}
+			}
+		}
+		if n == nil {
+			var cand []M
+			for _, x := range fresh {
+				if !taken[Str(x["id"])] && serverTriple(x) == serverTriple(o) {
+					cand = append(cand, x)
+				}
+			}
+			same := 0
+			for _, y := range old {
+				if serverTriple(y) == serverTriple(o) {
+					same++
+				}
+			}
+			if len(cand) == 1 && same == 1 {
+				n = cand[0]
+			}
+		}
 		if n == nil {
 			continue
 		}
+		taken[Str(n["id"])] = true
 		idMap[Str(o["id"])] = Str(n["id"])
 		if o["via"] != nil {
 			n["via"] = o["via"]

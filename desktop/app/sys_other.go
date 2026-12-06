@@ -139,6 +139,16 @@ func setAutostart(on bool, exe string) error {
 	return os.WriteFile(f, []byte(body), 0o644)
 }
 
+// запуск до входа пользователя пока реализован только для Windows
+func isBootStart() bool { return false }
+
+func setBootStart(on bool, _, _, _ string) error {
+	if on {
+		return fmt.Errorf("Запуск до входа в систему пока есть только в Windows")
+	}
+	return nil
+}
+
 func runningProcesses() []string {
 	out, err := exec.Command("ps", "-eo", "comm=").Output()
 	if err != nil {
@@ -160,6 +170,9 @@ func openPath(p string) {
 		_ = exec.Command("xdg-open", p).Start()
 	}
 }
+
+// fullscreenBusy — признак полноэкранной игры; на macOS и Linux определяем игру только по имени процесса.
+func fullscreenBusy() bool { return false }
 
 // setShortcutIcon — ярлыки есть только в Windows.
 func setShortcutIcon(string) error { return nil }

@@ -25,18 +25,18 @@ import (
 
 const Version = "2.0.0"
 
-var defaultPing = M{"method": "uni", "display": "both", "url": "http://cp.cloudflare.com/generate_204", "timeout": 3000, "attempts": 1, "exact": false}
+var defaultPing = M{"method": "uni", "display": "both", "url": "http://cp.cloudflare.com/generate_204", "timeout": 4000, "attempts": 2, "exact": true}
 
 func defaultSettings() M {
 	return M{
 		"mode": "rules", "tun": true, "systemProxy": true, "autoConnect": false, "core": "auto", "ipType": "auto",
 		"subs":      M{"autoUpdate": true, "intervalMin": 120, "onStart": true, "pingOnStart": false, "notify": false, "expiryNotify": true, "expiryDays": 3},
-		"onboarded": false, "geoUpdateDays": 7, "remoteDirect": true, "serviceSets": M{}, "sendHwid": true, "tlsFingerprint": "auto",
+		"onboarded": false, "geoUpdateDays": 7, "remoteDirect": true, "launcherDirect": true, "blockQuic": true, "gameMode": true, "serviceSets": M{}, "sendHwid": true, "tlsFingerprint": "auto",
 		"logLevel": "warning", "sniffQuic": false, "socksPort": 10808, "httpPort": 10809, "userAgent": "auto", "lan": false,
 		"autoHealth": true, "accessLog": false, "bypassMesh": true, "checkUpdates": true, "tunEngine": "singbox", "awgPath": "",
-		"autostart": false, "lang": "system", "appIcon": "classic", "uiMode": "advanced", "mainOff": false, "routesKeep": true, "warmCore": true, "tunnelV": 2, "routesOff": L{}, "autoProto": false, "autoProtoMode": "together", "autoPick": false, "svc": M{"server": ""}, "killSwitch": false, "updates": M{"auto": true, "autoInstall": false}, "webPanel": "uniconnect",
+		"autostart": false, "bootStart": false, "lang": "system", "appIcon": "classic", "uiMode": "advanced", "mainOff": false, "routesKeep": true, "warmCore": true, "tunnelV": 2, "routesOff": L{}, "autoProto": false, "autoProtoMode": "together", "autoPick": false, "svc": M{"server": ""}, "killSwitch": false, "updates": M{"auto": true, "autoInstall": false}, "webPanel": "uniconnect",
 		"trayOnClose": true, "trayOnMinimize": false,
-		"auto": M{"mode": "selected", "ids": L{}, "failover": true}, "warp": M{"on": false, "mode": "chain"},
+		"auto": M{"mode": "selected", "ids": L{}, "failover": false}, "warp": M{"on": false, "mode": "chain"},
 		"ping":  Copy(defaultPing),
 		"theme": M{"preset": "dark", "accent": nil, "radius": 14, "fontScale": 1, "density": "comfortable", "motion": true},
 	}
@@ -55,7 +55,8 @@ func normalizeAuto(a M) M {
 			ids = append(ids, s)
 		}
 	}
-	return M{"mode": mode, "ids": ids, "failover": a["failover"] != false}
+	// «Переключаться при сбое» по умолчанию выключено: само переподключение без спроса включают только явно
+	return M{"mode": mode, "ids": ids, "failover": Truthy(a["failover"])}
 }
 
 // normalizeGuard — защита от утечек: что не должно идти напрямую, если VPN выключен или упал.
@@ -205,6 +206,9 @@ type Backend struct {
 	upd                              updater  // обновления с GitHub
 	hot                              *hotSel  // что лежит в селекторах работающего ядра (смена сервера без переподключения)
 	quitting                         atomic.Bool
+	gameMode                         atomic.Bool  // запущена игра: окно скрыто, фоновые проверки на паузе
+	autoRun                          atomic.Int64 // растёт, когда пользователь вмешался (отключил, подключил сам): отменяет повторы автоподключения
+	directFails                      directFails  // таймауты напрямую, свёрнутые в одну строку журнала (под mu)
 	dnsCache                         map[string]dnsEntry
 	fpCache                          M
 	timers                           []*time.Ticker
@@ -263,6 +267,18 @@ func (b *Backend) Init() {
 	if Int(ss["tunnelV"]) < 2 { // 2.0: постоянный туннель — ядро наготове с запуска, кнопка и смена сервера мгновенные
 		set["warmCore"], set["tunnelV"] = true, 2
 	}
+	if Int(ss["defaultsV"]) < 3 { // 2.1: новые умолчания применяем один раз и к уже установленной программе
+		a := Obj(set["auto"])
+		a["failover"] = false // «Переключаться при сбое» — только по желанию пользователя
+		set["auto"] = a
+		if ua := strings.TrimSpace(Str(set["userAgent"])); ua == "" || ua == "v2rayN/7.0" {
+			set["userAgent"] = "auto" // User-Agent подписок подбирается сам (прежнее умолчание старой версии не считается выбором)
+		}
+		p := Obj(set["ping"])
+		p["exact"] = true // пинг — реальный отклик через сервер, а не время TCP-рукопожатия
+		set["ping"] = normalizePing(p)
+		set["defaultsV"] = 3
+	}
 	st["settings"] = set
 	st["zapret"] = normalizeZapret(Obj(saved["zapret"]))
 	st["proxyOwned"] = Truthy(saved["proxyOwned"])
@@ -277,6 +293,7 @@ func (b *Backend) Init() {
 	}
 	b.admin = isAdmin()
 	set["autostart"] = isAutostart()
+	set["bootStart"] = isBootStart()
 	if Truthy(st["proxyOwned"]) {
 		_ = clearSystemProxy()
 		st["proxyOwned"] = false
@@ -310,7 +327,7 @@ func (b *Backend) Log(text string) {
 }
 
 func (b *Backend) onCoreLog(line string) {
-	if reNoise.MatchString(line) {
+	if reNoise.MatchString(line) || b.countDirectFail(line) {
 		return
 	}
 	b.mu.Lock()
@@ -355,8 +372,10 @@ func (b *Backend) setStatus(state string, extra M) {
 	b.status = Merge(M{"state": state}, extra)
 	st := Copy(b.status)
 	b.mu.Unlock()
+	// Только событие status: полное состояние шлём отдельно при реальных изменениях.
+	// Раньше здесь был pushState на каждый шаг подключения — окно перерисовывалось
+	// 3–4 раза подряд, и главный экран «моргал».
 	b.Emit("status", st)
-	b.pushState()
 	// защита от утечек: пока VPN не держит подключение, выбранные программы блокирует брандмауэр
 	if prev != state {
 		switch state {
@@ -721,6 +740,15 @@ func (b *Backend) SetSettings(patch M) error {
 			return err
 		}
 	}
+	if v, ok := patch["bootStart"]; ok && Truthy(v) != Truthy(old["bootStart"]) {
+		exe, _ := os.Executable()
+		if err := setBootStart(Truthy(v), exe, b.DataDir, b.RuntimeDir); err != nil {
+			return err
+		}
+		if Truthy(v) { // служба сама поднимает подключение: нужны автоподключение и выбранный сервер
+			patch = Merge(CopyM(patch), M{"autoConnect": true})
+		}
+	}
 	b.mu.Lock()
 	next := Merge(CopyM(old), patch)
 	if t := Obj(patch["theme"]); t != nil {
@@ -786,7 +814,7 @@ func (b *Backend) SetSettings(patch M) error {
 	}
 	b.saveAndPush()
 	var changed []string
-	for _, k := range []string{"mode", "tun", "systemProxy", "ipType", "tlsFingerprint", "serviceSets", "remoteDirect", "sniffQuic", "logLevel", "core", "lan", "tunEngine", "routesOff", "autoProto", "autoProtoMode", "routesKeep", "guard", "svc", "autoPick"} {
+	for _, k := range []string{"mode", "tun", "systemProxy", "ipType", "tlsFingerprint", "serviceSets", "remoteDirect", "launcherDirect", "blockQuic", "sniffQuic", "logLevel", "core", "lan", "tunEngine", "routesOff", "autoProto", "autoProtoMode", "routesKeep", "guard", "svc", "autoPick"} {
 		if v, ok := patch[k]; ok && !jsonEqual(v, old[k]) {
 			changed = append(changed, k)
 		}
@@ -808,6 +836,12 @@ func (b *Backend) SetSettings(patch M) error {
 	if on && slices.Contains(changed, "routesOff") && b.switchRoutes(StrList(old["routesOff"]), StrList(next["routesOff"])) {
 		changed = slices.DeleteFunc(changed, func(k string) bool { return k == "routesOff" })
 		b.pushState()
+	}
+	// guard — не переподключаемся: firewall правила применяются через guardFirewall(),
+	// а в ядро изменения уходят при следующем старте/переподключении.
+	if on && slices.Contains(changed, "guard") {
+		changed = slices.DeleteFunc(changed, func(k string) bool { return k == "guard" })
+		b.Log("Настройки защиты от утечек обновлены (без переподключения).")
 	}
 	if on && len(changed) > 0 {
 		b.scheduleReconnect(400*time.Millisecond, "изменились настройки ("+strings.Join(changed, ", ")+")")
@@ -1056,6 +1090,7 @@ func (b *Backend) ExportSettings(o M) M {
 	s := b.state
 	set := CopyM(b.settings())
 	delete(set, "autostart")
+	delete(set, "bootStart")
 	out := M{"kind": backupKind, "version": 1, "app": "UniConnect", "exportedAt": time.Now().UTC().Format(time.RFC3339),
 		"settings": set, "profile": s["profile"], "profiles": s["profiles"], "apps": s["apps"]}
 	if zc := CopyM(s["zapret"]); len(zc) > 0 {
@@ -1078,7 +1113,7 @@ func (b *Backend) ImportSettings(input any, o M) (M, error) {
 	if st := Obj(bk["settings"]); st != nil {
 		patch := M{}
 		for k := range defaultSettings() {
-			if v, ok := st[k]; ok && k != "autostart" {
+			if v, ok := st[k]; ok && k != "autostart" && k != "bootStart" {
 				patch[k] = v
 			}
 		}
@@ -1280,6 +1315,12 @@ func (b *Backend) ResetAll(o M) bool {
 		exe, _ := os.Executable()
 		if err := setAutostart(false, exe); err != nil {
 			b.Log("Сброс: автозапуск не убран: " + err.Error())
+		}
+	}
+	if isBootStart() {
+		exe, _ := os.Executable()
+		if err := setBootStart(false, exe, b.DataDir, b.RuntimeDir); err != nil {
+			b.Log("Сброс: запуск до входа в систему не убран: " + err.Error())
 		}
 	}
 	entries, _ := os.ReadDir(b.DataDir)

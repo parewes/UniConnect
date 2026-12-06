@@ -36,7 +36,8 @@ var warpAPI = []struct{ path, client string }{
 // WarpEndpoints — проверенные адреса WARP; первый — по умолчанию.
 var WarpEndpoints = []string{"162.159.192.1:2408", "162.159.193.1:2408", "162.159.195.1:2408", "188.114.97.1:2408", "188.114.96.1:2408"}
 
-var reEndpoint = regexp.MustCompile(`^\[?([^\]]+?)\]?:(\d{1,5})$`)
+// IPv6 только в квадратных скобках; хост — IP или доменное имя (без пробелов и мусора)
+var reEndpoint = regexp.MustCompile(`(?i)^(?:\[([0-9a-f:.]+)\]|([a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)):(\d{1,5})$`)
 
 func parseWarpEndpoint(t string) (string, int, error) {
 	t = strings.TrimSpace(t)
@@ -47,11 +48,11 @@ func parseWarpEndpoint(t string) (string, int, error) {
 	if m == nil {
 		return "", 0, errors.New("Адрес WARP-сервера: IP:порт, например 162.159.192.1:2408")
 	}
-	p, _ := strconv.Atoi(m[2])
+	p, _ := strconv.Atoi(m[3])
 	if p < 1 || p > 65535 {
 		return "", 0, errors.New("Порт WARP-сервера: от 1 до 65535")
 	}
-	return m[1], p, nil
+	return OrS(m[1], m[2]), p, nil
 }
 
 type warpKeys struct{ pub, priv string }

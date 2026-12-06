@@ -222,6 +222,7 @@ func (b *Backend) Connect() error {
 }
 
 func (b *Backend) Disconnect() {
+	b.autoRun.Add(1) // «Отключить» сильнее незавершённых повторов автоподключения
 	b.stopReconnect()
 	b.killArmed = false // выключили сами: блокировать нечего
 	b.setMainOff(false) // следующее подключение — снова полное
@@ -914,7 +915,7 @@ func (b *Backend) startCore(tun bool, eff *effective, set M) (*started, error) {
 		RouteSwitch: switchable, RoutesOff: routesOff, MainOff: mainOff, Guard: guardInput(Obj(set["guard"])), ServiceVia: b.serviceVia(set, Str(server["id"])),
 		Apps: ExpandApps(apps, running), Resolved: resolved, RuleSetDir: b.core.RuleSetDir(), Uni: true,
 		Settings: M{
-			"accessLog": set["accessLog"], "bypassMesh": set["bypassMesh"], "remoteDirect": set["remoteDirect"] != false,
+			"accessLog": set["accessLog"], "bypassMesh": set["bypassMesh"], "remoteDirect": set["remoteDirect"] != false, "launcherDirect": set["launcherDirect"] != false, "blockQuic": set["blockQuic"] != false,
 			"mode": mode, "ipType": ipType, "logLevel": set["logLevel"],
 			"tun":         M{"enabled": tun, "name": tunNames[b.tunSlot%len(tunNames)]},
 			"systemProxy": M{"enabled": true, "socksPort": socksPort, "httpPort": httpPort, "listen": listen},
@@ -1048,7 +1049,9 @@ func (b *Backend) autoCandidates(exclude []string, mode string) []string {
 			fresh = append(fresh, x)
 		}
 	}
-	exact := Truthy(Obj(b.settings()["ping"])["exact"])
+	// предварительный отбор — быстрый (TCP): настоящий отклик через сервер замеряется ниже у пяти лучших,
+	// иначе автоподключение поднимало бы отдельное ядро на каждый сервер списка
+	exact := Str(b.status["state"]) == "on" && Truthy(Obj(b.settings()["ping"])["exact"])
 	b.mu.Unlock()
 	idsOf := func(l ...[]M) []string {
 		var out []string
@@ -1164,11 +1167,29 @@ func (b *Backend) autoCandidates(exclude []string, mode string) []string {
 
 func (b *Backend) AutoConnect(o M) (string, error) {
 	exclude := StrList(o["exclude"])
+	mode := Str(o["mode"])
 	b.mu.Lock()
+	if mode == "" {
+		mode = Str(Path(b.settings(), "auto", "mode"))
+	}
+	if mode == "" {
+		mode = "selected"
+	}
 	sel := Str(b.state["selectedServerId"])
-	selMode := Str(o["mode"]) == "" && Str(Path(b.settings(), "auto", "mode")) == "selected" && b.serverByID(sel) != nil && !slices.Contains(exclude, sel)
+	haveSel := b.serverByID(sel) != nil && !slices.Contains(exclude, sel)
 	b.mu.Unlock()
-	if selMode { // быстрый путь: выбранный сервер без предварительной проверки всех остальных
+	// «Мой сервер» (режим по умолчанию): подключаемся только к выбранному и никогда
+	// не подменяем его другим за спиной пользователя. Не отвечает — честная ошибка.
+	if mode == "selected" {
+		if !haveSel {
+			return "", errors.New("Автоподключение: сервер не выбран. Выберите сервер в списке.")
+		}
+		if err := b.Connect(); err != nil {
+			return "", err
+		}
+		return sel, nil
+	}
+	if haveSel { // явный режим «самый быстрый»/«по порядку»: сначала выбранный, потом остальные
 		if err := b.Connect(); err == nil {
 			return sel, nil
 		}
@@ -1224,8 +1245,10 @@ func (b *Backend) AutoStart() {
 	on := Truthy(b.settings()["autoConnect"]) && len(b.servers()) > 0
 	b.mu.Unlock()
 	if on {
+		run := b.autoRun.Load()
 		if _, err := b.AutoConnect(M{}); err != nil {
 			b.Log("Автоподключение не удалось: " + strings.SplitN(err.Error(), "\n", 2)[0])
+			b.autoRetry(run)
 		}
 		return
 	}
@@ -1242,6 +1265,31 @@ func (b *Backend) AutoStart() {
 			b.Log("Маршруты не запустились: " + strings.SplitN(err.Error(), "\n", 2)[0])
 		}
 	}
+}
+
+// autoRetry — запуск (особенно до входа в систему) часто происходит раньше, чем поднялась сеть: повторяем через
+// 5 с, 15 с, 45 с, 2 мин, затем раз в 5 минут. Прекращаем, как только пользователь вмешался или подключение уже есть.
+func (b *Backend) autoRetry(run int64) {
+	go b.safe(func() {
+		delays := []time.Duration{5 * time.Second, 15 * time.Second, 45 * time.Second, 2 * time.Minute}
+		for n := 0; !b.quitting.Load(); n++ {
+			d := 5 * time.Minute
+			if n < len(delays) {
+				d = delays[n]
+			}
+			time.Sleep(d)
+			b.mu.Lock()
+			want := Truthy(b.settings()["autoConnect"]) && len(b.servers()) > 0
+			b.mu.Unlock()
+			if st := b.statusState(); b.autoRun.Load() != run || !want || st == "on" || st == "connecting" {
+				return
+			}
+			b.Log(fmt.Sprintf("Автоподключение: повторная попытка (%d)…", n+1))
+			if _, err := b.AutoConnect(M{}); err == nil {
+				return
+			}
+		}
+	})
 }
 
 func (b *Backend) startWatchdog() {
@@ -1289,6 +1337,17 @@ func (b *Backend) watchdogTick() {
 	b.wdFails = 0
 	b.mu.Lock()
 	bad := Str(b.state["selectedServerId"])
+	mode := Str(Path(b.settings(), "auto", "mode"))
+	b.mu.Unlock()
+	if mode == "" || mode == "selected" {
+		// «Мой сервер»: не ищем другой и не меняем выбор — просто переподключаемся к нему.
+		b.Log("Автоподключение: выбранный сервер не отвечает — переподключаюсь к нему, сервер не меняю.")
+		if err := b.Connect(); err != nil {
+			b.Log("Автоподключение: " + strings.SplitN(err.Error(), "\n", 2)[0])
+		}
+		return
+	}
+	b.mu.Lock()
 	b.autoBad[bad] = time.Now()
 	b.mu.Unlock()
 	b.Log("Автоподключение: сервер не отвечает, ищу другой из списка…")

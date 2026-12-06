@@ -17,7 +17,7 @@ type fixtures struct {
 		Input string
 		Res   result
 	}
-	Subs  map[string]struct {
+	Subs map[string]struct {
 		Input string
 		Res   result
 	}

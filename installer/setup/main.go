@@ -184,10 +184,15 @@ func goPayload() bool {
 	return true
 }
 
+// Заодно выключаем Zapret (winws и драйвер WinDivert держат файлы в zapret\bin); после запуска новой версии
+// программа включит его снова, если он был включён в настройках.
 func stopRunning(dir string) {
+	win.PowerShell(`schtasks /End /TN "UniConnect Service" 2>$null | Out-Null`)
 	win.PowerShell(`$d = ` + win.PSQuote(dir) + `
-Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($d, [StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force -ErrorAction SilentlyContinue`)
-	time.Sleep(1200 * time.Millisecond)
+Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($d, [StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force -ErrorAction SilentlyContinue
+Get-Process UniConnect, uniconnect-core, winws, winws2 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+sc.exe stop WinDivert 2>$null | Out-Null`)
+	time.Sleep(1500 * time.Millisecond)
 }
 
 func dirSizeKB(dir string) int64 {
@@ -259,12 +264,13 @@ if (Test-Path $st) {
 }
 netsh advfirewall firewall delete rule name=UniConnect-KillSwitch | Out-Null
 # Zapret: драйвер WinDivert, который запускал winws.exe
-Get-Process winws -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+Get-Process winws, winws2 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 sc.exe stop WinDivert 2>$null | Out-Null
 sc.exe delete WinDivert 2>$null | Out-Null
 # кэш и данные окна приложения (Electron)
 foreach ($n in 'uniconnect', 'UniConnect') { Remove-Item (Join-Path $env:APPDATA $n) -Recurse -Force -ErrorAction SilentlyContinue }
 schtasks /Delete /TN UniConnect /F 2>$null | Out-Null
+schtasks /Delete /TN "UniConnect Service" /F 2>$null | Out-Null
 Remove-Item (Join-Path ([Environment]::GetFolderPath('Programs')) 'UniConnect.lnk') -Force -ErrorAction SilentlyContinue
 Remove-Item (Join-Path ([Environment]::GetFolderPath('Desktop')) 'UniConnect.lnk') -Force -ErrorAction SilentlyContinue
 Remove-Item 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\UniConnect' -Recurse -Force -ErrorAction SilentlyContinue`)

@@ -26,7 +26,7 @@ func sha8(s string) string {
 	return hex.EncodeToString(h[:])[:8]
 }
 
-// Str — строка из значения (как String(v ?? '') в JS для простых типов).
+// Str — строка из значения (как String(v ?? ”) в JS для простых типов).
 func Str(v any) string {
 	switch x := v.(type) {
 	case nil:

@@ -28,6 +28,7 @@ type Server struct {
 	OnEvent    func(name string, payload any) // трей
 	OnIcons    func(changed bool)             // значок окна и трея поменялся
 	OnTitleBar func(M)                        // цвет заголовка окна
+	Service    bool                           // запущен как служба (без окна, до входа пользователя)
 
 	mu      sync.Mutex
 	clients map[chan []byte]bool
@@ -187,6 +188,10 @@ func (s *Server) Handler() http.Handler {
 		}
 		switch {
 		case r.Method == "GET" && r.URL.Path == "/ping":
+			if s.Service { // экземпляр без окна, запущенный при загрузке Windows: обычный запуск заберёт у него работу
+				s.send(w, 200, []byte("vpn-client-service"), "text/plain")
+				return
+			}
 			s.send(w, 200, []byte("vpn-client"), "text/plain")
 		case r.Method == "GET" && r.URL.Path == "/events":
 			if r.URL.Query().Get("t") != s.Token {

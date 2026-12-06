@@ -175,7 +175,7 @@ func buildSingboxNode(server M, tag string, warnings *[]string, detour string, u
 }
 
 func buildNativeNode(server M, tag string, warnings *[]string, dial M) *sbNode {
-	base := M{"tag": tag, "server": server["address"], "server_port": server["port"]}
+	base := M{"tag": tag, "server": bare(Str(server["address"])), "server_port": server["port"]}
 	if x := XrayOnly(server); x != "" {
 		*warnings = append(*warnings, fmt.Sprintf("«%s»: %s в sing-box не работает, нужен Xray.", Str(server["name"]), x))
 		return nil
@@ -190,7 +190,12 @@ func buildNativeNode(server M, tag string, warnings *[]string, dial M) *sbNode {
 		return out(Merge(M{"type": "vmess"}, base, M{"uuid": server["uuid"], "security": OrS(Str(server["security"]), "auto"), "alter_id": 0,
 			"tls": tlsFrom(server, st), "transport": transportFrom(st)}))
 	case "trojan":
-		tls := tlsFrom(server, st)
+		// Trojan всегда по TLS: в ссылке без security=tls поток «none» превращал бы его в открытый текст
+		tst := st
+		if st == nil || Str(st["security"]) == "none" || !Truthy(st["security"]) {
+			tst = Merge(M{}, st, M{"security": "tls"})
+		}
+		tls := tlsFrom(server, tst)
 		if tls == nil {
 			tls = M{"enabled": true, "server_name": server["address"]}
 		}
@@ -232,7 +237,14 @@ func buildNativeNode(server M, tag string, warnings *[]string, dial M) *sbNode {
 		if a := Str(server["alpn"]); a != "" {
 			alpn = ToL(strings.Split(a, ","))
 		}
-		return out(Merge(M{"type": "hysteria2"}, base, M{"password": server["password"], "obfs": obfs,
+		if Truthy(server["pinSha256"]) {
+			*warnings = append(*warnings, fmt.Sprintf("«%s»: pinSHA256 из ссылки не применяется (закрепление сертификата не поддерживается) — проверка сертификата идёт обычным способом.", Str(server["name"])))
+		}
+		var ports any
+		if sp := Arr(server["serverPorts"]); len(sp) > 0 {
+			ports = sp
+		}
+		return out(Merge(M{"type": "hysteria2"}, base, M{"server_ports": ports, "password": server["password"], "obfs": obfs,
 			"tls": M{"enabled": true, "server_name": OrS(Str(server["sni"]), Str(server["address"])), "insecure": insecure, "alpn": alpn}}))
 	case "tuic":
 		var insecure any
@@ -246,9 +258,13 @@ func buildNativeNode(server M, tag string, warnings *[]string, dial M) *sbNode {
 		return out(Merge(M{"type": "socks"}, base, M{"version": "5", "username": nilIfFalsy(server["username"]), "password": nilIfFalsy(server["password"])}))
 	case "wireguard":
 		addr := bare(Str(server["address"]))
+		peer := M{"address": addr, "port": server["port"], "public_key": server["publicKey"], "allowed_ips": L{"0.0.0.0/0", "::/0"},
+			"reserved": nilIfFalsy(server["reserved"]), "persistent_keepalive_interval": Or(server["keepalive"], 25)}
+		if Truthy(server["presharedKey"]) {
+			peer["pre_shared_key"] = server["presharedKey"]
+		}
 		obj := M{"type": "wireguard", "tag": tag, "address": server["localAddresses"], "private_key": server["privateKey"], "mtu": Or(server["mtu"], 1280),
-			"peers": L{M{"address": addr, "port": server["port"], "public_key": server["publicKey"], "allowed_ips": L{"0.0.0.0/0", "::/0"},
-				"reserved": nilIfFalsy(server["reserved"]), "persistent_keepalive_interval": 25}}}
+			"peers": L{peer}}
 		if !isIP(addr) {
 			obj["domain_resolver"] = "dns-local"
 		}
@@ -764,6 +780,10 @@ func GenerateSingboxConfig(in GenInput) (*GenResult, error) {
 			forcedE = append(forcedE, ip)
 		}
 	}
+	if s.LauncherDirect { // Epic Games, Steam и другие лаунчеры: загрузки идут напрямую, на скорости провайдера
+		rules = append(rules, Merge(procRegex(LauncherExes), M{"outbound": Tags["direct"]}))
+		forcedE = append(forcedE, LauncherDomains...)
+	}
 	forced := classify(forcedE)
 	rules = append(rules, domainRules(forced, M{"outbound": Tags["direct"]})...)
 	rules = append(rules, ipRules(forced, M{"outbound": Tags["direct"]})...)
@@ -790,6 +810,11 @@ func GenerateSingboxConfig(in GenInput) (*GenResult, error) {
 		return Truthy(r["ip_cidr"]) || Truthy(r["ip_is_private"]) || (len(rs) > 0 && strings.HasPrefix(rs[0], "geoip-"))
 	}
 	if s.Mode == "rules" {
+		// QUIC (UDP 443) без снифинга не показывает домен: YouTube, Google и сайты из списков уходили по IP, мимо правил —
+		// то через VPN, то напрямую. Отказ заставляет браузер сразу перейти на TCP/TLS, где домен виден и правила работают.
+		if s.BlockQuic && !Truthy(s.Sniffing["quic"]) {
+			rules = append(rules, M{"network": "udp", "port": L{443}, "action": "reject"})
+		}
 		for _, r := range bindingRules {
 			if !isIPBinding(Obj(r)) {
 				rules = append(rules, r)
@@ -883,6 +908,12 @@ func GenerateSingboxConfig(in GenInput) (*GenResult, error) {
 	for _, c := range directSetCls {
 		dnsRules = append(dnsRules, domainRules(c, M{"server": "dns-local"})...)
 	}
+	// «Напрямую» принудительно (лаунчеры, удалённый доступ): DNS местный, иначе CDN отдаёт узел рядом с сервером VPN,
+	// а не с вами, и загрузка идёт напрямую, но с далёкого узла — медленно
+	dnsRules = append(dnsRules, domainRules(forced, M{"server": "dns-local"})...)
+	if s.LauncherDirect {
+		dnsRules = append(dnsRules, Merge(procRegex(LauncherExes), M{"server": "dns-local"}))
+	}
 	if Truthy(profile["fakeDns"]) {
 		warnings = append(warnings, "FakeDNS в sing-box пока не поддерживается, он отключён. Для FakeDNS выберите ядро Xray.")
 	}
@@ -898,6 +929,7 @@ func GenerateSingboxConfig(in GenInput) (*GenResult, error) {
 		level = "warn"
 	}
 	// защита от утечек: выбранные программы, наборы и сайты при выключенном VPN блокируются, а не идут напрямую
+	guardApps := false
 	if g := in.Guard; g != nil && (in.MainOff || in.RouteSwitch) {
 		to, dnsTo := M{"action": "reject"}, M{"action": "predefined", "rcode": "REFUSED"}
 		if in.RouteSwitch {
@@ -906,6 +938,7 @@ func GenerateSingboxConfig(in GenInput) (*GenResult, error) {
 		gc := classify(StrList(g["entries"]))
 		var guard L
 		if apps := StrList(g["apps"]); len(apps) > 0 {
+			guardApps = true
 			guard = append(guard, Merge(procRegex(apps), to))
 		}
 		guard = append(append(guard, domainRules(gc, to)...), ipRules(gc, to)...)
@@ -917,7 +950,9 @@ func GenerateSingboxConfig(in GenInput) (*GenResult, error) {
 	if len(ruleSetDefs) > 0 {
 		route["rule_set"] = ruleSetDefs
 	}
-	if s.API != nil {
+	// find_process нужен и для правил по процессам (в том числе для защиты от утечек):
+	// без него sing-box не может сопоставить программу и правило молча не работает.
+	if s.API != nil || guardApps || s.LauncherDirect {
 		route["find_process"] = true
 	}
 	ob := make(L, len(outbounds))

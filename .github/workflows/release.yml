@@ -1,7 +1,7 @@
 # Установщик Windows (версия на Go) с ядром UniConnect Core внутри. Запуск вручную: Actions → release → Run workflow.
 # Релизы выпускаются из проверенной на Windows сборки, поэтому тег сам по себе ничего не пересобирает и не заменяет.
 # Поле tag — приложить собранный установщик и SHA256SUMS к существующему релизу (файлы с теми же именами заменятся).
-# macOS, Linux и Android пока остаются на версии 1.0 (packaging/, android.yml).
+# Windows (x64, ARM64), Linux и macOS (x64, ARM64) собираются из одного кода (desktop/build-all.sh). Android — отдельно (android.yml).
 name: release
 on:
   workflow_dispatch:
@@ -17,7 +17,7 @@ on:
 permissions:
   contents: write
 jobs:
-  windows:
+  build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -40,27 +40,23 @@ jobs:
           (cd app && node --test)
           node desktop/logic/testdata/gen-fixtures.mjs > desktop/logic/testdata/fixtures.json
           (cd desktop && go test ./...)
-      - name: Zapret bundle (Flowseal/zapret-discord-youtube)
-        env:
-          GH_TOKEN: ${{ github.token }}
+      # Zapret 2 (winws2 + WinDivert, сборка v1.0.8) лежит в репозитории, в zapret/: заменять её свежей загрузкой нельзя —
+      # прежний шаг с Flowseal затирал её старой версией (winws). Обновлять сборку — отдельным коммитом.
+      - name: Build all platforms
         run: |
-          url=$(gh api repos/Flowseal/zapret-discord-youtube/releases/latest --jq '[.assets[] | select(.name | endswith(".zip"))][0].browser_download_url')
-          curl -fsSL "$url" -o /tmp/zapret.zip
-          mkdir -p /tmp/zapret && unzip -q /tmp/zapret.zip -d /tmp/zapret
-          src=$(dirname "$(find /tmp/zapret -path '*/bin/winws.exe' | head -1)")/..
-          cp -r "$src"/. zapret/
-      - name: Build installer
-        run: |
-          cd installer && CORE_SRC="$GITHUB_WORKSPACE/core-src" bash build-go.sh
-          cd ../dist && sha256sum uniconnect-windows-setup.exe > SHA256SUMS && cat SHA256SUMS
+          sudo apt-get update -qq && sudo apt-get install -y -qq zip python3
+          cd desktop && CORE_SRC="$GITHUB_WORKSPACE/core-src" bash build-all.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: windows
-          path: |
-            dist/uniconnect-windows-setup.exe
-            dist/SHA256SUMS
+          name: release
+          path: desktop/dist/release/*
       - name: Attach to release
         if: inputs.tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ inputs.tag }}" dist/uniconnect-windows-setup.exe dist/SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
+        run: |
+          cd desktop/dist/release
+          # x64-установщик первым: старые версии программы берут первый подходящий файл
+          gh release upload "${{ inputs.tag }}" uniconnect-windows-setup.exe --clobber --repo "$GITHUB_REPOSITORY"
+          gh release upload "${{ inputs.tag }}" uniconnect-windows-arm64-setup.exe UniConnect-*.zip UniConnect-*.tar.gz SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
+

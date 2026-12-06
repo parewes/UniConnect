@@ -66,7 +66,7 @@ func xrayStream(ssAny any) M {
 		"sni": OrS(Str(tls["serverName"]), Str(rl["serverName"])), "fp": OrS(Str(tls["fingerprint"]), Str(rl["fingerprint"])),
 		"alpn": csv(tls["alpn"]), "allowInsecure": Truthy(tls["allowInsecure"]),
 		"reality": M{"pbk": OrS(Str(rl["publicKey"]), Str(rl["password"])), "sid": Str(rl["shortId"]), "spx": Str(rl["spiderX"])},
-		"path": Str(pick["path"]), "host": host, "mode": Str(x["mode"]),
+		"path":    Str(pick["path"]), "host": host, "mode": Str(x["mode"]),
 		"serviceName": PS(ss, "grpcSettings", "serviceName"), "authority": PS(ss, "grpcSettings", "authority"),
 	}
 	if net == "xhttp" && Truthy(x["extra"]) {
@@ -201,7 +201,7 @@ func sbStream(o M) M {
 	return M{"network": net, "security": sec, "sni": Str(tls["server_name"]), "fp": PS(tls, "utls", "fingerprint"),
 		"alpn": csv(tls["alpn"]), "allowInsecure": Truthy(tls["insecure"]),
 		"reality": M{"pbk": PS(tls, "reality", "public_key"), "sid": PS(tls, "reality", "short_id"), "spx": ""},
-		"path": Str(t["path"]), "host": host, "mode": "", "serviceName": Str(t["service_name"])}
+		"path":    Str(t["path"]), "host": host, "mode": "", "serviceName": Str(t["service_name"])}
 }
 
 func sbServer(o M) M {

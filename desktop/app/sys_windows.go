@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 	"unicode/utf16"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
@@ -119,6 +120,32 @@ func setAutostart(on bool, exe string) error {
 	return nil
 }
 
+const bootTask = "UniConnect Service"
+
+func isBootStart() bool {
+	_, err := runHidden("schtasks", "/Query", "/TN", bootTask)
+	return err == nil
+}
+
+// setBootStart — VPN поднимается при загрузке Windows, ещё до входа пользователя: задача планировщика ONSTART от имени
+// SYSTEM запускает программу без окна (--service). Когда пользователь войдёт и откроет UniConnect, окно и трей
+// берёт на себя обычный экземпляр (служба передаёт ему работу и подключение поднимается заново, без утечек).
+func setBootStart(on bool, exe, data, rt string) error {
+	if !on {
+		out, err := runHidden("schtasks", "/Delete", "/TN", bootTask, "/F")
+		if err != nil && isBootStart() {
+			return fmt.Errorf("Не удалось убрать запуск до входа в систему: %s", strings.SplitN(out, "\n", 2)[0])
+		}
+		return nil
+	}
+	tr := fmt.Sprintf(`"%s" --service --data "%s" --runtime "%s"`, exe, data, rt)
+	out, err := runHidden("schtasks", "/Create", "/TN", bootTask, "/TR", tr, "/SC", "ONSTART", "/RU", "SYSTEM", "/RL", "HIGHEST", "/F")
+	if err != nil {
+		return fmt.Errorf("Не удалось создать задачу запуска при загрузке (нужны права администратора): %s", strings.SplitN(out, "\n", 2)[0])
+	}
+	return nil
+}
+
 // runningProcesses — имена запущенных программ.
 func runningProcesses() []string {
 	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
@@ -132,6 +159,23 @@ func runningProcesses() []string {
 		out = append(out, windows.UTF16ToString(e.ExeFile[:]))
 	}
 	return out
+}
+
+var shQueryNotify = windows.NewLazySystemDLL("shell32.dll").NewProc("SHQueryUserNotificationState")
+
+// fullscreenBusy — Windows сообщает, что на переднем плане полноэкранное приложение Direct3D (игра) или идёт презентация.
+// QUNS_BUSY (2) — полноэкранное окно, QUNS_RUNNING_D3D_FULL_SCREEN (3), QUNS_PRESENTATION_MODE (4).
+// Обычное окно с играми «без рамки» тоже считается полноэкранным. Видео в браузере на весь экран — тоже, и это нормально:
+// окно UniConnect им не нужно.
+func fullscreenBusy() bool {
+	if shQueryNotify.Find() != nil {
+		return false
+	}
+	var state uint32
+	if hr, _, _ := shQueryNotify.Call(uintptr(unsafe.Pointer(&state))); hr != 0 {
+		return false
+	}
+	return state == 3 // только эксклюзивный полноэкранный Direct3D: «занято» (2) бывает и от видео, и от F11 в браузере
 }
 
 func openPath(p string) { c := exec.Command("explorer.exe", p); hideWindow(c); _ = c.Start() }

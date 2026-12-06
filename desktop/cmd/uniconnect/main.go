@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -24,7 +25,16 @@ import (
 //go:embed all:web
 var webFS embed.FS
 
-const port = 17890
+// port — порт окна и веб-панели на 127.0.0.1; UNICONNECT_PORT нужен только для проверки второй копии рядом с рабочей.
+var port = func() int {
+	if v, err := strconv.Atoi(os.Getenv("UNICONNECT_PORT")); err == nil && v > 1024 && v < 65536 {
+		return v
+	}
+	return 17890
+}()
+
+// serviceMode — программа запущена службой при загрузке системы (--service): интерфейса нет, только VPN.
+var serviceMode bool
 
 var (
 	backend *app.Backend
@@ -97,9 +107,17 @@ func logLine(s string) {
 func main() {
 	debug.SetMemoryLimit(96 << 20) // мягкий предел памяти: сборщик мусора работает чаще, чем раздувается процесс
 	minimized := false
-	for _, a := range os.Args[1:] {
-		if a == "--minimized" || a == "--hidden" || a == "--no-window" {
+	args := os.Args[1:]
+	for i, a := range args {
+		switch a {
+		case "--minimized", "--hidden", "--no-window":
 			minimized = true
+		case "--service": // запуск при загрузке Windows, до входа пользователя: без окна и трея
+			serviceMode, minimized = true, true
+		case "--data", "--runtime": // службе работает под SYSTEM: папки пользователя ей передают явно
+			if i+1 < len(args) {
+				os.Setenv(map[string]string{"--data": "VPN_DATA_DIR", "--runtime": "VPN_RUNTIME_DIR"}[a], args[i+1])
+			}
 		}
 	}
 	if alreadyRunning() || elevate() {
@@ -127,7 +145,7 @@ func main() {
 	tok := make([]byte, 16)
 	_, _ = rand.Read(tok)
 	web, _ := fs.Sub(webFS, "web")
-	server = &app.Server{Token: hex.EncodeToString(tok), Web: web, Port: port}
+	server = &app.Server{Token: hex.EncodeToString(tok), Web: web, Port: port, Service: serviceMode}
 	app.QuitApp = quit
 	backend = app.New(data, rt, root, func(name string, payload any) {
 		if name == "log" {
@@ -148,8 +166,21 @@ func main() {
 	mux := http.NewServeMux()
 	mux.Handle("/", server.Handler())
 	mux.HandleFunc("/show", func(w http.ResponseWriter, r *http.Request) { showWindow(); w.WriteHeader(204) })
+	// обычный запуск после входа в систему забирает работу у службы: она отключается и освобождает порт
+	mux.HandleFunc("/handoff", func(w http.ResponseWriter, r *http.Request) {
+		if !serviceMode || r.Method != http.MethodPost {
+			w.WriteHeader(404)
+			return
+		}
+		w.WriteHeader(204)
+		go func() { time.Sleep(300 * time.Millisecond); quit() }()
+	})
 	go func() { _ = http.Serve(ln, mux) }()
 	go backend.AutoStart()
+	if serviceMode {
+		logLine("Режим службы: VPN запущен при загрузке системы, окна нет. Откройте UniConnect, чтобы управлять им.")
+		select {} // работаем, пока не придёт /handoff или система не выключится
+	}
 	runUI(fmt.Sprintf("http://127.0.0.1:%d/", port), data, minimized)
 }
 
@@ -164,7 +195,31 @@ func alreadyRunning() bool {
 	if err != nil {
 		return false
 	}
+	pingBody, _ := io.ReadAll(io.LimitReader(res.Body, 64))
 	res.Body.Close()
+	if serviceMode { // служба уже запущена или работает обычный экземпляр: второй не нужен
+		return true
+	}
+	if strings.Contains(string(pingBody), "service") {
+		// на экране работает не окно, а служба запуска при загрузке: просим её отдать порт и запускаемся как обычно.
+		// Если права администратора ещё не получены — сначала запросим их (перезапуск сам придёт сюда снова)
+		if elevate() {
+			return true
+		}
+		if r, err := c.Post(fmt.Sprintf("http://127.0.0.1:%d/handoff", port), "text/plain", nil); err == nil {
+			r.Body.Close()
+		}
+		for i := 0; i < 80; i++ { // до 20 секунд, пока служба отключит VPN и освободит порт
+			time.Sleep(250 * time.Millisecond)
+			if r, err := c.Get(fmt.Sprintf("http://127.0.0.1:%d/ping", port)); err != nil {
+				return false
+			} else {
+				r.Body.Close()
+			}
+		}
+		fatal("Служба UniConnect не освободила порт. Перезагрузите компьютер или завершите UniConnect.exe в диспетчере задач.")
+		return true
+	}
 	if r, err := c.Post(fmt.Sprintf("http://127.0.0.1:%d/show", port), "text/plain", nil); err == nil {
 		r.Body.Close()
 		if r.StatusCode == 204 {

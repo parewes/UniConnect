@@ -20,7 +20,7 @@ import (
 //   - результат запоминается для сети (Wi-Fi / шлюз): в знакомой сети подбора нет вообще.
 
 // Контроль: сайты, которые открываются везде. Если не открываются и они — дело не в блокировке.
-var zControl = []zTarget{{"microsoft.com", "https://www.microsoft.com"}, {"ya.ru", "https://ya.ru"}}
+var zControl = []zTarget{{name: "microsoft.com", url: "https://www.microsoft.com"}, {name: "ya.ru", url: "https://ya.ru"}}
 
 const (
 	zProbeTimeout = 2500 * time.Millisecond
@@ -59,33 +59,44 @@ func (z *Zapret) autoStrategy(cfg M) string {
 }
 
 // Что проверять: адреса выбранных приложений (у готовых — свои, у своих — первые домены).
+// Каждой цели ставим категорию: голос/сайт Discord и видео YouTube проверяются отдельно,
+// чтобы стратегия, которая «открывает всё подряд», не проигрывала той, что реально чинит голос.
 func zAppTargets(cfg M) []zTarget {
 	var out []zTarget
 	seen := map[string]bool{}
-	add := func(u string) {
-		if !seen[u] && len(out) < 12 {
+	add := func(u, cat string) {
+		if !seen[u] && len(out) < 16 {
 			seen[u] = true
-			out = append(out, zTarget{hostOf(u), u})
+			out = append(out, zTarget{name: hostOf(u), url: u, cat: cat})
 		}
 	}
 	for _, a := range zActiveApps(cfg, zBundleLists{}) {
+		cat := a.key
+		if cat != "discord" && cat != "youtube" {
+			cat = ""
+		}
 		if len(a.probes) > 0 {
 			for _, u := range a.probes {
-				add(u)
+				if cat == "" {
+					cat = zCatOf(u)
+				}
+				add(u, cat)
 			}
 			continue
 		}
 		n := 0
 		for _, d := range a.domains {
 			if n < 2 && !strings.HasPrefix(d, "^") && strings.Contains(d, ".") {
-				add("https://" + d)
+				u := "https://" + d
+				add(u, OrS(cat, zCatOf(u)))
 				n++
 			}
 		}
 	}
 	for i, d := range StrList(cfg["domains"]) {
 		if i < 2 && !strings.HasPrefix(d, "^") {
-			add("https://" + d)
+			u := "https://" + d
+			add(u, zCatOf(u))
 		}
 	}
 	return out
@@ -100,24 +111,72 @@ func zAppsSig(cfg M) string {
 	return strings.Join(keys, ",")
 }
 
-// probeFast — все адреса сразу; сколько открылось.
-func probeFast(targets []zTarget) int {
-	var ok int
+// zStat — результат проверки: сколько адресов открылось и как дела по категориям.
+type zStat struct {
+	ok, total int
+	cats      map[string][2]int // категория → {открылось, всего}
+}
+
+func (s zStat) all() bool { return s.total > 0 && s.ok == s.total }
+
+// pct — взвешенное покрытие, 0…100. Голос Discord важнее (вес 3), видео YouTube — 2,
+// остальные адреса — 1: стратегия, которая чинит голос, не должна проигрывать «пусть открылось побольше».
+func (s zStat) pct() float64 {
+	var sum, wsum float64
+	for cat, c := range s.cats {
+		if c[1] == 0 {
+			continue
+		}
+		w := 1.0
+		switch cat {
+		case "discord":
+			w = 3
+		case "youtube":
+			w = 2
+		}
+		sum += w * float64(c[0]) / float64(c[1])
+		wsum += w
+	}
+	if wsum == 0 {
+		return 0
+	}
+	return sum / wsum * 100
+}
+
+// better — сравнение результатов: сначала «сколько открылось», при равенстве — категорийное покрытие.
+func (s zStat) better(o zStat) bool {
+	if s.ok != o.ok {
+		return s.ok > o.ok
+	}
+	return s.pct() > o.pct()
+}
+
+// probeFast — все адреса сразу; считает общий результат и результат по категориям.
+func probeFast(targets []zTarget) zStat {
+	st := zStat{total: len(targets), cats: map[string][2]int{}}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	for _, t := range targets {
+		cat := t.cat
 		wg.Add(1)
-		go func(u string) {
+		go func(u, c string) {
 			defer wg.Done()
-			if zProbe(u, zProbeTimeout) {
-				mu.Lock()
-				ok++
-				mu.Unlock()
+			ok := zProbe(u, zProbeTimeout)
+			mu.Lock()
+			if ok {
+				st.ok++
 			}
-		}(t.url)
+			cc := st.cats[c]
+			cc[1]++
+			if ok {
+				cc[0]++
+			}
+			st.cats[c] = cc
+			mu.Unlock()
+		}(t.url, cat)
 	}
 	wg.Wait()
-	return ok
+	return st
 }
 
 // Порядок проверки: подобранная для сети, текущая, самые удачные раньше, потом остальные по порядку сборки.
@@ -192,18 +251,18 @@ func (z *Zapret) quickPick(full bool) (M, error) {
 	t0 := time.Now()
 	var results L
 	defer func() { z.set(M{"testing": nil}) }()
-	baseline := -1
+	baseline := zStat{}
 	wasRunning := z.running()
 	// 1) уже работающая стратегия: если всё открывается — ничего не перезапускаем
 	if wasRunning && !full {
 		cur := Str(z.Status()["strategy"])
 		progress(M{"i": 0, "name": OrS(cur, "текущая"), "phase": "current"})
-		score := probeFast(targets)
-		results = append(results, M{"id": cur, "score": score})
-		if score == total && cur != "" {
+		st := probeFast(targets)
+		results = append(results, zResult(cur, st))
+		if st.all() && cur != "" {
 			z.remember(netKey, netLabel, cur, zAppsSig(cfg))
-			z.b.Log(fmt.Sprintf("Zapret: стратегия «%s» подходит для выбранных приложений (%d из %d, %.1f с).", cur, score, total, time.Since(t0).Seconds()))
-			return M{"best": M{"id": cur, "score": score}, "baseline": baseline, "total": total, "results": results}, nil
+			z.b.Log(fmt.Sprintf("Zapret: стратегия «%s» подходит для выбранных приложений (%d из %d, голос/видео %s, %.1f с).", cur, st.ok, st.total, zCatText(st), time.Since(t0).Seconds()))
+			return M{"best": zBest(cur, st), "baseline": baseline.ok, "total": total, "results": results}, nil
 		}
 	}
 	// 2) открывается ли без Zapret вообще и есть ли интернет: иначе перебирать стратегии бессмысленно
@@ -212,7 +271,7 @@ func (z *Zapret) quickPick(full bool) (M, error) {
 		z.Stop(true)
 	}
 	progress(M{"i": 0, "name": "без Zapret", "phase": "baseline"})
-	var control int
+	var control zStat
 	var cw sync.WaitGroup
 	cw.Add(1)
 	go func() { defer cw.Done(); control = probeFast(zControl) }()
@@ -223,19 +282,20 @@ func (z *Zapret) quickPick(full bool) (M, error) {
 			_ = z.Start("", nil)
 		}
 	}
-	if baseline == total {
+	if baseline.all() {
 		restore()
 		cur := OrS(Str(z.Status()["strategy"]), z.autoStrategy(cfg))
 		z.remember(netKey, netLabel, cur, zAppsSig(cfg))
 		z.b.Log(fmt.Sprintf("Zapret: в сети «%s» выбранные приложения открываются и без него — подбор не нужен.", netLabel))
-		return M{"skipped": true, "baseline": baseline, "total": total, "results": results}, nil
+		return M{"skipped": true, "baseline": baseline.ok, "total": total, "results": results}, nil
 	}
-	if control == 0 && baseline == 0 {
+	if control.ok == 0 && baseline.ok == 0 {
 		restore()
 		return nil, errors.New("нет связи с интернетом (не открываются даже проверочные сайты) — подбор отложен")
 	}
 	// 3) стратегии по очереди, до первой, при которой открывается всё
 	var best M
+	var bestSt zStat
 	cancelled := false
 	for i, id := range cands {
 		z.mu.Lock()
@@ -253,18 +313,18 @@ func (z *Zapret) quickPick(full bool) (M, error) {
 			continue
 		}
 		time.Sleep(zStartWait)
-		score := probeFast(targets)
-		results = append(results, M{"id": id, "score": score})
-		progress(M{"i": i + 1, "name": id, "score": score, "phase": "test"})
-		if best == nil || score > Int(best["score"]) {
-			best = M{"id": id, "score": score}
+		st := probeFast(targets)
+		results = append(results, zResult(id, st))
+		progress(M{"i": i + 1, "name": id, "score": st.ok, "total": total, "pct": st.pct(), "phase": "test"})
+		if best == nil || st.better(bestSt) {
+			best, bestSt = zBest(id, st), st
 		}
-		if score == total {
+		if st.all() {
 			break
 		}
 	}
-	out := M{"best": best, "baseline": baseline, "total": total, "results": results, "cancelled": cancelled, "seconds": time.Since(t0).Seconds()}
-	if best == nil || Int(best["score"]) <= 0 {
+	out := M{"best": best, "baseline": baseline.ok, "total": total, "results": results, "cancelled": cancelled, "seconds": time.Since(t0).Seconds()}
+	if best == nil || bestSt.ok <= 0 {
 		if !cancelled {
 			z.b.Log("Zapret: ни одна стратегия не открыла выбранные приложения. Возможно, их блокируют по адресам — попробуйте «Список адресов».")
 		}
@@ -280,8 +340,32 @@ func (z *Zapret) quickPick(full bool) (M, error) {
 		_ = z.Start(id, nil)
 	}
 	z.remember(netKey, netLabel, id, zAppsSig(cfg))
-	z.b.Log(fmt.Sprintf("Zapret: подобрана стратегия «%s» для %s — открывается %d из %d (%.1f с).", id, netLabel, Int(best["score"]), total, time.Since(t0).Seconds()))
+	z.b.Log(fmt.Sprintf("Zapret: подобрана стратегия «%s» для %s — открывается %d из %d (голос/видео %s, %.1f с).", id, netLabel, bestSt.ok, total, zCatText(bestSt), time.Since(t0).Seconds()))
 	return out, nil
+}
+
+// zBest / zResult — единый формат результата подбора для интерфейса и журнала.
+func zBest(id string, st zStat) M {
+	return M{"id": id, "score": st.ok, "total": st.total, "pct": st.pct()}
+}
+
+func zResult(id string, st zStat) M {
+	return M{"id": id, "score": st.ok, "total": st.total, "pct": st.pct()}
+}
+
+// zCatText — «Discord 2/3, YouTube 1/2» для журнала.
+func zCatText(st zStat) string {
+	names := map[string]string{"discord": "Discord", "youtube": "YouTube"}
+	var parts []string
+	for _, cat := range []string{"discord", "youtube"} {
+		if c, ok := st.cats[cat]; ok && c[1] > 0 {
+			parts = append(parts, fmt.Sprintf("%s %d/%d", names[cat], c[0], c[1]))
+		}
+	}
+	if len(parts) == 0 {
+		return "нет категорий"
+	}
+	return strings.Join(parts, ", ")
 }
 
 // autoPickSoon — подбор в фоне чуть позже (после смены приложений или сети), если включён режим «Авто».

@@ -81,7 +81,7 @@ export const DEFAULT_SETTINGS = {
   webPanel: 'zashboard', // веб-панель в браузере: zashboard | metacubexd | yacd
   trayOnClose: true, // крестик прячет в трей
   trayOnMinimize: false, // кнопка «свернуть» тоже прячет в трей, а не на панель задач
-  auto: { mode: 'selected', ids: [], failover: true }, // автоподключение: какой сервер брать и из каких
+  auto: { mode: 'selected', ids: [], failover: false }, // автоподключение: какой сервер брать и из каких
   warp: { on: false, mode: 'chain' }, // кнопка WARP: chain — поверх выбранного сервера, solo — только WARP
   ping: { ...DEFAULT_PING },
   theme: { preset: 'dark', accent: null, radius: 14, fontScale: 1, density: 'comfortable', motion: true },
@@ -92,7 +92,7 @@ export function normalizeAuto(a = {}) {
   return {
     mode: ['selected', 'fastest', 'order'].includes(a?.mode) ? a.mode : 'selected',
     ids: [...new Set((Array.isArray(a?.ids) ? a.ids : []).filter((x) => typeof x === 'string'))].slice(0, 200),
-    failover: a?.failover !== false,
+    failover: a?.failover === true,
   };
 }
 export function normalizeWarp(w = {}) { return { on: !!w?.on, mode: w?.mode === 'solo' ? 'solo' : 'chain' }; }

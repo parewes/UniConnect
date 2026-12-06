@@ -276,10 +276,19 @@ func zTokenize(str string) []string {
 }
 
 var reStart = regexp.MustCompile(`(?i)^\s*start\b`)
-var reWinws = regexp.MustCompile(`(?i)winws\.exe"?\s+(.*)$`)
+var reWinws = regexp.MustCompile(`(?i)winws2?\.exe"?\s+(.*)$`)
 
 func zParseBat(text string) ([]string, error) {
-	for _, line := range strings.Split(zJoinCont(text), "\n") {
+	// в сборках 2.x между строками запуска бывают пустые строки: без них ^-переносы
+	// склеиваются в одну команду, и аргументы не теряются
+	t := strings.ReplaceAll(text, "\r", "")
+	var lines []string
+	for _, l := range strings.Split(t, "\n") {
+		if strings.TrimSpace(l) != "" {
+			lines = append(lines, l)
+		}
+	}
+	for _, line := range strings.Split(zJoinCont(strings.Join(lines, "\n")), "\n") {
 		if !reStart.MatchString(line) {
 			continue
 		}
@@ -287,7 +296,7 @@ func zParseBat(text string) ([]string, error) {
 			return zTokenize(m[1]), nil
 		}
 	}
-	return nil, errors.New("В .bat не найдена строка запуска winws.exe")
+	return nil, errors.New("В .bat не найдена строка запуска winws.exe/winws2.exe")
 }
 
 var reVar = regexp.MustCompile(`%([A-Za-z_~0-9]+)%`)
@@ -391,16 +400,53 @@ func zBuildPlan(bundleDir, listsDir string, cfg M, strategyID string) (*zPlan, e
 	}
 	tcp, udp, anyR := zGameRanges(cfg)
 	sep := string(filepath.Separator)
-	args, err := zExpand(toks, map[string]string{"BIN": bin + sep, "LISTS": listsDir + sep, "~dp0": bundleDir + sep, "GameFilterTCP": tcp, "GameFilterUDP": udp, "GameFilter": anyR})
+	// сборки 2.x используют winws2 и дополнительные параметры YouTube WS из service.bat;
+	// подставляем их значениями по умолчанию (ws-disorder), чтобы не запускать service.bat
+	const wsOptsMark, wsProfMark = "\x00youtube-ws-options\x00", "\x00youtube-ws-profile\x00"
+	wsOpts, wsProf := zYoutubeWS(bundleDir)
+	vars := map[string]string{
+		"BIN": bin + sep, "LISTS": listsDir + sep, "LUA": filepath.Join(bundleDir, "lua") + sep,
+		"~dp0": bundleDir + sep, "GameFilterTCP": tcp, "GameFilterUDP": udp, "GameFilter": anyR,
+		"YoutubeWSOptions": wsOptsMark, "YoutubeWSProfile": wsProfMark,
+	}
+	tokens, err := zExpand(toks, vars)
 	if err != nil {
 		return nil, err
 	}
-	return &zPlan{exe: filepath.Join(bin, "winws.exe"), args: args, cwd: bin}, nil
+	var args []string
+	for _, a := range tokens {
+		switch a {
+		case wsOptsMark:
+			args = append(args, zTokenize(wsOpts)...)
+		case wsProfMark:
+			args = append(args, zTokenize(wsProf)...)
+		default:
+			if a != "" {
+				args = append(args, a)
+			}
+		}
+	}
+	exe := filepath.Join(bin, "winws.exe")
+	if exists(filepath.Join(bin, "winws2.exe")) {
+		exe = filepath.Join(bin, "winws2.exe")
+	}
+	return &zPlan{exe: exe, args: args, cwd: bin}, nil
+}
+
+// zYoutubeWS — параметры YouTube WS по умолчанию из service.bat (режим ws-disorder).
+func zYoutubeWS(bundleDir string) (opts, profile string) {
+	lua := filepath.Join(bundleDir, "lua")
+	opts = fmt.Sprintf(`--wf-tcp-empty=1 --ipcache-hostname=1 --lua-init=@"%s" --lua-init=@"%s"`,
+		filepath.Join(lua, "wssize-compensate.lua"), filepath.Join(lua, "wssize-retry.lua"))
+	profile = `--name=GooglevideoWS --filter-tcp=443 --hostlist-domains=googlevideo.com --payload=all --in-range=-s1 --lua-desync=wssize_first_retry --lua-desync=wssize_compensate --in-range=x --lua-desync=wssize:wsize=1:scale=1 --payload=tls_client_hello --lua-desync=multidisorder:pos=1,midsld-1:ip_id=zero --new`
+	return
 }
 
 // ---------- сборка и списки ----------
 
-func zIsBundle(dir string) bool { return exists(filepath.Join(dir, "bin", "winws.exe")) }
+func zIsBundle(dir string) bool {
+	return exists(filepath.Join(dir, "bin", "winws.exe")) || exists(filepath.Join(dir, "bin", "winws2.exe"))
+}
 
 func zFindBundle(dir string) string {
 	if dir == "" {
@@ -590,7 +636,23 @@ func zWriteLists(outDir string, cfg M, apps []zApp, bl zBundleLists) (domains, g
 
 // ---------- проверка доступности (подбор стратегии) ----------
 
-type zTarget struct{ name, url string }
+type zTarget struct {
+	name, url string
+	cat       string // "discord", "youtube" или "" — для умного подбора по категориям
+}
+
+// zCatOf — категория адреса по имени хоста: голос/сайт Discord или видео YouTube.
+func zCatOf(u string) string {
+	h := strings.ToLower(hostOf(u))
+	switch {
+	case strings.Contains(h, "discord") || h == "dis.gd":
+		return "discord"
+	case strings.Contains(h, "youtube") || strings.Contains(h, "youtu.be") || strings.Contains(h, "ytimg") ||
+		strings.Contains(h, "googlevideo") || strings.Contains(h, "ggpht"):
+		return "youtube"
+	}
+	return ""
+}
 
 func zLoadTargets(dir string) []zTarget {
 	var out []zTarget
@@ -598,7 +660,7 @@ func zLoadTargets(dir string) []zTarget {
 	re := regexp.MustCompile(`^\s*(\w+)\s*=\s*"(https://[^"]+)"`)
 	for _, l := range strings.Split(strings.ReplaceAll(string(b), "\r", ""), "\n") {
 		if m := re.FindStringSubmatch(l); m != nil {
-			out = append(out, zTarget{m[1], m[2]})
+			out = append(out, zTarget{name: m[1], url: m[2], cat: zCatOf(m[2])})
 		}
 	}
 	if len(out) > 16 {
@@ -608,7 +670,7 @@ func zLoadTargets(dir string) []zTarget {
 		return out
 	}
 	for _, u := range []string{"https://discord.com", "https://gateway.discord.gg", "https://cdn.discordapp.com", "https://www.youtube.com", "https://i.ytimg.com", "https://redirector.googlevideo.com"} {
-		out = append(out, zTarget{hostOf(u), u})
+		out = append(out, zTarget{name: hostOf(u), url: u, cat: zCatOf(u)})
 	}
 	return out
 }
@@ -785,12 +847,15 @@ func (z *Zapret) DirectSet() (exes, domains, ips []string) {
 }
 
 func (z *Zapret) killStray() {
-	for _, n := range runningProcesses() {
-		if strings.EqualFold(n, "winws.exe") {
-			_, _ = runQuiet("taskkill", "/IM", "winws.exe", "/F")
-			z.b.Log("Zapret: закрыт ранее запущенный winws.exe (два экземпляра конфликтуют).")
-			time.Sleep(400 * time.Millisecond)
-			return
+	procs := runningProcesses()
+	for _, n := range []string{"winws.exe", "winws2.exe"} {
+		for _, p := range procs {
+			if strings.EqualFold(p, n) {
+				_, _ = runQuiet("taskkill", "/IM", n, "/F")
+				z.b.Log("Zapret: закрыт ранее запущенный " + n + " (два экземпляра конфликтуют).")
+				time.Sleep(400 * time.Millisecond)
+				break
+			}
 		}
 	}
 }
@@ -817,7 +882,7 @@ func (z *Zapret) start(strategy string, override M) error {
 	}
 	dir := z.resolveBundle()
 	if dir == "" {
-		return errors.New("Не найдена папка zapret (в ней должен быть bin\\winws.exe). Нажмите «Скачать сборку» на вкладке Zapret или укажите путь в её настройках.")
+		return errors.New("Не найдена папка zapret (в ней должен быть bin\\winws.exe или bin\\winws2.exe). Нажмите «Скачать сборку» на вкладке Zapret или укажите путь в её настройках.")
 	}
 	cfg := Merge(z.cfg(), override)
 	list := objs(zStrategies(dir))
@@ -841,7 +906,7 @@ func (z *Zapret) start(strategy string, override M) error {
 		return err
 	}
 	if !exists(plan.exe) {
-		return errors.New("Нет файла bin\\winws.exe. Антивирус мог его удалить: добавьте папку zapret в исключения и распакуйте сборку заново.")
+		return errors.New("Нет файла bin\\winws.exe или bin\\winws2.exe. Антивирус мог его удалить: добавьте папку zapret в исключения и распакуйте сборку заново.")
 	}
 	cmd := exec.Command(plan.exe, plan.args...)
 	cmd.Dir = plan.cwd
@@ -853,7 +918,7 @@ func (z *Zapret) start(strategy string, override M) error {
 	z.stop_ = false
 	z.mu.Unlock()
 	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("winws.exe не найден или заблокирован антивирусом: %v", err)
+		return fmt.Errorf("%s не найден или заблокирован антивирусом: %v", filepath.Base(plan.exe), err)
 	}
 	done := make(chan struct{})
 	z.mu.Lock()
@@ -881,7 +946,7 @@ func (z *Zapret) start(strategy string, override M) error {
 		}
 		code := cmd.ProcessState.ExitCode()
 		tail := strings.Join(StrList(z.Tail(4)), "\n")
-		msg := fmt.Sprintf("winws.exe неожиданно остановился (код %d).", code)
+		msg := fmt.Sprintf("%s неожиданно остановился (код %d).", filepath.Base(plan.exe), code)
 		if tail != "" {
 			msg += "\n" + tail
 		}
@@ -894,7 +959,7 @@ func (z *Zapret) start(strategy string, override M) error {
 	select {
 	case <-done:
 		tail := strings.Join(StrList(z.Tail(6)), "\n")
-		return fmt.Errorf("winws.exe остановился сразу после запуска (код %d).\n%s\nЧастые причины: нет прав администратора, антивирус блокирует WinDivert64.sys, запущен другой обход (GoodbyeDPI, Killer Network Service).", cmd.ProcessState.ExitCode(), tail)
+		return fmt.Errorf("%s остановился сразу после запуска (код %d).\n%s\nЧастые причины: нет прав администратора, антивирус блокирует WinDivert64.sys, запущен другой обход (GoodbyeDPI, Killer Network Service).", filepath.Base(plan.exe), cmd.ProcessState.ExitCode(), tail)
 	case <-time.After(2200 * time.Millisecond):
 	}
 	scope := "только выбранные приложения"
@@ -941,6 +1006,10 @@ func (z *Zapret) Stop(quiet bool) {
 
 func (z *Zapret) running() bool { z.mu.Lock(); defer z.mu.Unlock(); return z.cmd != nil }
 
+// Драйвер WinDivert ещё выгружается после прошлого winws (так бывает сразу после обновления программы): это проходит
+// само, поэтому такой запуск повторяем через минуту, а не ждём, пока пользователь переключит Zapret вручную.
+var reDriverBusy = regexp.MustCompile(`(?i)windivert: error opening filter:.*(service cannot be started|marked for deletion|не может быть запущена|отмечена для удаления)`)
+
 // SyncWatch — запуск и слежение за приложениями раз в 5 секунд, пока Zapret включён.
 func (z *Zapret) SyncWatch() {
 	z.mu.Lock()
@@ -972,7 +1041,7 @@ func (z *Zapret) tick() {
 	}
 	z.ticking = true
 	failed := z.failed
-	errored := z.status["error"] != nil
+	errored := z.status["error"] != nil && !reDriverBusy.MatchString(Str(z.status["error"]))
 	z.mu.Unlock()
 	defer func() { z.mu.Lock(); z.ticking = false; z.mu.Unlock() }()
 	cfg := z.cfg()
@@ -1171,7 +1240,7 @@ func (z *Zapret) UpdateBundle() (M, error) {
 	}
 	root := zFindBundle(out)
 	if root == "" {
-		return nil, errors.New("В архиве нет bin\\winws.exe: формат сборки изменился.")
+		return nil, errors.New("В архиве нет bin\\winws.exe или bin\\winws2.exe: формат сборки изменился.")
 	}
 	target := filepath.Join(z.b.DataDir, "zapret-bundle")
 	_ = os.RemoveAll(target)

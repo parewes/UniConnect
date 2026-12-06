@@ -196,18 +196,27 @@ func build(items []res) (data []byte, relocs []uint32) {
 	return buf, relocs
 }
 
-func coff(data []byte, relocs []uint32) []byte {
+// archMachine: тип машины и тип перемещения (ADDR32NB) для x64 и ARM64.
+func archMachine(arch string) (uint16, uint16) {
+	if arch == "arm64" {
+		return 0xAA64, 2 // IMAGE_FILE_MACHINE_ARM64, IMAGE_REL_ARM64_ADDR32NB
+	}
+	return 0x8664, 3 // IMAGE_FILE_MACHINE_AMD64, IMAGE_REL_AMD64_ADDR32NB
+}
+
+func coff(data []byte, relocs []uint32, arch string) []byte {
+	machine, relType := archMachine(arch)
 	const hdr, sec = 20, 40
 	rawAt := hdr + sec
 	relAt := rawAt + len(data)
 	symAt := relAt + 10*len(relocs)
 	var b bytes.Buffer
-	b.Write(le(uint16(0x8664), uint16(1), uint32(0), uint32(symAt), uint32(1), uint16(0), uint16(0)))
+	b.Write(le(machine, uint16(1), uint32(0), uint32(symAt), uint32(1), uint16(0), uint16(0)))
 	b.Write([]byte(".rsrc\x00\x00\x00"))
 	b.Write(le(uint32(0), uint32(0), uint32(len(data)), uint32(rawAt), uint32(relAt), uint32(0), uint16(len(relocs)), uint16(0), uint32(0x40000040)))
 	b.Write(data)
 	for _, r := range relocs {
-		b.Write(le(r, uint32(0), uint16(3))) // IMAGE_REL_AMD64_ADDR32NB
+		b.Write(le(r, uint32(0), relType))
 	}
 	b.Write([]byte(".rsrc\x00\x00\x00"))
 	b.Write(le(uint32(0), int16(1), uint16(0), uint8(3), uint8(0)))
@@ -222,6 +231,7 @@ func main() {
 	product := flag.String("product", "UniConnect", "название продукта")
 	file := flag.String("file", "UniConnect", "имя файла без .exe")
 	ver := flag.String("version", "1.0.0.0", "версия")
+	arch := flag.String("arch", "amd64", "amd64 или arm64")
 	out := flag.String("o", "rsrc_windows_amd64.syso", "куда писать")
 	flag.Parse()
 	var items []res
@@ -239,7 +249,7 @@ func main() {
 	}
 	items = append(items, res{rtVersion, 1, versionResource(*ver, *desc, *product, *file)})
 	data, rel := build(items)
-	must(os.WriteFile(*out, coff(data, rel), 0o644))
+	must(os.WriteFile(*out, coff(data, rel, *arch), 0o644))
 	fmt.Printf("%s: %d ресурсов, %d байт\n", *out, len(items), len(data))
 }
 
