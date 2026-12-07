@@ -46,7 +46,7 @@ h2 { font-weight: 650; letter-spacing: -.012em; }
 }
 .card:hover, .panel:hover, .subcard:hover { border-color: color-mix(in srgb, var(--accent) 26%, var(--hair)); box-shadow: inset 0 1px 0 var(--hi), var(--sh-2); }
 .stat { border-radius: calc(var(--radius) + 2px); }
-.stat:hover { transform: translateY(-3px); border-color: color-mix(in srgb, var(--accent) 45%, var(--hair)); box-shadow: inset 0 1px 0 var(--hi), var(--sh-2); }
+.stat:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--hair));box-shadow: inset 0 1px 0 var(--hi), var(--sh-2); }
 .stat .big { letter-spacing: -.03em; }
 :root[data-glass=on] { --card-mix: 58%; }
 :root[data-glass=on] :is(.card, .panel, .subcard, .stat, .optbox, .cbar, .menu, .sug) { backdrop-filter: blur(var(--fx-blur, 22px)) saturate(160%); -webkit-backdrop-filter: blur(var(--fx-blur, 22px)) saturate(160%); }
@@ -286,7 +286,7 @@ html[data-waves=off] .orb::after { display: none; }
 :root[data-anim=rich] .page.enter > * { animation-duration: .8s; }
 :root[data-anim=rich] .page.enter > *:nth-child(2) { animation-delay: .07s; } :root[data-anim=rich] .page.enter > *:nth-child(3) { animation-delay: .14s; }
 :root[data-anim=rich] .page.enter > *:nth-child(4) { animation-delay: .21s; } :root[data-anim=rich] .page.enter > *:nth-child(n+5) { animation-delay: .28s; }
-:root[data-anim=rich] :is(.card, .panel, .subcard):hover { transform: translateY(-2px); }
+/* большие карточки под курсором не приподнимаются: внутри них списки и кнопки, и всё это «прыгало» */
 :root[data-anim=rich] .card { transition: border-color .3s, box-shadow .35s, transform .6s var(--ease); }
 :root[data-anim=rich] .nav.active .ico-svg { animation: popIcon .6s var(--ease); }
 :root[data-anim=rich] .chip.on { animation: chipGlow 2.6s ease-in-out infinite; }
@@ -524,7 +524,7 @@ html[data-pfx=spark] .orb.connecting .pfx b { animation-duration: 1.4s; }
 .upd-card.has .sec-ico { color: var(--accent); background: var(--accent-soft); }
 .upd-box { display: grid; gap: 10px; padding: 14px; border-radius: calc(var(--radius) * .8); background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 12%, transparent), color-mix(in srgb, var(--accent2, var(--accent)) 6%, transparent)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 25%, transparent); animation: rise .35s ease both; }
 .upd-ver b { font-size: 1.1em; }
-.upd-prog { position: relative; height: 34px; border-radius: 999px; overflow: hidden; background: color-mix(in srgb, var(--text) 8%, transparent); display: grid; place-items: center; }
+.upd-prog { position: relative; height: 38px; border-radius: 999px; overflow: hidden; background: color-mix(in srgb, var(--text) 8%, transparent); display: grid; place-items: center; }
 .upd-prog i { position: absolute; inset: 0 auto 0 0; background: linear-gradient(90deg, var(--accent), color-mix(in srgb, var(--accent) 60%, #fff)); transition: width .3s ease; }
 .upd-prog span { position: relative; font-weight: 650; font-variant-numeric: tabular-nums; mix-blend-mode: difference; color: #fff; }
 .log.upd-notes { font: .9em/1.55 var(--font); word-break: normal; height: auto !important; min-height: 0 !important; max-height: 260px; white-space: pre-wrap; margin: 6px 0 0; }

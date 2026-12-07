@@ -933,7 +933,8 @@ func (b *Backend) UpdateProfile(patch M) {
 	b.reconnectIfOn(600, "изменились правила маршрутизации")
 }
 
-var appModes = []string{"default", "proxy", "direct", "block"}
+// Тот же список режимов, что у генератора конфига: отдельная копия без «vpn» молча выбрасывала «VPN (TUN)».
+var appModes = append(slices.Clone(AppModes), "block")
 
 func (b *Backend) SetApps(apps L) {
 	out := L{}

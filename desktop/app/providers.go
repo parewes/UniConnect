@@ -115,6 +115,24 @@ func reRoutingDeepLink(s string) bool {
 	return strings.Contains(strings.ToLower(s), "://routing/")
 }
 
+// ProviderRulesContent — сами записи набора (в общем состоянии только их число: списки бывают на тысячи строк).
+func (b *Backend) ProviderRulesContent(id string) (M, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, y := range b.providerList() {
+		if Str(y["id"]) != id {
+			continue
+		}
+		out := M{}
+		for _, g := range []string{"direct", "proxy", "block"} {
+			gr := Obj(Obj(y["rules"])[g])
+			out[g] = ToL(append(StrList(gr["domains"]), StrList(gr["ips"])...))
+		}
+		return out, nil
+	}
+	return nil, errors.New("Таких правил уже нет.")
+}
+
 // SetProviderRules — вкл/выкл, имя, действие по умолчанию.
 func (b *Backend) SetProviderRules(id string, patch M) error {
 	b.mu.Lock()

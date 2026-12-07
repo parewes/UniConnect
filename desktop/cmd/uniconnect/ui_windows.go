@@ -49,6 +49,12 @@ var (
 	loadImage      = user32.NewProc("LoadImageW")
 	shellExecute   = windows.NewLazySystemDLL("shell32.dll").NewProc("ShellExecuteW")
 	dwmSetAttr     = windows.NewLazySystemDLL("dwmapi.dll").NewProc("DwmSetWindowAttribute")
+	setWindowPos   = user32.NewProc("SetWindowPos")
+	setHook        = user32.NewProc("SetWindowsHookExW")
+	unhook         = user32.NewProc("UnhookWindowsHookEx")
+	nextHook       = user32.NewProc("CallNextHookEx")
+	setClassLong   = user32.NewProc("SetClassLongPtrW")
+	solidBrush     = windows.NewLazySystemDLL("gdi32.dll").NewProc("CreateSolidBrush")
 )
 
 // colorRef — "#rrggbb" → COLORREF (0x00BBGGRR).
@@ -82,6 +88,44 @@ func applyTitleBar(h uintptr, tb M) {
 	if c, ok := colorRef(Str(tb["text"])); ok {
 		dwmSetAttr.Call(h, 36, uintptr(unsafe.Pointer(&c)), 4) // DWMWA_TEXT_COLOR
 	}
+	// Windows 10 не перерисовывает уже показанный заголовок сам: он оставался белым, пока окно не свернут
+	setWindowPos.Call(h, 0, 0, 0, 0, 0, 0x37) // SWP_FRAMECHANGED без перемещения и изменения размера
+	active := uintptr(0)
+	if fg, _, _ := getForeground.Call(); fg == h {
+		active = 1
+	}
+	sendMessage.Call(h, 0x86, 1-active, 0) // WM_NCACTIVATE туда и обратно
+	sendMessage.Call(h, 0x86, active, 0)
+}
+
+// Библиотека окна показывает его сразу и лишь потом (долго) поднимает WebView2: всё это время были видны
+// белый заголовок и белое поле. Перехватываем первое появление окна в этом потоке и красим его заранее.
+var (
+	paintTheme M
+	paintHook  uintptr
+	paintProc  = windows.NewCallback(func(code, wp, lp uintptr) uintptr {
+		hook := paintHook
+		if int32(code) == 5 && hook != 0 { // HCBT_ACTIVATE
+			paintHook = 0
+			unhook.Call(hook)
+			if c, ok := colorRef(Str(paintTheme["bg"])); ok {
+				brush, _, _ := solidBrush.Call(uintptr(c))
+				setClassLong.Call(wp, ^uintptr(9), brush) // GCLP_HBRBACKGROUND = -10
+			}
+			applyTitleBar(wp, paintTheme)
+		}
+		r, _, _ := nextHook.Call(hook, code, wp, lp)
+		return r
+	})
+)
+
+// darkFromStart — вызывать в потоке окна прямо перед его созданием.
+func darkFromStart(tb M) {
+	paintTheme = tb
+	if bg := strings.TrimPrefix(Str(tb["bg"]), "#"); len(bg) == 6 {
+		_ = os.Setenv("WEBVIEW2_DEFAULT_BACKGROUND_COLOR", "0xFF"+bg) // поле WebView2 до загрузки страницы
+	}
+	paintHook, _, _ = setHook.Call(5, paintProc, 0, uintptr(windows.GetCurrentThreadId())) // WH_CBT
 }
 
 // elevate — TUN и аварийному отключению нужны права администратора: перезапускаемся через окно UAC.
@@ -176,6 +220,7 @@ func openWindow() {
 		return
 	}
 	runtime.LockOSThread() // окно и его цикл сообщений — в одном потоке
+	darkFromStart(backend.TitleBar())
 	w := webview2.NewWithOptions(webview2.WebViewOptions{
 		DataPath:      filepath.Join(dataDir, "webview2"),
 		AutoFocus:     true,

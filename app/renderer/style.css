@@ -266,11 +266,11 @@ body { overflow: hidden; }
 .panel-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
 .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 14px; }
 .stat { background: color-mix(in srgb, var(--panel) 92%, transparent); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; transition: transform .25s var(--ease), border-color .25s; }
-.stat:hover { transform: translateY(-3px); border-color: var(--accent); }
+.stat:hover { border-color: var(--accent); }
 .stat .big { font-size: 1.55em; font-weight: 700; font-variant-numeric: tabular-nums; } .stat .big small { font-size: .55em; font-weight: 400; color: var(--muted); } .stat .big.sm { font-size: 1.2em; padding: 5px 0; }
 .avail { display: flex; flex-direction: column; gap: 2px; }
 .arow { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 9px; cursor: pointer; transition: background .15s, transform .2s var(--ease); }
-.arow:hover { background: var(--panel2); transform: translateX(3px); } .arow .cur { color: var(--accent); font-weight: 600; }
+.arow:hover { background: var(--panel2); } .arow .cur { color: var(--accent); font-weight: 600; }
 .dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; background: var(--muted); transition: background .3s, box-shadow .3s; }
 .dot.up { background: var(--ok); box-shadow: 0 0 9px var(--ok); animation: blink 2.6s ease-in-out infinite; } .dot.down { background: var(--bad); } .dot.unk { opacity: .45; }
 .ms.bad, .ping.bad { color: var(--bad); }
@@ -297,7 +297,7 @@ pre.log .lline { color: var(--text); } pre.log .lline.l-err { color: var(--bad);
 .drow.fail .dmark { background: color-mix(in srgb, var(--bad) 22%, transparent); color: var(--bad); }
 
 /* ---- серверы ---- */
-.srv { transition: background .2s, border-color .2s, transform .25s var(--ease); } .srv:hover { transform: translateX(4px); }
+.srv { transition: background .2s, border-color .2s; } /* строки не сдвигаются под курсором: при проверке пинга это выглядело как прыжки */
 .srv.sel { box-shadow: inset 3px 0 0 var(--accent); }
 .banner { animation: rise .5s var(--ease); }
 .theme { transition: transform .25s var(--ease), border-color .2s; } .theme:hover { transform: translateY(-4px) scale(1.02); }
@@ -670,3 +670,20 @@ button, select, input, optgroup, option { font-family: inherit; }
 .ubres.good { color: var(--ok); }
 .ubres.bad { color: var(--bad); }
 textarea.mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px; width: 100%; margin: 6px 0; }
+
+/* перерисовка на ходу не должна быть видна (см. settle в app.js) */
+.repaint, .repaint * { transition: none !important; }
+/* пинг: ячейка одной ширины, проверка не двигает ни строку, ни список */
+.pingbox { display: inline-flex; align-items: center; justify-content: flex-end; gap: 12px; min-width: 92px; flex: none; }
+.pingbox .ms { min-width: 52px; white-space: nowrap; }
+.bar.scan.idle { visibility: hidden; }
+.pingbtn { min-width: 128px; justify-content: center; text-align: center; font-variant-numeric: tabular-nums; }
+/* «Приложения»: название всегда видно, выбор сервера — на месте второй строки, высота строки не меняется */
+.picker .prow > .grow { min-width: 190px; }
+.picker .appctl { min-width: 0; }
+.meta.pextra { height: 1.5em; display: flex; align-items: center; }
+.pextra .appsrv { height: 1.7em; padding: 0 6px; font-size: .95em; width: 100%; max-width: 240px; }
+/* содержимое набора правил провайдера */
+.prov-view { display: flex; gap: 10px; flex-wrap: wrap; padding: 0 4px 12px; }
+.prov-group { flex: 1; min-width: 220px; }
+.prov-group pre.log { max-height: 260px; overflow: auto; user-select: text; margin: 4px 0 0; }

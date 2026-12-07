@@ -175,6 +175,7 @@ function downloadText(name, text) {
    } */
 function appPicker(o) {
   const st = (PK[o.id] ??= { q: '', f: 'all', limit: 60, manual: false, open: '' });
+  if (typeof enter !== 'undefined' && enter) st.orderFor = null; // открыли вкладку заново — порядок строк пересчитывается
   if (CAT.installed === null && !CAT.loading) loadCatalog(false);
 
   const chipsBox = h('div', { class: 'flex pchips' });
@@ -189,6 +190,7 @@ function appPicker(o) {
     const control = o.folderControl ? o.folderControl(f, sel, ctx)
       : Switch(folderState(f, sel, (x) => !!x) === true, safe(async (v) => { await o.onFolder(f, v); }));
     const open = st.open === key;
+    const extra = o.folderExtra?.(f, sel, ctx);
     return h('div', { class: 'pitem pfolder' + (on ? ' on' : '') },
       h('div', { class: 'prow' },
         folderAvatar(f, () => ctx.toggleOpen(key)),
@@ -197,7 +199,8 @@ function appPicker(o) {
             h('span', { class: 'tag folder' }, 'папка'),
             f.kind === 'game' && h('span', { class: 'tag game' }, 'игра'),
             h('span', { class: 'tag' }, on ? `выбрано ${on} из ${f.exes.length}` : `${f.exes.length} процессов`)),
-          h('div', { class: 'meta ellipsis', title: f.exes.join(', ') }, f.hint)),
+          extra ? h('div', { class: 'meta pextra', onclick: (e) => e.stopPropagation() }, extra)
+            : h('div', { class: 'meta ellipsis', title: f.exes.join(', ') }, f.hint)),
         control),
       open && h('div', { class: 'pdetail' }, h('div', { class: 'chips-wrap' }, f.exes.map((e) => h('span', { class: 'tag' + (sel.has(exeKey(e)) ? ' hi' : '') }, e)))));
   };
@@ -207,7 +210,8 @@ function appPicker(o) {
     const control = o.control ? o.control(r, sel, ctx)
       : Switch(!!sel, safe(async (on) => { await o.onToggle(r, on); }));
     const detail = st.open === key ? o.detail?.(r, sel, ctx) : null;
-    return h('div', { class: 'pitem' + (sel ? ' on' : '') },
+    const extra = o.extra?.(r, sel, ctx);
+    return h('div', { class: 'pitem' + (sel ? ' on' : ''), onclick: () => st.kept?.set(key, r) },
       h('div', { class: 'prow' },
         avatar(r.title, r.path),
         h('div', { class: 'grow' },
@@ -216,7 +220,8 @@ function appPicker(o) {
             r.known && h('span', { class: 'tag ' + (r.known.kind ?? '') }, r.known.label),
             r.source && h('span', { class: 'tag' }, r.source),
             r.running && h('span', { class: 'tag run' }, 'запущено')),
-          h('div', { class: 'meta ellipsis', title: r.path || r.exe }, r.path ? `${r.exe} — ${r.path}` : r.exe)),
+          extra ? h('div', { class: 'meta pextra' }, extra)
+            : h('div', { class: 'meta ellipsis', title: r.path || r.exe }, r.path ? `${r.exe} — ${r.path}` : r.exe)),
         control),
       detail && h('div', { class: 'pdetail' }, detail));
   };
@@ -237,6 +242,13 @@ function appPicker(o) {
     });
     if (q) list = list.filter((r) => [r.title, r.exe, r.path, r.source, r.known?.label].some((x) => String(x ?? '').toLowerCase().includes(q)));
     list.sort((a, b) => (sel.has(exeKey(b.exe)) - sel.has(exeKey(a.exe))) || (b.running - a.running) || a.title.localeCompare(b.title, 'ru'));
+    // пока вкладка, фильтр и поиск те же, строки стоят на местах: настроенная программа не переезжает наверх из-под курсора
+    const view = `${st.f}|${q}|${CAT.at}`;
+    if (st.orderFor !== view) { st.orderFor = view; st.order = new Map(); st.kept = new Map(); }
+    // программы нет в каталоге и её вернули «по правилам»: строка, по которой щёлкнули, не исчезает из-под курсора
+    for (const [k, r] of st.kept) if (st.order.has(k) && !list.some((x) => exeKey(x.exe) === k)) list.push(r);
+    for (const r of list) if (!st.order.has(exeKey(r.exe))) st.order.set(exeKey(r.exe), st.order.size);
+    list.sort((a, b) => st.order.get(exeKey(a.exe)) - st.order.get(exeKey(b.exe)));
 
     // папки — сверху; в «Выбранных» только те, где что-то выбрано
     const folders = (o.onFolder || o.folderControl) && st.f !== 'running' && st.f !== 'manual' ? APP_FOLDERS.filter((f) => {
@@ -261,7 +273,8 @@ function appPicker(o) {
       list.length > shown.length && h('button', { class: 'btn small more', onclick: () => { st.limit += 100; rebuild(); } }, `Показать ещё (${list.length - shown.length})`),
       !list.length && !folders.length && h('div', { class: 'sub pempty' }, emptyText),
     ].filter(Boolean));
-    info.textContent = [`Найдено: ${list.length}`, `${o.selectedLabel ?? 'Выбрано'}: ${sel.size}`, CAT.loading ? 'обновляю список…' : '', CAT.error ? `ошибка: ${CAT.error}` : ''].filter(Boolean).join(' · ');
+    if (typeof glide === 'function') glide(listBox); // поиск и фильтр строят список заново — бегунки ставим на место
+    info.textContent = [`Найдено: ${list.length}`,`${o.selectedLabel ?? 'Выбрано'}: ${sel.size}`, CAT.loading ? 'обновляю список…' : '', CAT.error ? `ошибка: ${CAT.error}` : ''].filter(Boolean).join(' · ');
   }
 
   const search = h('input', { type: 'text', placeholder: 'Поиск по названию, файлу или пути…', value: st.q, oninput: (e) => { st.q = e.target.value; st.limit = 60; rebuild(); } });
@@ -307,7 +320,7 @@ function appPicker(o) {
     h('div', { class: 'grow' }),
     h('button', { class: 'btn', onclick: () => fileInput.click() }, 'Импорт'),
     h('button', { class: 'btn', onclick: exportJson }, 'Экспорт'),
-    h('button', { class: 'btn danger', onclick: safe(async () => { if (o.selected().size && await ask('Очистить список выбранного?')) { await o.onClear(); toast('Список очищен'); } }) }, 'Очистить'),
+    h('button', { class: 'btn danger', onclick: safe(async () => { if (o.selected().size && await ask('Очистить список выбранного?')) { st.kept = new Map(); await o.onClear(); toast('Список очищен'); } }) }, 'Очистить'),
     fileInput);
 
   rebuild();

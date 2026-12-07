@@ -92,6 +92,7 @@ func (s *Server) api() map[string]apiFn {
 		"setSettings":             func(a L) (any, error) { return nil, b.SetSettings(marg(a, 0)) },
 		"providerRulesAdd":        func(a L) (any, error) { return b.AddProviderRules(Obj(arg(a, 0))) },
 		"providerRulesSet":        func(a L) (any, error) { return nil, b.SetProviderRules(sarg(a, 0), Obj(arg(a, 1))) },
+		"providerRulesGet":        func(a L) (any, error) { return b.ProviderRulesContent(sarg(a, 0)) },
 		"providerRulesRemove":     func(a L) (any, error) { return nil, b.RemoveProviderRules(sarg(a, 0)) },
 		"providerRulesRefresh":    func(a L) (any, error) { return b.RefreshProviderRules(sarg(a, 0)) },
 		"importRouting":           func(a L) (any, error) { return b.ImportRouting(sarg(a, 0)) },

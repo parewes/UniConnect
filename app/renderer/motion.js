@@ -274,7 +274,8 @@ function spotMove(e) {
   el.style.setProperty('--mx', `${e.clientX - r.left}px`);
   el.style.setProperty('--my', `${e.clientY - r.top}px`);
 }
-const TILT_SEL = '.stat, .theme, .set-tile, .wiz-opt, .look-card, .kpi, .cbtn, .iconopt, .opt, .prof, .orb';
+// наборы маршрутизации — это строки с тумблером и списком: наклонять их под курсором неудобно
+const TILT_SEL = '.theme, .wiz-opt, .look-card, .kpi, .cbtn, .iconopt, .opt, .orb';
 let tiltEl = null;
 function tiltReset() { if (tiltEl) { tiltEl.style.transform = ''; tiltEl.classList.remove('tilting'); tiltEl = null; } }
 function tiltMove(e) {
@@ -317,7 +318,7 @@ function glide(root = document) {
   for (const seg of root.querySelectorAll?.('.seg') ?? []) {
     const on = seg.querySelector(':scope > button.on');
     if (!on || !on.offsetWidth) { seg.classList.remove('glide'); continue; }
-    const key = 'seg:' + [...seg.children].map((b) => b.textContent).join('|');
+    const key = 'seg:' + (seg.dataset.key || [...seg.children].map((b) => b.textContent).join('|'));
     seg.classList.add('glide');
     seg.dataset.tone = on.classList.contains('direct') ? 'direct' : on.classList.contains('proxy') ? 'proxy' : '';
     placeGlide(seg, key, on.offsetLeft, on.offsetTop, on.offsetWidth, on.offsetHeight);
