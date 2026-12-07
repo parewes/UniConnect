@@ -405,6 +405,8 @@ export function generateSingboxConfig({ profile, servers, selectedServerId, apps
   for (const c of blockSetCls) dnsRules.push(...domainRules(c, dnsBlock));
   if (s.mode === 'rules') dnsRules.push(...domainRules(cls.direct, { server: 'dns-local' }));
   for (const c of directSetCls) dnsRules.push(...domainRules(c, { server: 'dns-local' })); // «напрямую» из наборов — и DNS свой, без VPN
+  // «напрямую» принудительно — тоже местный DNS: иначе CDN отдаёт узел рядом с сервером VPN, а не с вами
+  dnsRules.push(...domainRules(forced, { server: 'dns-local' }));
   if (profile.fakeDns) warnings.push('FakeDNS в sing-box пока не поддерживается, он отключён. Для FakeDNS выберите ядро Xray.');
 
   const ruleSetDefs = [...ruleSets.values()].map((r) => ({ tag: r.tag, type: 'local', format: 'binary', path: path.join(ruleSetDir, r.file) }));

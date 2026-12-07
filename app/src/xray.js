@@ -289,7 +289,8 @@ export function generateXrayConfig({ profile, servers, selectedServerId, apps = 
   rules.push({ type: 'field', network: 'tcp,udp', outboundTag: finalTag });
 
   // --- DNS ---
-  const directDomains = profile.rules.direct.domains.filter((e) => !isIpEntry(e));
+  // принудительно «напрямую» — тоже местный DNS: CDN отдаст ближайший к вам узел
+  const directDomains = [...profile.rules.direct.domains, ...forced].filter((e) => !isIpEntry(e));
   const dnsServers = [];
   // Адреса самих серверов нельзя искать через VPN: иначе курица и яйцо (DNS ждёт туннель, туннель ждёт DNS)
   const serverHosts = hostsOf(outbounds);
