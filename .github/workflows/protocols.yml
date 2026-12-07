@@ -29,9 +29,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      # при ошибке конец вывода попадает в пометку шага: её видно без входа в GitHub
       - name: Tests of the app (JS)
         working-directory: app
-        run: npm test
+        run: |
+          npm test > t.log 2>&1 || { cat t.log; echo "::error::$(grep -E '^not ok|✖|Error|expected|actual' t.log | head -n 30 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"; exit 1; }
       - name: Go logic vs JS (golden)
         run: |
           node desktop/logic/testdata/gen-fixtures.mjs > desktop/logic/testdata/fixtures.json
