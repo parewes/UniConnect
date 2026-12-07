@@ -1,7 +1,7 @@
 # мини-DNS для стенда: awg.test → адрес машины (аргумент), остальное — NXDOMAIN
 import socket, struct, sys
 HOST = sys.argv[1] if len(sys.argv) > 1 else '127.0.0.1'
-s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind((HOST, 5353))
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind((HOST, 15353))  # не 5353: там mDNS (занят в Windows и macOS)
 while True:
     d, a = s.recvfrom(512)
     tid, flags, qd = d[:2], d[2:4], struct.unpack('>H', d[4:6])[0]

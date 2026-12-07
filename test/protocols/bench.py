@@ -194,7 +194,7 @@ if __name__ == '__main__':
     want = lambda n: not only or any(o in n.lower() for o in only)
     res = []
     dns = subprocess.Popen([sys.executable, f'{HERE}/fakedns.py', HOSTIP]); procs.append(dns)
-    LD = {'localDns': {'type': 'DoU', 'address': f'{HOSTIP}:5353'}}
+    LD = {'localDns': {'type': 'DoU', 'address': f'{HOSTIP}:15353'}}
     def add(r):
         if r.get('udp') is False:  # UDP проверялся и не прошёл — это тоже поломка (игры, звонки, QUIC)
             r['ok'] = False; r['why'] = (r.get('why') or '') + ' UDP не прошёл'
