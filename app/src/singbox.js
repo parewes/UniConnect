@@ -104,7 +104,7 @@ export function buildSingboxNode(server, tag, warnings, detour, uni = false) {
       return { kind: 'outbound', obj: { type: 'shadowsocks', ...base, method: server.method, password: server.password, ...plugin, ...dial } };
     }
     case 'hysteria2':
-      return { kind: 'outbound', obj: { type: 'hysteria2', ...base, password: server.password,
+      return { kind: 'outbound', obj: { type: 'hysteria2', ...base, server_ports: server.serverPorts?.length ? server.serverPorts : undefined, password: server.password,
         obfs: server.obfs ? { type: server.obfs, password: server.obfsPassword } : undefined,
         tls: { enabled: true, server_name: server.sni || server.address, insecure: server.insecure || undefined,
           alpn: server.alpn ? server.alpn.split(',') : undefined }, ...dial } };

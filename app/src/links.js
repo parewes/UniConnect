@@ -55,6 +55,9 @@ function streamFrom(q) {
   };
 }
 
+// схемы, которые разбираются как обычный URL
+const URL_SCHEMES = new Set(['ss', 'vless', 'trojan', 'hysteria2', 'hy2', 'tuic', 'wireguard', 'wg', 'awg', 'amneziawg', 'socks', 'socks5']);
+
 export function parseServerLink(link) {
   const raw = link.trim();
   const scheme = raw.split('://')[0].toLowerCase();
@@ -79,9 +82,17 @@ export function parseServerLink(link) {
       uuid: j.id, security: j.scy || 'auto', stream: streamFrom(q) };
   }
 
+  if (!URL_SCHEMES.has(scheme)) throw new Error(`Неизвестная схема ссылки: ${scheme}`);
+
   const u = new URL(raw);
   const q = u.searchParams;
-  const base = { id, name: nameOf(u, u.hostname), address: u.hostname, port: Number(u.port) };
+  // IPv6 в ссылке пишется в квадратных скобках, а ядру нужен голый адрес
+  const host = u.hostname.replace(/^\[|\]$/g, '');
+  const base = { id, name: nameOf(u, host), address: host, port: Number(u.port) };
+  // без адреса или порта сервер всё равно не запустится: лучше отказать сразу
+  if ((scheme !== 'socks' && scheme !== 'socks5') || u.port) {
+    if (!host || !(Number(u.port) >= 1 && Number(u.port) <= 65535)) throw new Error('В ссылке нет адреса или порта');
+  }
 
   switch (scheme) {
     case 'ss': {
@@ -104,10 +115,16 @@ export function parseServerLink(link) {
       return { ...base, protocol: 'trojan', password: decodeURIComponent(u.username),
         stream: streamFrom(q) };
     case 'hysteria2':
-    case 'hy2':
-      return { ...base, protocol: 'hysteria2', password: decodeURIComponent(u.username + (u.password ? ':' + u.password : '')),
+    case 'hy2': {
+      const hy = { ...base, protocol: 'hysteria2', password: decodeURIComponent(u.username + (u.password ? ':' + u.password : '')),
         sni: q.get('sni') || '', insecure: q.get('insecure') === '1' || q.get('allowInsecure') === '1',
         obfs: q.get('obfs') || '', obfsPassword: q.get('obfs-password') || '', alpn: q.get('alpn') || '' };
+      // порты-«прыжки»: 20000-30000,40000
+      const mport = q.get('mport');
+      if (mport) hy.serverPorts = mport.split(',').map((x) => x.trim().replaceAll('-', ':')).filter(Boolean);
+      if (q.get('pinSHA256')) hy.pinSha256 = q.get('pinSHA256');
+      return hy;
+    }
     case 'tuic':
       if (!u.password && !/^[0-9a-f-]{36}$/i.test(decodeURIComponent(u.username))) return parseClashLink(raw); // TUIC v4: только токен
       return { ...base, protocol: 'tuic', uuid: decodeURIComponent(u.username), password: decodeURIComponent(u.password),

@@ -219,6 +219,10 @@ func schemeOf(raw string) string {
 	return strings.ToLower(raw)
 }
 
+// схемы, которые разбираются как обычный URL
+var urlSchemes = map[string]bool{"ss": true, "vless": true, "trojan": true, "hysteria2": true, "hy2": true, "tuic": true,
+	"wireguard": true, "wg": true, "awg": true, "amneziawg": true, "socks": true, "socks5": true}
+
 // ParseServerLink — ссылка сервера → сервер UniConnect.
 func ParseServerLink(link string) (M, error) {
 	raw := strings.TrimSpace(link)
@@ -271,6 +275,9 @@ func ParseServerLink(link string) (M, error) {
 
 	if scheme == "ss" {
 		raw = legacySs(raw)
+	}
+	if !urlSchemes[scheme] { // раньше проверки адреса: иначе вместо «неизвестная схема» было «нет порта»
+		return nil, fmt.Errorf("Неизвестная схема ссылки: %s", scheme)
 	}
 	u, err := parseURL(raw)
 	if err != nil {
