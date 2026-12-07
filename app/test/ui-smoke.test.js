@@ -231,6 +231,8 @@ test('Zapret: главный переключатель показывает о�
   const sw = checkbox(master);
   sw.checked = true; fire(sw, 'change');
   await tick();
+  // выключатель возвращается после записи настроек на диск — на загруженной машине это дольше одного тика
+  for (let i = 0; i < 100 && b.state.zapret.enabled; i++) await tick();
   assert.equal(b.state.zapret.enabled, false, 'включение не удалось, выключатель вернулся');
 });
 
