@@ -1,3 +1,7 @@
+<h1 align="center">UniConnect — VPN-клиент для Windows, macOS и Linux</h1>
+
+<p align="center">UniConnect is a free, open-source VPN client: VLESS Reality, Hysteria2, TUIC, WireGuard, AmneziaWG, Shadowsocks and subscriptions in one app.</p>
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/hero-dark.jpg">
