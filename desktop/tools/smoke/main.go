@@ -62,13 +62,26 @@ func (j *journal) tail(n int) string {
 	return strings.Join(lines[max(0, len(lines)-n):], "\n")
 }
 
+// Порт, свободный и для TCP, и для UDP: сервер Shadowsocks занимает оба, а в Windows
+// часть UDP-портов зарезервирована системой, даже когда TCP с тем же номером свободен.
 func freePort() int {
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		panic(err)
+	var last error
+	for i := 0; i < 50; i++ {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			panic(err)
+		}
+		port := l.Addr().(*net.TCPAddr).Port
+		u, err := net.ListenPacket("udp", fmt.Sprintf("127.0.0.1:%d", port))
+		_ = l.Close()
+		if err != nil {
+			last = err
+			continue
+		}
+		_ = u.Close()
+		return port
 	}
-	defer l.Close()
-	return l.Addr().(*net.TCPAddr).Port
+	panic(last)
 }
 
 func run(dir string) error {
