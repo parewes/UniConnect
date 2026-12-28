@@ -149,7 +149,23 @@ func startServer(dir, tmp string, open bool) (link string, log *journal, stop fu
 	file := filepath.Join(tmp, "server.json")
 	cfg := fmt.Sprintf(`{"log":{"level":"info"},"inbounds":[{"type":"shadowsocks","tag":"in","listen":"127.0.0.1","listen_port":%d,"method":"aes-128-gcm","password":"smoke-test"}],"outbounds":[{"type":"direct","tag":"direct"}],"route":{"rules":[{"port":443,"network":"tcp","action":"route","outbound":"direct","override_address":"127.0.0.1","override_port":%d},{"action":"route-options","override_address":"127.0.0.1","override_port":%d}],"final":"direct"}}`, port, probe.l.Addr().(*net.TCPAddr).Port, site.Addr().(*net.TCPAddr).Port)
 	if open {
-		cfg = fmt.Sprintf(`{"log":{"level":"info"},"inbounds":[{"type":"shadowsocks","tag":"in","listen":"127.0.0.1","listen_port":%d,"method":"aes-128-gcm","password":"smoke-test"}],"outbounds":[{"type":"direct","tag":"direct"}],"route":{"rules":[{"port":80,"network":"tcp","action":"route","outbound":"direct","override_address":"127.0.0.1","override_port":%d}],"final":"direct"}}`, port, site.Addr().(*net.TCPAddr).Port)
+		clock, err := net.ListenPacket("udp4", "127.0.0.1:0")
+		if err != nil {
+			return "", nil, nil, err
+		}
+		go func() {
+			b := make([]byte, 200)
+			for {
+				_, from, err := clock.ReadFrom(b)
+				if errors.Is(err, net.ErrClosed) {
+					return
+				}
+				if err == nil {
+					_, _ = clock.WriteTo([]byte(answer), from)
+				}
+			}
+		}()
+		cfg = fmt.Sprintf(`{"log":{"level":"info"},"inbounds":[{"type":"shadowsocks","tag":"in","listen":"127.0.0.1","listen_port":%d,"method":"aes-128-gcm","password":"smoke-test"}],"outbounds":[{"type":"direct","tag":"direct"}],"route":{"rules":[{"port":80,"network":"tcp","action":"route","outbound":"direct","override_address":"127.0.0.1","override_port":%d},{"port":123,"network":"udp","action":"route","outbound":"direct","override_address":"127.0.0.1","override_port":%d}],"final":"direct"}}`, port, site.Addr().(*net.TCPAddr).Port, clock.LocalAddr().(*net.UDPAddr).Port)
 	}
 	if err := os.WriteFile(file, []byte(cfg), 0o600); err != nil {
 		return "", nil, nil, err

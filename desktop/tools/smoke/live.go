@@ -22,21 +22,88 @@ import (
 // Правки во время работы VPN: Zapret, программы, маршруты. Долгое соединение не должно рваться, ядро — перезапускаться, а
 // настоящий IP — показываться даже на миг. В Windows проверяется с настоящим адаптером, в Linux — через локальный прокси.
 //
-// Как видно утечку: через адаптер идёт один адрес, 1.0.0.1. Тестовый сервер отвечает за него сам, а если соединение ушло
-// мимо VPN, ответит настоящий 1.0.0.1. Всё остальное у машины идёт как обычно.
+// Как видно утечку: через адаптер идут всего два адреса, 1.0.0.1 (сайт) и 162.159.200.1 (часы, UDP: так же ходят звонки и QUIC).
+// Тестовый сервер отвечает за них сам, а если пакет ушёл мимо VPN, ответит настоящий. Всё остальное у машины идёт как обычно.
 
-const leakAddr = "1.0.0.1"
+const leakAddr, leakUDP = "1.0.0.1", "162.159.200.1"
 
-// allBut — все адреса IPv4, кроме одного.
-func allBut(ip string) []string {
-	a := netip.MustParseAddr(ip)
+// allBut — все адреса IPv4, кроме этих.
+func allBut(ips ...string) []string {
 	var out []string
-	for bits := 1; bits <= 32; bits++ {
-		b := a.As4()
-		b[(bits-1)/8] ^= 0x80 >> ((bits - 1) % 8)
-		out = append(out, netip.PrefixFrom(netip.AddrFrom4(b), bits).Masked().String())
+	var walk func(p netip.Prefix)
+	walk = func(p netip.Prefix) {
+		if !slices.ContainsFunc(ips, func(ip string) bool { return p.Contains(netip.MustParseAddr(ip)) }) {
+			out = append(out, p.String())
+		} else if p.Bits() < 32 {
+			for _, half := range halves(p) {
+				walk(half)
+			}
+		}
 	}
+	walk(netip.MustParsePrefix("0.0.0.0/0"))
 	return out
+}
+
+func halves(p netip.Prefix) [2]netip.Prefix {
+	b := p.Addr().As4()
+	b[p.Bits()/8] |= 0x80 >> (p.Bits() % 8)
+	return [2]netip.Prefix{netip.PrefixFrom(p.Addr(), p.Bits()+1), netip.PrefixFrom(netip.AddrFrom4(b), p.Bits()+1)}
+}
+
+// udpProber — один и тот же сокет всё время спрашивает время: так ведёт себя звонок, который не замечает смены сети.
+type udpProber struct {
+	mu    sync.Mutex
+	conn  net.PacketConn
+	vpn   int
+	leaks []time.Time
+}
+
+var askTime = append([]byte{0x23}, make([]byte, 47)...) // запрос NTP
+
+func startUDP() (*udpProber, error) {
+	c, err := net.ListenPacket("udp4", ":0")
+	if err != nil {
+		return nil, err
+	}
+	u := &udpProber{conn: c}
+	to := &net.UDPAddr{IP: net.ParseIP(leakUDP), Port: 123}
+	go func() {
+		for {
+			if _, err := c.WriteTo(askTime, to); errors.Is(err, net.ErrClosed) {
+				return
+			}
+			time.Sleep(30 * time.Millisecond)
+		}
+	}()
+	go func() {
+		b := make([]byte, 200)
+		for {
+			n, _, err := c.ReadFrom(b)
+			if errors.Is(err, net.ErrClosed) {
+				return
+			}
+			if err != nil {
+				time.Sleep(10 * time.Millisecond)
+				continue
+			}
+			u.mu.Lock()
+			if string(b[:n]) == answer {
+				u.vpn++
+			} else {
+				u.leaks = append(u.leaks, time.Now())
+			}
+			u.mu.Unlock()
+		}
+	}()
+	return u, nil
+}
+
+func (u *udpProber) take() (vpn int, leaks []time.Time) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	vpn, leaks = u.vpn, u.leaks
+	u.vpn, u.leaks = 0, nil
+	return
 }
 
 // prober всё время открывает новые соединения и помнит, куда они попали.
@@ -160,7 +227,16 @@ func checkLive(dir string) error {
 		}
 		_ = res.Body.Close()
 		fmt.Printf("без VPN на %s отвечает настоящий сайт: %d %s\n", leakAddr, res.StatusCode, res.Header.Get("Server"))
-		if _, err := p.call("updateProfile", map[string]any{"excludedRoutes": allBut(leakAddr)}); err != nil {
+		u, err := startUDP()
+		if err != nil {
+			return err
+		}
+		time.Sleep(2 * time.Second)
+		_ = u.conn.Close()
+		if _, real := u.take(); len(real) == 0 {
+			return fmt.Errorf("%s по UDP не отвечает и без VPN, утечку было бы не видно", leakUDP)
+		}
+		if _, err := p.call("updateProfile", map[string]any{"excludedRoutes": allBut(leakAddr, leakUDP)}); err != nil {
 			return p.fail("исключённые сети", err)
 		}
 	} else {
@@ -200,6 +276,13 @@ func checkLive(dir string) error {
 
 	pr := startProber(page, proxy)
 	defer func() { close(pr.stop); pr.wg.Wait() }()
+	udp := &udpProber{}
+	if tun {
+		if udp, err = startUDP(); err != nil {
+			return err
+		}
+		defer udp.conn.Close()
+	}
 	const applied, restarted, connected = "Изменения применены за", "Перезапускаю ядро", "Подключено за"
 	// edit — правка, и как она должна примениться: на ходу или с перезапуском ядра.
 	edit := func(name string, swap bool, method string, args ...any) error {
@@ -211,6 +294,7 @@ func checkLive(dir string) error {
 		time.Sleep(300 * time.Millisecond)
 		a, r, c := count(applied), count(restarted), count(connected)
 		pr.take()
+		udp.take()
 		t := time.Now()
 		if _, err := p.call(method, args...); err != nil {
 			return p.fail(name, err)
@@ -231,6 +315,13 @@ func checkLive(dir string) error {
 		vpn, failed, leaks := pr.take()
 		if len(leaks) > 0 {
 			return p.fail(name, fmt.Errorf("УТЕЧКА: %d соединений ушли мимо VPN", len(leaks)))
+		}
+		packets, bare := udp.take()
+		if len(bare) > 0 {
+			return p.fail(name, fmt.Errorf("УТЕЧКА: %d пакетов UDP ушли мимо VPN", len(bare)))
+		}
+		if tun && packets == 0 {
+			return p.fail(name, errors.New("UDP через VPN не ходит"))
 		}
 		if vpn == 0 {
 			return p.fail(name, errors.New("ни одно проверочное соединение не прошло через VPN"))
@@ -255,7 +346,7 @@ func checkLive(dir string) error {
 			}
 		}
 		core = now
-		fmt.Printf("OK %s: %s за %.1f с, через VPN %d, не открылось %d, мимо VPN 0\n", name, map[bool]string{true: "на ходу", false: "с перезапуском"}[swap], took.Seconds(), vpn, failed)
+		fmt.Printf("OK %s: %s за %.1f с, через VPN %d и %d UDP, не открылось %d, мимо VPN 0\n", name, map[bool]string{true: "на ходу", false: "с перезапуском"}[swap], took.Seconds(), vpn, packets, failed)
 		return nil
 	}
 
@@ -288,7 +379,9 @@ func checkLive(dir string) error {
 	}
 
 	// Меняется сам адаптер: без перезапуска нельзя, но и мимо VPN в это время ничего не выходит
-	nets := append(allBut(leakAddr)[1:], "128.0.0.0/2", "192.0.0.0/2") // вместо 128.0.0.0/1: адреса те же, а настройка другая
+	nets := allBut(leakAddr, leakUDP)
+	half := halves(netip.MustParsePrefix(nets[0]))
+	nets = append(nets[1:], half[0].String(), half[1].String()) // адреса те же, а настройка другая
 	if err := edit("сети мимо адаптера", false, "updateProfile", map[string]any{"excludedRoutes": nets}); err != nil {
 		return err
 	}
@@ -305,6 +398,7 @@ func checkLive(dir string) error {
 
 	// Ядро упало само
 	pr.take()
+	udp.take()
 	c := count(connected)
 	killed := time.Now()
 	if err := exec.Command("taskkill", "/PID", fmt.Sprint(core[0]), "/F").Run(); err != nil {
@@ -323,7 +417,8 @@ func checkLive(dir string) error {
 		return p.fail("ядро упало: VPN после восстановления не работает", err)
 	}
 	vpn, failed, leaks := pr.take()
-	for _, at := range leaks {
+	packets, bare := udp.take()
+	for _, at := range append(leaks, bare...) {
 		fmt.Printf("мимо VPN через %d мс после падения ядра\n", at.Sub(killed).Milliseconds())
 		// закрыть выход раньше, чем Windows сообщит о падении, нельзя, а ответ приходит ещё позже
 		if at.Sub(killed) > 1500*time.Millisecond {
@@ -336,21 +431,25 @@ func checkLive(dir string) error {
 	if n := corePIDs(); len(n) != 1 || n[0] == core[0] {
 		return p.fail("ядро упало", fmt.Errorf("процессы %v", n))
 	}
-	fmt.Printf("OK ядро упало: VPN снова работает через %.1f с, через VPN %d, не открылось %d, мимо VPN %d\n", took.Seconds(), vpn, failed, len(leaks))
+	fmt.Printf("OK ядро упало: VPN снова работает через %.1f с, через VPN %d и %d UDP, не открылось %d, мимо VPN %d и %d UDP\n", took.Seconds(), vpn, packets, failed, len(leaks), len(bare))
 
-	// Отключили сами: выход открыт
+	// Отключили сами: выход открыт. Заодно видно, что утечку эта проверка заметила бы: теперь всё идёт мимо VPN
+	pr.take()
+	udp.take()
 	if _, err := p.call("disconnect"); err != nil {
 		return p.fail("отключение", err)
 	}
-	if err := wait(10*time.Second, func() error {
-		res, err := (&http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}).Get(page)
-		if err == nil {
-			_ = res.Body.Close()
+	seen, seenUDP := 0, 0
+	if err := wait(20*time.Second, func() error {
+		_, _, leaks := pr.take()
+		_, bare := udp.take()
+		if seen, seenUDP = seen+len(leaks), seenUDP+len(bare); seen == 0 || seenUDP == 0 {
+			return fmt.Errorf("напрямую: соединений %d, пакетов UDP %d", seen, seenUDP)
 		}
-		return err
+		return nil
 	}); err != nil {
-		return p.fail("после отключения VPN интернета нет", err)
+		return p.fail("после отключения VPN интернета нет, или проверка не видит утечек", err)
 	}
-	fmt.Println("OK после отключения интернет работает напрямую")
+	fmt.Printf("OK после отключения интернет работает напрямую, и проверка это видит: мимо VPN %d и %d UDP\n", seen, seenUDP)
 	return nil
 }

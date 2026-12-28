@@ -64,7 +64,7 @@ jobs:
           UNICONNECT_WFP=1 go test -count=1 -v ./wfp > w.log 2>&1 || bad=1
           cat w.log
           kind=notice; if [ $bad != 0 ]; then kind=error; fi
-          echo "::$kind title=filters of Windows::$(tail -n 25 w.log | cut -c1-400 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+          echo "::$kind title=filters of Windows::$(grep -E '_test\.go:[0-9]+:|^--- (PASS|FAIL): Test(Hold|Rules|Conditions)|^ok|^FAIL|^panic|\.go:[0-9]+:[0-9]+:' w.log | head -n 30 | cut -c1-400 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
           exit $bad
       - name: Installer
         if: (success() || failure()) && runner.os == 'Windows'
