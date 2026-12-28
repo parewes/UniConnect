@@ -37,13 +37,15 @@ jobs:
           bad=0; node --test > t.log 2>&1 || bad=1
           cat t.log
           kind=notice; if [ $bad != 0 ]; then kind=error; fi
-          echo "::$kind title=interface::$( (grep -E '^not ok|✖|Error|expected|actual' t.log | head -n 40; tail -n 9 t.log) | cut -c1-300 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+          echo "::$kind title=interface::$( (grep -A 32 -E '^not ok' t.log | grep -vE 'duration_ms|^ *type:|^ *\.\.\.|^ *---' | head -n 75; tail -n 9 t.log) | cut -c1-300 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
           exit $bad
       - name: Go
         if: success() || failure()
         run: |
           bad=0
           node desktop/logic/testdata/gen-fixtures.mjs > desktop/logic/testdata/fixtures.json || bad=1
+          cp -r app/renderer/. desktop/cmd/uniconnect/web/ # окно: без его файлов программа для Windows не собирается
+          mkdir -p desktop/cmd/uniconnect/web/assets && cp app/assets/* desktop/cmd/uniconnect/web/assets/
           cd desktop
           if [ "$RUNNER_OS" = Windows ]; then export UNICONNECT_WINWS=1; fi
           { go vet ./... && go test -count=1 -v ./...; } > t.log 2>&1 || bad=1
