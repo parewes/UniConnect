@@ -149,7 +149,7 @@ func checkSmart(dir string) error {
 		roads[x.name] = r
 		links = append(links, strings.Replace(strings.Split(link, "#")[0], u.Host, r.l.Addr().String(), 1)+"#"+x.name)
 	}
-	p, err := startProgram(dir, tmp, map[string]any{"autoPick": true, "gameMode": true})
+	p, err := startProgram(dir, tmp, map[string]any{"gameMode": true})
 	if err != nil {
 		return err
 	}
@@ -169,6 +169,9 @@ func checkSmart(dir string) error {
 	}
 	if _, err := p.call("selectServer", servers[0].(map[string]any)["id"]); err != nil {
 		return p.fail("сервер не выбран", err)
+	}
+	if _, err := p.call("setSettings", map[string]any{"autoPick": true}); err != nil { // после выбора: ручной выбор его выключает
+		return p.fail("«Авто-выбор» не включился", err)
 	}
 	if err := p.connect(); err != nil {
 		return err
