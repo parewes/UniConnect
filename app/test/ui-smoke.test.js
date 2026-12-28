@@ -114,7 +114,7 @@ async function boot() {
     addEventListener() {}, removeEventListener() {}, innerWidth: 1280, innerHeight: 800, devicePixelRatio: 1,
     performance: { now: () => Date.now() }, getComputedStyle: () => ({ getPropertyValue: () => '' }),
     ResizeObserver: class { observe() {} unobserve() {} disconnect() {} }, IntersectionObserver: class { observe() {} unobserve() {} disconnect() {} },
-    location: { reload() {}, href: 'http://127.0.0.1/', search: '', hash: '' }, URL, URLSearchParams, Image: class {}, FontFace: class { load() { return Promise.resolve(this); } },
+    location: { reload() {}, href: 'http://127.0.0.1/', search: '', hash: '' }, URL, URLSearchParams, CSS: { escape: String, supports: () => true }, Image: class {}, FontFace: class { load() { return Promise.resolve(this); } },
   });
   ctx.window = Object.assign(ctx, { api });
   const src = (await Promise.all(SCRIPTS.map((f) => readFile(new URL(`../renderer/${f}`, import.meta.url), 'utf8')))).join('\n')
@@ -203,8 +203,25 @@ test('Zapret: сервисы, свои программы, файл и вруч�
 
   // во вкладке «Приложения» программа из Zapret помечена меткой
   t.setPage('apps'); t.draw(); await tick();
-  const csApp = all(main, (n) => hasCls(n, 'pitem') && !hasCls(n, 'pfolder') && n.textContent.includes('Counter-Strike 2'))[0];
-  assert.ok(csApp && all(csApp, (n) => hasCls(n, 'zap')).length === 1, 'метка Zapret у CS2 в «Приложениях»');
+  const csApp = () => all(main, (n) => hasCls(n, 'pitem') && !hasCls(n, 'pfolder') && n.textContent.includes('Counter-Strike 2'))[0];
+  Object.assign(t.S.zapret, { enabled: true, bypassVpn: true }); // метка есть, только пока Zapret включён
+  t.draw();
+  assert.ok(csApp() && all(csApp(), (n) => hasCls(n, 'zap')).length === 1, 'метка Zapret у CS2 в «Приложениях»');
+
+  // игры с античитом идут мимо VPN и Zapret: так и написано, и метки Zapret у них нет
+  t.S.zapret.antiCheat = { on: true, services: ['vgc.exe'], games: ['VALORANT.exe', 'cs2.exe'] };
+  t.draw();
+  assert.match(csApp().textContent, /Античит: напрямую/);
+  assert.equal(all(csApp(), (n) => hasCls(n, 'zap')).length, 0);
+  t.setPage('zapret'); t.draw();
+  const riot = () => all(main, (n) => hasCls(n, 'pfolder') && n.textContent.includes('Valorant + Riot Client'))[0];
+  assert.match(riot().textContent, /идёт мимо Zapret/);
+  t.S.zapret.antiCheat.on = false; // настройка выключена: Zapret не трогает только сам античит
+  t.draw();
+  assert.match(riot().textContent, /Сам античит идёт мимо Zapret/);
+  t.setPage('apps'); t.draw();
+  assert.doesNotMatch(csApp().textContent, /Античит/);
+  delete t.S.zapret.antiCheat;
   t.setPage('zapret'); t.draw(); await tick();
 
   // счётчик и фильтр «Выбрано»
