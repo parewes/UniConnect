@@ -16,6 +16,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/url"
@@ -85,14 +86,17 @@ func (j *journal) tail(n int) string {
 // Порт, свободный и для TCP, и для UDP: сервер Shadowsocks занимает оба, а в Windows
 // часть UDP-портов зарезервирована системой, даже когда TCP с тем же номером свободен.
 func freePort() int {
+	// Windows резервирует порты целыми сотнями подряд, поэтому берём случайные и ниже тех, что система раздаёт сама
 	var last error
-	for i := 0; i < 50; i++ {
-		l, err := net.Listen("tcp", "127.0.0.1:0")
+	for range 200 {
+		port := 20000 + rand.IntN(12000)
+		addr := fmt.Sprintf("127.0.0.1:%d", port)
+		l, err := net.Listen("tcp", addr)
 		if err != nil {
-			panic(err)
+			last = err
+			continue
 		}
-		port := l.Addr().(*net.TCPAddr).Port
-		u, err := net.ListenPacket("udp", fmt.Sprintf("127.0.0.1:%d", port))
+		u, err := net.ListenPacket("udp", addr)
 		_ = l.Close()
 		if err != nil {
 			last = err
