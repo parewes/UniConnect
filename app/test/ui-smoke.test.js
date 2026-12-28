@@ -209,16 +209,16 @@ test('Zapret: сервисы, свои программы, файл и вруч�
   assert.ok(csApp() && all(csApp(), (n) => hasCls(n, 'zap')).length === 1, 'метка Zapret у CS2 в «Приложениях»');
 
   // игры с античитом идут мимо VPN и Zapret: так и написано, и метки Zapret у них нет
-  t.S.zapret.antiCheat = { on: true, services: ['vgc.exe'], games: ['VALORANT.exe', 'cs2.exe'] };
+  t.S.zapret.antiCheat = { on: true, services: ['csgo.exe'], games: ['cs2.exe'] };
   t.draw();
   assert.match(csApp().textContent, /Античит: напрямую/);
   assert.equal(all(csApp(), (n) => hasCls(n, 'zap')).length, 0);
   t.setPage('zapret'); t.draw();
-  const riot = () => all(main, (n) => hasCls(n, 'pfolder') && n.textContent.includes('Valorant + Riot Client'))[0];
-  assert.match(riot().textContent, /идёт мимо Zapret/);
+  const folder = () => all(main, (n) => hasCls(n, 'pfolder') && n.textContent.includes('Counter-Strike 2'))[0];
+  assert.match(folder().textContent, /Игра с античитом: идёт мимо Zapret/);
   t.S.zapret.antiCheat.on = false; // настройка выключена: Zapret не трогает только сам античит
   t.draw();
-  assert.match(riot().textContent, /Сам античит идёт мимо Zapret/);
+  assert.match(folder().textContent, /Сам античит идёт мимо Zapret/);
   t.setPage('apps'); t.draw();
   assert.doesNotMatch(csApp().textContent, /Античит/);
   delete t.S.zapret.antiCheat;
