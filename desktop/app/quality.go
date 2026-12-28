@@ -277,23 +277,22 @@ func (q *qualityBook) sum(key string, at time.Time, hours int) qualitySum {
 }
 
 // save пишет историю на диск, если она изменилась. Старые сети и серверы убираются.
-func (q *qualityBook) save() {
+func (q *qualityBook) save() bool {
 	q.mu.Lock()
 	if !q.dirty {
 		q.mu.Unlock()
-		return
+		return false
 	}
 	q.trim()
 	data, err := json.Marshal(M{"v": 1, "nets": q.nets})
 	q.dirty = false
 	q.mu.Unlock()
 	if err != nil {
-		return
+		return false
 	}
 	_ = os.MkdirAll(filepath.Dir(q.file), 0o755)
-	if tmp := q.file + ".tmp"; os.WriteFile(tmp, data, 0o644) == nil {
-		_ = os.Rename(tmp, q.file)
-	}
+	tmp := q.file + ".tmp"
+	return os.WriteFile(tmp, data, 0o644) == nil && os.Rename(tmp, q.file) == nil
 }
 
 func (q *qualityBook) trim() {

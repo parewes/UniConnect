@@ -361,9 +361,8 @@ func (b *Backend) smartTick() time.Duration {
 			}
 		}
 		b.pushQuality()
-		if now.Sub(c.saved) > 5*time.Minute {
+		if now.Sub(c.saved) > 5*time.Minute && b.quality.save() {
 			c.saved = now
-			b.quality.save()
 		}
 	}
 	game, managed := b.inGame(), false
@@ -494,7 +493,7 @@ func (b *Backend) smartGroup(h *hotSel, tag string, game, first bool) bool {
 		to := instead(began, cur, order, know())
 		if to != "" {
 			dark(false)
-			b.smartMove(h, tag, cur, to, st, true, "не отвечает")
+			b.smartMove(h, tag, cur, to, st, true, "Прежний сервер не отвечает")
 			return true
 		}
 		if !st.dark { // пропал интернет, а не сервер
@@ -518,7 +517,7 @@ func (b *Backend) smartGroup(h *hotSel, tag string, game, first bool) bool {
 	}
 	members := know()
 	if to := st.better(time.Now(), cur, order, members, h.tolerance[tag], game, first); to != "" {
-		why := "нашёлся сервер быстрее"
+		why := "Нашёлся сервер быстрее"
 		if !first {
 			why = smartWhy(members[cur], members[to])
 		}
@@ -545,9 +544,9 @@ func smartWhy(old, next smartMember) string {
 	a, lost := about(old)
 	c, _ := about(next)
 	if lost > 0 {
-		return fmt.Sprintf("стал хуже: %d мс, потерь %d%%; у нового %d мс", a, lost, c)
+		return fmt.Sprintf("Прежний сервер стал хуже: %d мс, потерь %d%%; у нового %d мс", a, lost, c)
 	}
-	return fmt.Sprintf("стал хуже: %d мс, у нового %d мс", a, c)
+	return fmt.Sprintf("Прежний сервер стал хуже: %d мс, у нового %d мс", a, c)
 }
 
 func (b *Backend) smartMove(h *hotSel, tag, from, to string, st *smartState, dead bool, why string) {
@@ -570,5 +569,5 @@ func (b *Backend) smartMove(h *hotSel, tag, from, to string, st *smartState, dea
 		n := b.closeVia(tag, from)
 		how = fmt.Sprintf("соединений переведено: %d", n)
 	}
-	b.Log(fmt.Sprintf("Умное переключение: «%s» → «%s». Прежний сервер %s; %s.", from, to, why, how))
+	b.Log(fmt.Sprintf("Умное переключение: «%s» → «%s». %s; %s.", from, to, why, how))
 }
