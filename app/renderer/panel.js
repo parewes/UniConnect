@@ -10,7 +10,7 @@
 let pnTab = 'overview';
 const PN = { series: [], conns: null, rules: null, rulesAt: 0, watchAt: 0, el: null, busy: false, had: false,
   sq: '', sFilter: 'all', sSort: 'ping', cq: '', cdir: 'all', lf: 'all', lq: '' };
-const PN_TABS = [['overview', 'Обзор'], ['servers', 'Серверы'], ['conns', 'Соединения'], ['rules', 'Правила'], ['logs', 'Логи']];
+const PN_TABS = [['overview', 'Обзор'], ['servers', 'Серверы'], ['quality', 'Качество'], ['conns', 'Соединения'], ['rules', 'Правила'], ['logs', 'Логи']];
 const PN_MAX = 120; // сколько точек держим на графике (≈ 3 минуты)
 
 const fmtSpeed = (n) => `${fmtBytes(n ?? 0)}/с`;
@@ -176,6 +176,26 @@ function pnServers() {
   body];
 }
 
+/* ---- вкладка «Качество»: история проверок каждого сервера ---- */
+function pnQuality() {
+  const rows = S.servers.filter((x) => S.quality?.[x.id]).map((x) => ({ x, q: S.quality[x.id] }))
+    .sort((p, r) => r.q.score - p.q.score || (p.q.day?.ms ?? 1e9) - (r.q.day?.ms ?? 1e9));
+  const cell = (q) => h('div', {}, h('div', {}, qText(q)), q && h('div', { class: 'meta' }, q.loss >= 100 ? `проверок: ${q.n}` : `скачки ${q.jitter} мс · проверок: ${q.n}`));
+  return [h('div', { class: 'flex pn-bar' },
+    h('div', { class: 'grow sub' }, 'Как серверы работали в этой сети: настоящие запросы через них, пока VPN подключён. Больше всего на рейтинг влияют потери, потом задержка и её скачки. По этой истории выбирает «Авто-выбор».'),
+    rows.length > 0 && h('button', { class: 'btn small', onclick: safe(async () => { if (await ask('Очистить историю качества серверов?')) { await call('qualityClear'); toast('История очищена'); } }) }, 'Очистить историю')),
+  h('div', { class: 'ptable' },
+    rows.length > 0 && h('div', { class: 'tr th cq' }, h('div', {}, 'Сервер'), h('div', {}, 'Рейтинг'), h('div', {}, 'Час'), h('div', {}, 'Сутки'), h('div', {}, 'Неделя')),
+    rows.map(({ x, q }) => {
+      const [cls, word] = qGrade(q.score);
+      return h('div', { class: 'tr cq' + (x.id === S.selectedServerId ? ' sel' : '') },
+        h('div', { class: 'ellipsis' }, nameNodes(x.name)),
+        h('div', {}, h('span', { class: 'tag' + (cls ? ' ' + cls : '') }, q.score < 0 ? word : `${q.score} · ${word}`)),
+        cell(q.hour), cell(q.day), cell(q.week));
+    }),
+    !rows.length && h('div', { class: 'sub pempty' }, 'Истории пока нет. Подключитесь к VPN: UniConnect сам проверяет серверы раз в пару минут.'))];
+}
+
 /* ---- вкладка «Соединения» ---- */
 function pnPaintConns() {
   const box = PN.el?.connBox;
@@ -264,7 +284,7 @@ function pnLogs() {
 function pagePanel() {
   PN.el = null;
   if (Date.now() - PN.watchAt > 8000) pnWatch();
-  const body = { overview: pnOverview, servers: pnServers, conns: pnConns, rules: pnRules, logs: pnLogs }[pnTab] ?? pnOverview;
+  const body = { overview: pnOverview, servers: pnServers, quality: pnQuality, conns: pnConns, rules: pnRules, logs: pnLogs }[pnTab] ?? pnOverview;
   return [h('div', { class: 'flex pn-head' }, h('h1', { style: 'margin:0' }, 'Панель'), h('div', { class: 'grow' }),
     h('button', { class: 'btn small', title: 'zashboard и другие панели в браузере', onclick: () => openWebPanel() }, icon('globe', 16), ' Веб-панель'),
     Seg(PN_TABS, pnTab, (v) => { pnTab = v; PN.el = null; draw(); })), body()];

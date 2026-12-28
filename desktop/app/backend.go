@@ -34,7 +34,7 @@ func defaultSettings() M {
 		"onboarded": false, "geoUpdateDays": 7, "remoteDirect": true, "launcherDirect": true, "antiCheatDirect": true, "blockQuic": true, "gameMode": true, "toasts": "all", "serviceSets": M{}, "setExtras": M{}, "sendHwid": true, "tlsFingerprint": "auto",
 		"logLevel": "warning", "sniffQuic": false, "socksPort": 10808, "httpPort": 10809, "userAgent": "auto", "lan": false,
 		"autoHealth": true, "accessLog": false, "bypassMesh": true, "checkUpdates": true, "tunEngine": "singbox", "awgPath": "",
-		"autostart": false, "bootStart": false, "lang": "system", "appIcon": "classic", "uiMode": "advanced", "mainOff": false, "routesKeep": true, "warmCore": true, "tunnelV": 2, "routesOff": L{}, "autoProto": false, "autoProtoMode": "together", "autoPick": false, "svc": M{"server": ""}, "killSwitch": false, "updates": M{"auto": true, "autoInstall": false}, "webPanel": "uniconnect",
+		"autostart": false, "bootStart": false, "lang": "system", "appIcon": "classic", "uiMode": "advanced", "mainOff": false, "routesKeep": true, "warmCore": true, "tunnelV": 2, "routesOff": L{}, "autoProto": false, "autoProtoMode": "together", "autoPick": false, "smartSwitch": true, "svc": M{"server": ""}, "killSwitch": false, "updates": M{"auto": true, "autoInstall": false}, "webPanel": "uniconnect",
 		"trayOnClose": true, "trayOnMinimize": false,
 		"auto": M{"mode": "selected", "ids": L{}, "failover": false}, "warp": M{"on": false, "mode": "chain"},
 		"ping":  Copy(defaultPing),
@@ -217,6 +217,9 @@ type Backend struct {
 	liveSelected                     string            // какой сервер был выбран, когда она применилась
 	selNow                           map[string]string // селекторы, переключённые через API после запуска
 	modeNow                          string            // режим Clash, переключённый через API после запуска
+	quality                          *qualityBook      // история качества серверов (quality.go)
+	qualityNow                       M                 // она же для окна
+	smart                            *smartCtl         // умное переключение (smart.go)
 	hotGen                           atomic.Int64      // растёт при каждом переключении через API ядра
 	quitting                         atomic.Bool
 	proxyMu                          sync.Mutex   // прокси Windows ставит и снимает кто-то один
@@ -249,6 +252,7 @@ func New(dataDir, runtimeDir, rootDir string, emit func(string, any)) *Backend {
 			b.saveAndPush()
 		}}
 	b.stats = &Stats{getInfo: b.statsInfo, emit: emit}
+	b.quality, b.smart = newQualityBook(filepath.Join(dataDir, "quality.json")), newSmartCtl()
 	b.zapret = newZapret(b)
 	b.tg = newTgWS(b)
 	UniAvailable = b.core.Installed() // один раз, пока окно ещё не подключено
@@ -327,6 +331,7 @@ func (b *Backend) Init() {
 		b.Log("Аварийное отключение: снята блокировка, оставшаяся после прошлого запуска.")
 	}
 	b.startTimers()
+	go b.smartLoop()
 	go b.safe(func() {
 		b.zapret.Info()
 		if Truthy(Path(b.state, "zapret", "enabled")) {
@@ -352,6 +357,9 @@ func (b *Backend) Log(text string) {
 func (b *Backend) onCoreLog(line string) {
 	if reNoise.MatchString(line) || b.countDirectFail(line) {
 		return
+	}
+	if smartHint(line) {
+		b.smart.hint()
 	}
 	b.mu.Lock()
 	b.logs = append(b.logs, line)
@@ -544,7 +552,7 @@ func (b *Backend) PublicState() M {
 		"servers": srv, "subscriptions": subs, "serviceSetCatalog": RuleSetCatalog(), "telegramProxies": tgs,
 		"hwid": s["hwid"], "geoUpdatedAt": s["geoUpdatedAt"], "selectedServerId": s["selectedServerId"], "profile": s["profile"],
 		"profilePresets": PresetInfo(), "profiles": profs, "apps": apps, "protocols": ToL(uniqStr(protos)), "settings": set,
-		"status": b.status, "admin": b.admin, "tunReady": tunReady, "pings": b.pings, "pingAt": b.pingAt, "pingHow": b.pingHow, "health": b.health,
+		"status": b.status, "admin": b.admin, "tunReady": tunReady, "pings": b.pings, "pingAt": b.pingAt, "pingHow": b.pingHow, "health": b.health, "quality": b.qualityNow,
 		"pinging": nilIfEmpty(b.pingRun), "lanAddresses": ToL(lanAddresses()), "ports": nilIfEmpty(b.ports), "platform": osName,
 		"shell": "go", "cores": M{"xray": false, "singbox": false, "awg": false, "uni": b.core.Installed()},
 		"update": b.updatePublic(), "version": Version, "providerRules": b.providersPublicLocked(), "warp": warp, "zapret": b.zapretPublic(), "unblock": normalizeUnblock(s["unblock"]), "ubBusy": b.ubBusy,
@@ -872,7 +880,7 @@ func (b *Backend) SetSettings(patch M) error {
 		b.zapret.refreshLists(nil) // winws сам подхватывает изменённые списки
 	}
 	var changed []string
-	for _, k := range []string{"mode", "tun", "systemProxy", "ipType", "tlsFingerprint", "serviceSets", "setExtras", "remoteDirect", "launcherDirect", "antiCheatDirect", "blockQuic", "sniffQuic", "logLevel", "core", "lan", "tunEngine", "routesOff", "autoProto", "autoProtoMode", "routesKeep", "guard", "svc", "autoPick"} {
+	for _, k := range []string{"mode", "tun", "systemProxy", "ipType", "tlsFingerprint", "serviceSets", "setExtras", "remoteDirect", "launcherDirect", "antiCheatDirect", "blockQuic", "sniffQuic", "logLevel", "core", "lan", "tunEngine", "routesOff", "autoProto", "autoProtoMode", "routesKeep", "guard", "svc", "autoPick", "smartSwitch"} {
 		if v, ok := patch[k]; ok && !jsonEqual(v, old[k]) {
 			changed = append(changed, k)
 		}
@@ -1500,6 +1508,7 @@ func (b *Backend) Shutdown() {
 	b.stopReconnect()
 	b.stopTimers()
 	b.stats.Stop()
+	b.quality.save()
 	b.zapret.Shutdown()
 	b.op.Lock()
 	b.disconnectLocked()

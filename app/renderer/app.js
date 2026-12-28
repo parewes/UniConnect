@@ -148,6 +148,16 @@ const srvTags = (s) => (s.autoGroup ? [h('span', { class: 'tag hi' }, 'АВТО'
   s.engines?.length === 1 && h('span', { class: 'tag' }, ENGINE_LABEL[s.engines[0]]),
 ]);
 
+/* ---- качество серверов: рейтинг по истории настоящих проверок через сервер ---- */
+const qGrade = (n) => (n < 0 ? ['', 'мало данных'] : n >= 85 ? ['ok', 'отлично'] : n >= 65 ? ['ok', 'хорошо'] : n >= 40 ? ['', 'средне'] : ['bad', 'плохо']);
+const qText = (q) => (!q ? 'нет проверок' : q.loss >= 100 ? 'не отвечал' : `${q.ms} мс, потери ${q.loss}%`);
+function qualityTag(x) {
+  const q = S.quality?.[x.id];
+  if (!q || q.score < 0) return null;
+  const [cls, word] = qGrade(q.score);
+  return h('span', { class: 'tag' + (cls ? ' ' + cls : ''), title: `Рейтинг ${q.score} из 100, ${word}. За сутки: ${qText(q.day)}. За неделю: ${qText(q.week)}` }, `★ ${q.score}`);
+}
+
 /* ================= боковая панель ================= */
 const NAV = [['home', 'shield', 'Главная'], ['panel', 'chart', 'Панель: трафик и серверы'], ['servers', 'servers', 'Серверы'], ['apps', 'apps', 'Приложения'], ['zapret', 'bolt', 'Zapret'], ['routing', 'routing', 'Маршрутизация'], ['bridges', 'chain', 'Мосты и WARP'], ['logs', 'logs', 'Логи']];
 /* ---- права для TUN на macOS / Linux ---- */
@@ -933,8 +943,8 @@ function pageHome() {
   const hero = h('div', { class: 'hero' }, HM.speedRow, HM.orb, box('srv', 'srvname ellipsis'), showIp && box('ip', 'ip-under'), HM.stateEl, h('div', { class: 'flex center hero-meta' }, box('prot'), HM.ping, HM.mem, HM.auto),
     h('div', { class: 'flex center hero-acts' },
       h('button', { class: 'hbtn', onclick: checkNow }, icon('gauge', 16), 'Проверить соединение'),
-      HM.pick = h('button', { class: 'hbtn toggle' + (S.settings.autoPick ? ' on' : ''), title: 'Авто-выбор: ядро само держит самый быстрый сервер из списка автоподключения и уходит с упавшего. Включается и выключается мгновенно, как TUN',
-        onclick: safe(async () => { const v = !S.settings.autoPick; await patchSettings({ autoPick: v }); toast(v ? 'Авто-выбор включён: работает самый быстрый сервер' : 'Авто-выбор выключен: снова выбранный сервер'); }) }, h('i', { class: 'tdot' }), icon('wand', 16), 'Авто-выбор'),
+      HM.pick = h('button', { class: 'hbtn toggle' + (S.settings.autoPick ? ' on' : ''), title: 'Авто-выбор: работает лучший сервер из списка автоподключения, с упавшего UniConnect уходит сам. Включается и выключается мгновенно, как TUN',
+        onclick: safe(async () => { const v = !S.settings.autoPick; await patchSettings({ autoPick: v }); toast(v ? 'Авто-выбор включён: работает лучший сервер из списка' : 'Авто-выбор выключен: снова выбранный сервер'); }) }, h('i', { class: 'tdot' }), icon('wand', 16), 'Авто-выбор'),
       h('button', { class: 'hbtn', onclick: () => runDiag() }, icon('info', 16), 'Диагностика')));
   const actions = h('div', { class: 'actions' },
     h('button', { class: 'btn big', onclick: () => go('servers') }, icon('plus', 18), ' Добавить'),
@@ -1239,7 +1249,7 @@ function pageServers() {
     return h('div', { class: 'srv' + (x.id === S.selectedServerId ? ' sel' : '') + (x.supported ? '' : ' off'), style: `--i:${Math.min(i, 14)}`, onclick: safe(() => call('selectServer', x.id)) },
       h('i', { class: 'dot ' + a.cls, 'data-dot': x.id, title: a.text }),
       h('div', { class: 'grow' }, h('div', { class: 'title ellipsis' }, nameNodes(x.name)),
-        h('div', { class: 'flex', style: 'margin-top:4px' }, srvTags(x), !x.supported && h('span', { class: 'tag' }, 'не поддерживается'))),
+        h('div', { class: 'flex', style: 'margin-top:4px' }, srvTags(x), qualityTag(x), !x.supported && h('span', { class: 'tag' }, 'не поддерживается'))),
       ...pingCells(a, x.id),
       pingOneBtn(x),
       x.supported && x.ubTcp && h('button', { class: 'ibtn ub' + (S.unblock?.[x.id]?.on ? ' on' : ''), title: S.unblock?.[x.id]?.on ? 'Разблокировка включена' : 'Разблокировать сервер', onclick: (e) => { e.stopPropagation(); openUnblock(x.id); } }, icon('unlock', 16)),
@@ -1857,6 +1867,10 @@ function autoCard() {
         try { await call('setSettings', { bootStart: v }); toast(v ? 'VPN будет запускаться при загрузке Windows' : 'Запуск до входа в систему выключен'); } catch (e) { draw(); throw e; }
       }))),
     Row('Переключаться при сбое', 'Если сервер перестал отвечать, UniConnect сам подключится к следующему. Проверка идёт примерно раз в 25 секунд', Switch(a.failover, (v) => setAuto({ failover: v }))),
+    Row('Умное переключение', s.smartSwitch !== false
+      ? '«Авто-выбор» и ваши группы «Авто» помнят, как серверы работали раньше. Случайная задержка сервер не меняет; если он стал хуже надолго, новые соединения пойдут через другой, а открытые не оборвутся. Во время игры меняется только сервер, который перестал отвечать'
+      : 'Сейчас сервер выбирает ядро по последнему замеру: при переходе все соединения обрываются',
+      Switch(s.smartSwitch !== false, (v) => patchSettings({ smartSwitch: v }))),
     Row('Какой сервер выбирать', AUTO_HINT[a.mode], Seg(AUTO_MODES, a.mode, (v) => setAuto({ mode: v }))),
     h('div', { class: 'flex' },
       h('input', { type: 'text', placeholder: 'Поиск среди серверов…', style: 'max-width:240px', value: autoQ, oninput: (e) => { autoQ = e.target.value; clearTimeout(autoCard.t); autoCard.t = setTimeout(draw, 250); } }),
@@ -1872,7 +1886,7 @@ function autoCard() {
         Switch(on, (v) => toggle(x.id, v)),
         h('i', { class: 'dot ' + av.cls, title: av.text }),
         h('div', { class: 'grow ellipsis' }, nameNodes(x.name), x.warp && h('span', { class: 'tag hi', style: 'margin-left:6px' }, 'WARP'), x.id === S.selectedServerId && h('span', { class: 'tag', style: 'margin-left:6px' }, 'выбран')),
-        ...pingCells(av, x.id),
+        qualityTag(x), ...pingCells(av, x.id),
         a.mode === 'order' && on && h('div', { class: 'flex tight' },
           h('button', { class: 'ibtn', title: 'Выше', disabled: i <= 0, onclick: () => move(x.id, -1) }, '↑'),
           h('button', { class: 'ibtn', title: 'Ниже', disabled: i < 0 || i >= eff.length - 1, onclick: () => move(x.id, 1) }, '↓')));
@@ -2285,8 +2299,8 @@ let warpBusy = false;
 let bridgeDraft = { exit: '', via: '' };
 // Своя группа «Авто»: выбранные серверы, подключение само держит самый быстрый и переходит на другой при сбое
 let agDraft = null;
-const AG_TOL = [[50, 'Всегда самый быстрый', 'Переключается, как только другой сервер стал быстрее хоть на 50 мс'],
-  [150, 'Сбалансированно', 'Переключается, если другой быстрее на 150 мс или текущий перестал отвечать'],
+const AG_TOL = [[50, 'Всегда самый быстрый', 'Переходит, когда другой сервер стабильно быстрее хоть на 60 мс'],
+  [150, 'Сбалансированно', 'Переходит, если другой стабильно быстрее на 150 мс или текущий перестал отвечать'],
   [500, 'Держаться за текущий', 'Переходит на другой почти только при сбое: меньше переподключений в играх и звонках']];
 function autoGroupCard() {
   const groups = S.servers.filter((x) => x.autoGroup);
@@ -2527,6 +2541,7 @@ window.api.onEvent((name, payload) => {
     if (S) { const was = S.pinging; S.pinging = payload; if (was && payload && was.scope === payload.scope) patchPingRun(); else render(); }
   }
   else if (name === 'health') { if (S) { S.health = payload; if (page === 'home' || page === 'servers') render(); } }
+  else if (name === 'quality') { if (S) { S.quality = payload; if (page === 'servers' || page === 'panel' && pnTab === 'quality') render(); } }
   else if (name === 'progress') { progress = payload; if (page === 'home' || page === 'settings') render(); }
   else if (name === 'traffic') { if (S) { S.traffic = payload; pnOnTraffic(payload); } }
   else if (name === 'log') { logs.push(payload); if (logs.length > 1000) logs.shift(); scheduleLog(); }

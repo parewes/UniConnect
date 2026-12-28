@@ -89,6 +89,7 @@ func (s *Server) api() map[string]apiFn {
 		"selectServer":            func(a L) (any, error) { return nil, b.SelectServer(sarg(a, 0)) },
 		"pingAll":                 func(a L) (any, error) { return b.PingServers("all", Obj(arg(a, 0))) },
 		"pingCancel":              func(L) (any, error) { b.CancelPing(); return nil, nil },
+		"qualityClear":            func(L) (any, error) { b.QualityClear(); return nil, nil },
 		"pingSubscription":        func(a L) (any, error) { return b.PingServers(sarg(a, 0), Obj(arg(a, 1))) },
 		"setSettings":             func(a L) (any, error) { return nil, b.SetSettings(marg(a, 0)) },
 		"providerRulesAdd":        func(a L) (any, error) { return b.AddProviderRules(Obj(arg(a, 0))) },

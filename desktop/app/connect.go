@@ -1217,14 +1217,15 @@ func (b *Backend) prepareCore(tun bool, slot int, eff *effective, set M) (*prepa
 		groupID = Str(eff.group["id"])
 	}
 	together := OrS(Str(set["autoProtoMode"]), "together") == "together"
-	hot := selectionConfig(gen.Config, gen.ServerTags, groups, resolved, Str(server["id"]), groupID, Truthy(set["autoProto"]), in.ServiceVia, b.core.HasBalance(), together, b.poolIDs(), Truthy(set["autoPick"]))
+	hot := selectionConfig(gen.Config, gen.ServerTags, groups, resolved, Str(server["id"]), groupID, Truthy(set["autoProto"]), in.ServiceVia, b.core.HasBalance(), together, b.poolIDs(), Truthy(set["autoPick"]), set["smartSwitch"] != false)
+	b.seedSmart(gen.Config, hot)
 	if eff.via != nil || Truthy(Obj(set["warp"])["on"]) {
 		hot.ok = false
 	}
 	autoNames := hot.names[hot.cur]
 	switch hot.kinds[hot.cur] {
 	case "pool":
-		note("Авто-выбор: %d серверов в списке — работает самый быстрый, при сбое ядро само уходит на другой.", len(autoNames))
+		note("Авто-выбор: %d серверов в списке — работает лучший, с упавшего UniConnect уходит сам.", len(autoNames))
 	case "group":
 		note("Группа «%s»: %s — %s", eff.group["name"], joinNames(autoNames), map[bool]string{true: "работают вместе, при сбое нагрузка уходит на остальные.", false: "работает самый быстрый, при сбое подключение переходит на другой."}[Str(Obj(eff.group["autoGroup"])["mode"]) == "balance" && b.core.HasBalance()])
 	case "proto":

@@ -126,6 +126,16 @@ jobs:
           kind=notice; if [ $bad != 0 ]; then kind=error; fi
           echo "::$kind title=program $RUNNER_OS, core ${{ matrix.core }}::$(grep -v '^go: ' s.log | tail -n 40 | cut -c1-1500 | sed 's/^::error:://; s/%/%25/g' | awk '{printf "%s%%0A", $0}')"
           exit $bad
+      # Около десяти минут, поэтому с одним ядром: оно здесь только выполняет команды программы.
+      - name: Smart switching
+        if: (success() || failure()) && matrix.core == 'own-engine'
+        run: |
+          bad=0; top="$PWD"
+          (cd app/desktop && go run ./tools/smoke -dir "$top/pkg/UniConnect" -smart) > m.log 2>&1 || bad=1
+          cat m.log
+          kind=notice; if [ $bad != 0 ]; then kind=error; fi
+          echo "::$kind title=smart switching $RUNNER_OS::$(grep -v '^go: ' m.log | tail -n 40 | cut -c1-3000 | sed 's/^::error:://; s/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+          exit $bad
       # Настоящие параметры Windows этой машины: прокси не должен остаться после выключения VPN, сбоя и выключения Windows.
       - name: The proxy of Windows
         if: (success() || failure()) && runner.os == 'Windows'

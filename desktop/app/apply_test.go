@@ -185,7 +185,7 @@ func TestStrictCoreCheck(t *testing.T) {
 			if in.RouteSwitch {
 				mainSwitchConfig(gen.Config, mainOff)
 			}
-			h := selectionConfig(gen.Config, gen.ServerTags, groups, nil, "a", "", true, "b", true, true, []string{"a", "b", "c"}, false)
+			h := selectionConfig(gen.Config, gen.ServerTags, groups, nil, "a", "", true, "b", true, true, []string{"a", "b", "c"}, false, mode == "rules")
 			if in.RouteSwitch && h.routeTo("g1") != "grp-g1" {
 				t.Errorf("группа недоступна для переключения: %v", h.tags)
 			}

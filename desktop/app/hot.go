@@ -28,6 +28,12 @@ type hotSel struct {
 	svc     string              // что выбрано в svc («» — канала нет)
 	ok      bool                // можно переключать без переподключения
 	options map[string][]string // селектор → что в нём есть
+
+	// умное переключение (smart.go): группы, в которых сервер выбирает программа, а не ядро
+	ids       map[string]string   // тег сервера → его id
+	smart     map[string][]string // тег группы → теги участников
+	first     map[string]string   // тег группы → с кого начали
+	tolerance map[string]int      // тег группы → на сколько мс другой сервер должен быть лучше
 }
 
 type groupInfo struct {
@@ -36,8 +42,9 @@ type groupInfo struct {
 }
 
 // selectionConfig дописывает в конфиг группы и выставляет, что выбрано в proxy и svc.
-func selectionConfig(cfg M, serverTags M, groups []groupInfo, resolved map[string][]string, selID, groupID string, autoProto bool, svcID string, canBalance, protoTogether bool, pool []string, autoPick bool) *hotSel {
-	h := &hotSel{tags: map[string]string{}, auto: map[string]string{}, names: map[string][]string{}, kinds: map[string]string{}, bal: map[string]bool{}}
+func selectionConfig(cfg M, serverTags M, groups []groupInfo, resolved map[string][]string, selID, groupID string, autoProto bool, svcID string, canBalance, protoTogether bool, pool []string, autoPick, smart bool) *hotSel {
+	h := &hotSel{tags: map[string]string{}, auto: map[string]string{}, names: map[string][]string{}, kinds: map[string]string{}, bal: map[string]bool{},
+		ids: map[string]string{}, smart: map[string][]string{}, first: map[string]string{}, tolerance: map[string]int{}}
 	var proxy, svc M
 	byTag := map[string]M{}
 	for _, o := range append(objs(cfg["outbounds"]), objs(cfg["endpoints"])...) {
@@ -60,6 +67,7 @@ func selectionConfig(cfg M, serverTags M, groups []groupInfo, resolved map[strin
 		h.tags[id] = Str(t)
 		idOf[Str(t)] = id
 	}
+	h.ids = idOf
 	add := func(o M) {
 		cfg["outbounds"] = append(Arr(cfg["outbounds"]), o)
 		t := Str(o["tag"])
@@ -80,6 +88,10 @@ func selectionConfig(cfg M, serverTags M, groups []groupInfo, resolved map[strin
 	group := func(tag string, members []string, tolerance int, together bool) M {
 		if together { // «работать сообща»: соединения раскладываются по всем живым участникам, упавший выпадает
 			return M{"type": "balance", "tag": tag, "outbounds": ToL(members), "url": "http://cp.cloudflare.com/generate_204", "interval": "1m", "idle_timeout": "30m"}
+		}
+		if smart { // сервер выбирает программа: история, потери, игра (smart.go)
+			h.smart[tag], h.tolerance[tag] = members, tolerance
+			return M{"type": "selector", "tag": tag, "outbounds": ToL(members), "default": members[0], "interrupt_exist_connections": false}
 		}
 		return M{"type": "urltest", "tag": tag, "outbounds": ToL(members), "url": "http://cp.cloudflare.com/generate_204", "interval": "1m",
 			"tolerance": max(tolerance, 50), "idle_timeout": "30m", "interrupt_exist_connections": true}
@@ -170,7 +182,7 @@ func selectionConfig(cfg M, serverTags M, groups []groupInfo, resolved map[strin
 		}
 		h.names[tag], h.kinds[tag] = names, "proto"
 	}
-	// «Авто-выбор»: пул серверов в одной группе — ядро само держит самый быстрый и уходит с упавшего
+	// «Авто-выбор»: пул серверов в одной группе
 	var poolTags, poolNames []string
 	for _, id := range pool {
 		if t := h.tags[id]; t != "" && !strings.HasPrefix(t, "grp-") && len(poolTags) < 40 {
@@ -178,9 +190,13 @@ func selectionConfig(cfg M, serverTags M, groups []groupInfo, resolved map[strin
 			poolNames = append(poolNames, t)
 		}
 	}
-	if len(poolTags) >= 2 {
+	if len(poolTags) >= 2 && smart {
+		add(group("pool", poolTags, 120, false))
+	} else if len(poolTags) >= 2 {
 		add(M{"type": "urltest", "tag": "pool", "outbounds": ToL(poolTags), "url": "http://cp.cloudflare.com/generate_204", "interval": "2m",
 			"tolerance": 120, "idle_timeout": "30m", "interrupt_exist_connections": true})
+	}
+	if len(poolTags) >= 2 {
 		h.tags["@pool"], h.names["pool"], h.kinds["pool"] = "pool", poolNames, "pool"
 	}
 	pick := func(id string) string {
@@ -453,7 +469,7 @@ func (b *Backend) hotPick(on bool) bool {
 	}
 	next = Merge(next, h.statusFor(tag))
 	b.setStatus("on", next)
-	b.Log(map[bool]string{true: "Авто-выбор включён: ядро держит самый быстрый сервер из списка и уходит с упавшего — без переподключения.", false: "Авто-выбор выключен: снова выбранный сервер."}[on])
+	b.Log(map[bool]string{true: "Авто-выбор включён: работает лучший сервер из списка, с упавшего UniConnect уходит сам — без переподключения.", false: "Авто-выбор выключен: снова выбранный сервер."}[on])
 	return true
 }
 
@@ -499,7 +515,7 @@ func (b *Backend) corePing(s M, probeURL string, timeout time.Duration, attempts
 		return -2
 	}
 	path := fmt.Sprintf("/proxies/%s/delay?timeout=%d&url=%s", url.PathEscape(tag), timeout.Milliseconds(), url.QueryEscape(probeURL))
-	return best(func() int {
+	ms := best(func() int {
 		req, _ := http.NewRequest("GET", fmt.Sprintf("http://127.0.0.1:%d%s", Int(api["apiPort"]), path), nil)
 		req.Header.Set("Authorization", "Bearer "+Str(api["secret"]))
 		res, err := (&http.Client{Timeout: timeout + 2*time.Second, Transport: &http.Transport{Proxy: nil}}).Do(req)
@@ -516,4 +532,11 @@ func (b *Backend) corePing(s M, probeURL string, timeout time.Duration, attempts
 		}
 		return -1
 	}, max(1, attempts))
+	b.mu.Lock()
+	stopped := b.hot != h || Str(b.status["state"]) != "on" // ядро сменилось или остановлено посреди проверки: неудача не говорит о сервере
+	b.mu.Unlock()
+	if probeURL == qualityURL && !(ms < 0 && stopped) { // с другим адресом проверки цифры не сравнить
+		b.quality.add(qualityKey(s), ms, time.Now())
+	}
+	return ms
 }

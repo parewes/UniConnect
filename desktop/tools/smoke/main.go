@@ -5,6 +5,7 @@
 //
 //	go run ./tools/smoke -dir <распакованная папка UniConnect>
 //	go run ./tools/smoke -dir <папка> -proxy    # Windows, только тестовая машина: остаётся ли прокси в параметрах (proxy_windows.go)
+//	go run ./tools/smoke -dir <папка> -smart    # умное переключение: серверы с задержкой, потерями и сбоями (smart.go)
 package main
 
 import (
@@ -40,12 +41,20 @@ func main() {
 		fetch(os.Args[2], os.Args[3])
 		return
 	}
+	if len(os.Args) == 2 && os.Args[1] == "sleep" { // она же под именем игры, см. checkSmart
+		time.Sleep(10 * time.Minute)
+		return
+	}
 	dir := flag.String("dir", "", "папка с UniConnect и bin/uniconnect-core")
 	proxy := flag.Bool("proxy", false, "проверить, что прокси не остаётся в параметрах Windows")
+	smart := flag.Bool("smart", false, "проверить умное переключение серверов (около десяти минут)")
 	flag.Parse()
 	check, done := run, "программа и ядро работают, сайт открылся через сервер"
 	if *proxy {
 		check, done = checkProxy, "прокси не остаётся в параметрах Windows"
+	}
+	if *smart {
+		check, done = checkSmart, "сервер меняется только тогда, когда это нужно"
 	}
 	if err := check(*dir); err != nil {
 		// строка «::error::» видна в GitHub Actions как пометка у шага
@@ -115,7 +124,14 @@ func startServer(dir, tmp string) (link string, log *journal, stop func(), err e
 		return "", nil, nil, err
 	}
 	go func() {
-		_ = http.Serve(site, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, answer) }))
+		_ = http.Serve(site, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			for r.URL.Path == "/stream" && r.Context().Err() == nil { // долгое соединение
+				_, _ = io.WriteString(w, ".")
+				_ = http.NewResponseController(w).Flush()
+				time.Sleep(200 * time.Millisecond)
+			}
+			_, _ = io.WriteString(w, answer)
+		}))
 	}()
 	port := freePort()
 	file := filepath.Join(tmp, "server.json")

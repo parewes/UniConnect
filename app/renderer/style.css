@@ -402,6 +402,7 @@ pre.log.zlog { height: auto; max-height: 220px; min-height: 0; }
 .ptable .tr.c6 { grid-template-columns: 74px minmax(0, 2.4fr) minmax(0, 1.2fr) minmax(0, 1.4fr) 84px 84px; }
 .ptable .tr.c3 { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1.6fr) auto; }
 .ptable .tr.c2 { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); }
+.ptable .tr.cq { grid-template-columns: minmax(0, 1.6fr) 128px repeat(3, minmax(0, 1fr)); }
 .ptable .tags { flex-wrap: nowrap; gap: 4px; overflow: hidden; }
 .ptable.compact .tr { padding: 5px 8px; }
 .chips-wrap { display: flex; flex-wrap: wrap; gap: 6px; max-height: 190px; overflow-y: auto; }

@@ -301,6 +301,25 @@ test('Панель: обзор принимает трафик, вкладки �
   assert.ok(b);
 });
 
+test('Качество серверов: вкладка панели, рейтинг в списке, очистка истории', async () => {
+  const { t, main, calls } = await boot();
+  t.setPage('panel'); t.setTab('quality'); t.draw();
+  assert.match(main.textContent, /Истории пока нет/);
+  const [a, hy] = t.S.servers.map((x) => x.id);
+  const q = (ms, loss, score) => ({ n: 50, ms, loss, jitter: 4, score });
+  t.S.quality = { [a]: { score: 31, hour: null, day: q(640, 22, 31), week: q(600, 20, 35) }, [hy]: { score: 97, hour: q(60, 0, 99), day: q(70, 0, 97), week: q(75, 0.5, 96) } };
+  t.draw();
+  const rows = all(main, (n) => hasCls(n, 'cq') && !hasCls(n, 'th'));
+  assert.equal(rows.length, 2);
+  assert.match(rows[0].textContent, /Hy.*97 · отлично.*60 мс, потери 0%/); // лучший сверху
+  assert.match(rows[1].textContent, /31 · плохо.*нет проверок.*640 мс, потери 22%/);
+  fire(button(main, 'Очистить историю'), 'click');
+  await tick();
+  assert.ok(calls.some((c) => c[0] === 'qualityClear'));
+  t.setPage('servers'); t.draw();
+  assert.match(main.textContent, /★ 97/);
+});
+
 test('Настройки: автоподключение выбирает серверы и режим', async () => {
   const { t, b, main } = await boot();
   t.setPage('set-conn'); t.draw();

@@ -28,7 +28,7 @@ func TestSelectionConfig(t *testing.T) {
 	}}
 	tags := M{"a": "A", "b": "B", "c": "C", "d": "D"}
 	groups := []groupInfo{{g: M{"id": "g1", "autoGroup": M{"mode": "balance"}}, members: []M{{"id": "c", "name": "C"}, {"id": "d", "name": "D"}}}}
-	h := selectionConfig(cfg, tags, groups, map[string][]string{"srv.example": {"5.6.7.8"}}, "a", "", true, "g1", true, true, nil, false)
+	h := selectionConfig(cfg, tags, groups, map[string][]string{"srv.example": {"5.6.7.8"}}, "a", "", true, "g1", true, true, nil, false, true)
 	if !h.ok || h.cur != h.auto["a"] || h.auto["a"] == "" || h.auto["a"] != h.auto["b"] {
 		t.Fatalf("auto protocol group: %+v", h)
 	}
@@ -47,7 +47,7 @@ func TestSelectionConfig(t *testing.T) {
 	}
 	// без поддержки balance в ядре — обычный urltest
 	cfg2 := M{"outbounds": L{M{"type": "selector", "tag": "proxy", "outbounds": L{"A", "B"}, "default": "A"}, ss("A", "1.2.3.4"), ss("B", "1.2.3.4")}}
-	h2 := selectionConfig(cfg2, M{"a": "A", "b": "B"}, nil, nil, "b", "", false, "", false, true, []string{"a", "b"}, true)
+	h2 := selectionConfig(cfg2, M{"a": "A", "b": "B"}, nil, nil, "b", "", false, "", false, true, []string{"a", "b"}, true, false)
 	if h2.cur != "pool" || h2.auto["b"] == "" || h2.tags["@pool"] != "pool" { // «Авто-выбор» включён — выбран пул
 		t.Fatalf("auto pick: %+v", h2)
 	}
