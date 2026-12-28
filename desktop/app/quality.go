@@ -20,7 +20,7 @@ import (
 // хорош дома, может не работать через мобильный интернет. В файле quality.json нет ни адресов, ни имён серверов — только отпечатки.
 
 const (
-	qualityURL     = "http://cp.cloudflare.com/generate_204"
+	qualityURL     = "https://www.gstatic.com/generate_204" // ядро проверяет им же вместо любого адреса http://
 	qualityWeek    = 7 * 24
 	qualityRecent  = 400 // свежих замеров на сервер: час при проверке раз в 10 секунд
 	qualityServers = 300 // серверов на сеть
@@ -91,7 +91,7 @@ func (q qualitySum) score() int {
 	if q.fail == q.n {
 		return 0
 	}
-	s := 100 - min(60, q.loss()*400) - min(30, max(0, q.ms-80)*30/520) - min(10, q.jitter/10)
+	s := 100 - min(60, q.loss()*400) - min(30, max(0, q.ms-100)*30/600) - min(10, q.jitter/10)
 	return int(math.Round(max(1, s)))
 }
 

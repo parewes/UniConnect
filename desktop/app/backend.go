@@ -1477,6 +1477,9 @@ func (b *Backend) ResetAll(o M) bool {
 			b.Log("Сброс: запуск до входа в систему не убран: " + err.Error())
 		}
 	}
+	b.quality.clear() // и из памяти, иначе история запишется снова
+	b.smart.forget()
+	b.pushQuality()
 	entries, _ := os.ReadDir(b.DataDir)
 	for _, e := range entries {
 		if e.Name() == "server.log" || (!Truthy(o["withDownloads"]) && e.Name() == "zapret-bundle") {

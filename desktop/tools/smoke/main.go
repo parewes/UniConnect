@@ -111,7 +111,8 @@ func exeName(name string) string {
 	return name
 }
 
-// startServer — тестовый сервер: то же ядро в роли сервера Shadowsocks. Всё, что через него идёт, попадает на один сайт.
+// startServer — тестовый сервер: то же ядро в роли сервера Shadowsocks. Всё, что через него идёт, попадает на один сайт, кроме
+// порта 443: замер задержки в ядре всегда идёт на настоящий www.gstatic.com, подделать его сертификат нельзя.
 func startServer(dir, tmp string) (link string, log *journal, stop func(), err error) {
 	coreBin := filepath.Join(dir, "bin", exeName("uniconnect-core"))
 	out, err := exec.Command(coreBin, "version").CombinedOutput()
@@ -133,9 +134,13 @@ func startServer(dir, tmp string) (link string, log *journal, stop func(), err e
 			_, _ = io.WriteString(w, answer)
 		}))
 	}()
+	probe, err := newRoad("www.gstatic.com:443", 0)
+	if err != nil {
+		return "", nil, nil, err
+	}
 	port := freePort()
 	file := filepath.Join(tmp, "server.json")
-	cfg := fmt.Sprintf(`{"log":{"level":"info"},"inbounds":[{"type":"shadowsocks","tag":"in","listen":"127.0.0.1","listen_port":%d,"method":"aes-128-gcm","password":"smoke-test"}],"outbounds":[{"type":"direct","tag":"direct"}],"route":{"rules":[{"action":"route-options","override_address":"127.0.0.1","override_port":%d}],"final":"direct"}}`, port, site.Addr().(*net.TCPAddr).Port)
+	cfg := fmt.Sprintf(`{"log":{"level":"info"},"inbounds":[{"type":"shadowsocks","tag":"in","listen":"127.0.0.1","listen_port":%d,"method":"aes-128-gcm","password":"smoke-test"}],"outbounds":[{"type":"direct","tag":"direct"}],"route":{"rules":[{"port":443,"network":"tcp","action":"route","outbound":"direct","override_address":"127.0.0.1","override_port":%d},{"action":"route-options","override_address":"127.0.0.1","override_port":%d}],"final":"direct"}}`, port, probe.l.Addr().(*net.TCPAddr).Port, site.Addr().(*net.TCPAddr).Port)
 	if err := os.WriteFile(file, []byte(cfg), 0o600); err != nil {
 		return "", nil, nil, err
 	}
@@ -146,7 +151,7 @@ func startServer(dir, tmp string) (link string, log *journal, stop func(), err e
 		return "", nil, nil, err
 	}
 	link = fmt.Sprintf("ss://%s@127.0.0.1:%d#smoke", base64.RawURLEncoding.EncodeToString([]byte("aes-128-gcm:smoke-test")), port)
-	return link, log, func() { _ = srv.Process.Kill(); _, _ = srv.Process.Wait(); _ = site.Close() }, nil
+	return link, log, func() { _ = srv.Process.Kill(); _, _ = srv.Process.Wait(); _, _ = site.Close(), probe.l.Close() }, nil
 }
 
 // program — запущенный UniConnect.

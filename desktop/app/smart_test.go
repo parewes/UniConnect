@@ -268,6 +268,35 @@ func TestSmartGroups(t *testing.T) {
 	}
 }
 
+// Полный сброс: истории и выбранных серверов не остаётся ни в файле, ни в памяти, а второй цикл проверок не запускается.
+func TestSmartReset(t *testing.T) {
+	b := testBackend(t, M{"servers": L{server("a", "s", "A", "1.1.1.1")}})
+	key := qualityKey(b.serverByID("a"))
+	for range 10 {
+		b.quality.add(key, 50, time.Now())
+	}
+	b.smart.now["pool"] = "A"
+	b.pushQuality()
+	if len(b.qualityNow) != 1 {
+		t.Fatalf("история: %v", b.qualityNow)
+	}
+	b.quality.clear()
+	b.smart.forget()
+	b.pushQuality()
+	if len(b.qualityNow) != 0 || len(b.smart.now) != 0 || b.quality.sum(key, time.Now(), 0).n != 0 {
+		t.Errorf("после сброса осталось: %v %v", b.qualityNow, b.smart.now)
+	}
+	b.smart.runs.Store(true)
+	done := make(chan struct{})
+	go func() { b.smartLoop(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		b.quitting.Store(true)
+		t.Error("запустился второй цикл проверок")
+	}
+}
+
 func TestSmartHint(t *testing.T) {
 	for line, want := range map[string]bool{
 		"ERROR [123 5.0s] connection: open connection to example.com:443 using outbound/vless[DE 1]: dial tcp 1.2.3.4:443: i/o timeout": true,

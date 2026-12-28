@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	. "github.com/parewes/UniConnect/desktop/logic"
@@ -142,9 +143,11 @@ type smartCtl struct {
 	now    map[string]string      // тег группы → выбранный участник; переживает переподключение
 	wake   chan struct{}
 	hinted time.Time
+	dark   bool        // не отвечает ни один сервер
+	runs   atomic.Bool // цикл уже идёт: полный сброс запускает программу заново, а цикл нужен один
 
 	// только для цикла
-	seen   *hotSel // конфигурация, для которой уже выбран первый сервер
+	seen   map[string]*hotSel // тег группы → конфигурация, для которой уже выбран первый сервер
 	last   time.Time
 	addrs  string
 	minute time.Time
@@ -153,22 +156,38 @@ type smartCtl struct {
 }
 
 func newSmartCtl() *smartCtl {
-	return &smartCtl{states: map[string]*smartState{}, now: map[string]string{}, wake: make(chan struct{}, 1)}
+	return &smartCtl{states: map[string]*smartState{}, now: map[string]string{}, seen: map[string]*hotSel{}, wake: make(chan struct{}, 1)}
+}
+
+// forget — забыть выбранные серверы (полный сброс программы).
+func (c *smartCtl) forget() {
+	c.mu.Lock()
+	c.states, c.now, c.dark = map[string]*smartState{}, map[string]string{}, false
+	c.mu.Unlock()
 }
 
 // hint — ядро не смогло открыть соединение через сервер: проверить его сейчас, а не по расписанию.
 func (c *smartCtl) hint() {
 	c.mu.Lock()
-	ok := time.Since(c.hinted) > 3*time.Second
+	gap := 3 * time.Second
+	if c.dark { // пропал интернет: ошибок много, но нового они не говорят
+		gap = smartEvery
+	}
+	ok := time.Since(c.hinted) > gap
 	if ok {
 		c.hinted = time.Now()
 	}
 	c.mu.Unlock()
 	if ok {
-		select {
-		case c.wake <- struct{}{}:
-		default:
-		}
+		c.poke()
+	}
+}
+
+// poke — проверить группы сейчас.
+func (c *smartCtl) poke() {
+	select {
+	case c.wake <- struct{}{}:
+	default:
 	}
 }
 
@@ -252,6 +271,9 @@ func (b *Backend) closeVia(group, member string) (n int) {
 
 // smartLoop работает всё время, пока открыта программа.
 func (b *Backend) smartLoop() {
+	if !b.smart.runs.CompareAndSwap(false, true) {
+		return
+	}
 	pause := 2 * time.Second
 	for !b.quitting.Load() {
 		t := time.NewTimer(pause)
@@ -305,7 +327,7 @@ func (b *Backend) smartTick() time.Duration {
 		b.quality.setNet(key)
 		if !first {
 			b.quality.restart()
-			c.seen = nil
+			clear(c.seen)
 		}
 		b.pushQuality()
 	}
@@ -344,13 +366,13 @@ func (b *Backend) smartTick() time.Duration {
 			b.quality.save()
 		}
 	}
-	game, first := b.inGame(), c.seen != h
-	c.seen = h
-	managed := false
+	game, managed := b.inGame(), false
 	for _, tag := range sortedTags(used) {
 		if len(h.smart[tag]) > 1 {
 			managed = true
-			b.smartGroup(h, tag, game, first)
+			if b.smartGroup(h, tag, game, c.seen[tag] != h) {
+				c.seen[tag] = h
+			}
 		}
 	}
 	if !managed && !mainOff { // работает один сервер: менять его нельзя, но история копится
@@ -382,8 +404,8 @@ func (b *Backend) serverCopy(id string) M {
 	return nil
 }
 
-// smartGroup — проверить группу tag и, если нужно, сменить в ней сервер.
-func (b *Backend) smartGroup(h *hotSel, tag string, game, first bool) {
+// smartGroup — проверить группу tag и, если нужно, сменить в ней сервер. false — проверить не вышло: первый выбор ещё впереди.
+func (b *Backend) smartGroup(h *hotSel, tag string, game, first bool) bool {
 	order := h.smart[tag]
 	servers, keys := map[string]M{}, map[string]string{}
 	for _, t := range order {
@@ -395,7 +417,7 @@ func (b *Backend) smartGroup(h *hotSel, tag string, game, first bool) {
 	cur := OrS(b.selNow[tag], h.first[tag])
 	b.mu.Unlock()
 	if servers[cur] == nil {
-		return
+		return false
 	}
 	c := b.smart
 	c.mu.Lock()
@@ -434,6 +456,12 @@ func (b *Backend) smartGroup(h *hotSel, tag string, game, first bool) {
 		wg.Wait()
 	}
 
+	dark := func(v bool) {
+		c.mu.Lock()
+		st.dark, c.dark = v, v
+		c.mu.Unlock()
+	}
+
 	began := time.Now()
 	need := 2 // столько раз подряд сервер должен промолчать
 	if game {
@@ -446,7 +474,7 @@ func (b *Backend) smartGroup(h *hotSel, tag string, game, first bool) {
 		}
 		ms := b.corePing(servers[cur], qualityURL, smartProbeWait, 1)
 		if ms == -2 {
-			return // ядро уже другое или остановлено
+			return false // ядро уже другое или остановлено
 		}
 		if ms > 0 {
 			break
@@ -460,18 +488,25 @@ func (b *Backend) smartGroup(h *hotSel, tag string, game, first bool) {
 	}
 	if fails >= need {
 		if _, err := b.api("GET", "/proxies/"+url.PathEscape(tag)); err != nil {
-			return // молчит само ядро
+			return false // молчит само ядро
 		}
 		to := instead(began, cur, order, know())
-		if st.dark = to == ""; !st.dark { // не отвечает никто: пропал интернет, а не сервер
+		if to != "" {
+			dark(false)
 			b.smartMove(h, tag, cur, to, st, true, "не отвечает")
+			return true
 		}
-		return
+		if !st.dark { // пропал интернет, а не сервер
+			b.Log(fmt.Sprintf("Умное переключение: не отвечает ни один сервер, остаюсь на «%s». Похоже, пропал интернет.", cur))
+		}
+		dark(true)
+		return false
 	}
 	if st.dark { // интернет вернулся: неудачи за это время ничего не говорят о серверах
-		st.dark, st.worse = false, 0
+		dark(false)
+		st.worse = 0
 		b.quality.restart()
-		return
+		return false
 	}
 	if !game { // в игре лишних проверок нет: они добавляют пинг
 		older := smartOthers
@@ -488,6 +523,7 @@ func (b *Backend) smartGroup(h *hotSel, tag string, game, first bool) {
 		}
 		b.smartMove(h, tag, cur, to, st, false, why)
 	}
+	return true
 }
 
 // smartWhy — чем новый сервер лучше, словами для журнала.

@@ -469,6 +469,7 @@ func (b *Backend) hotPick(on bool) bool {
 	}
 	next = Merge(next, h.statusFor(tag))
 	b.setStatus("on", next)
+	b.smart.poke()
 	b.Log(map[bool]string{true: "Авто-выбор включён: работает лучший сервер из списка, с упавшего UniConnect уходит сам — без переподключения.", false: "Авто-выбор выключен: снова выбранный сервер."}[on])
 	return true
 }
@@ -535,7 +536,8 @@ func (b *Backend) corePing(s M, probeURL string, timeout time.Duration, attempts
 	b.mu.Lock()
 	stopped := b.hot != h || Str(b.status["state"]) != "on" // ядро сменилось или остановлено посреди проверки: неудача не говорит о сервере
 	b.mu.Unlock()
-	if probeURL == qualityURL && !(ms < 0 && stopped) { // с другим адресом проверки цифры не сравнить
+	same := probeURL == qualityURL || strings.HasPrefix(probeURL, "http://") // с другим адресом проверки цифры не сравнить
+	if same && !(ms < 0 && stopped) {
 		b.quality.add(qualityKey(s), ms, time.Now())
 	}
 	return ms

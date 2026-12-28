@@ -279,6 +279,9 @@ func checkSmart(dir string) error {
 			if err := stays("slow", 45*time.Second); err != nil {
 				return err
 			}
+			if !logged("не отвечает ни один сервер") {
+				return errors.New("в журнале нет строки о том, что пропал интернет")
+			}
 			for _, r := range roads {
 				r.dead.Store(false)
 			}
