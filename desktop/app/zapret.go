@@ -12,12 +12,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -30,6 +32,7 @@ const zDummyDomain = "domain.example.abc"
 const zDummyIP = "203.0.113.113/32"
 const zIdle = 25 * time.Second // «по требованию»: сколько ждать после закрытия приложения
 const zMaxLearned = 300
+const zAntiCheat = "anticheat" // под этим ключом в learned лежат адреса самих античитов: они идут в исключения
 
 type zPreset struct {
 	id, name, hint string
@@ -41,19 +44,21 @@ type zPreset struct {
 }
 
 var zapretPresets = []zPreset{
-	{id: "discord", name: "Discord", hint: "Клиент и сайт, голосовые каналы и видео", exes: []string{"Discord.exe", "DiscordPTB.exe", "DiscordCanary.exe"},
+	{id: "discord", name: "Discord", hint: "Клиент и сайт, голосовые каналы и видео", exes: []string{"Discord.exe", "DiscordPTB.exe", "DiscordCanary.exe", "DiscordDevelopment.exe", "Discord Helper.exe", "DiscordHookHelper.exe", "DiscordHookHelper64.exe"},
 		domains: []string{"discord.com", "discord.gg", "discord.media", "discordapp.com", "discordapp.net", "discordcdn.com", "discord.app", "discord.co", "discord.new", "discord.gift", "discord.gifts", "discord.store", "discord.status", "discordstatus.com", "discordsays.com", "dis.gd"},
 		bundle:  regexp.MustCompile(`(?i)discord|^\^?dis\.gd$`), probes: []string{"https://discord.com", "https://gateway.discord.gg", "https://cdn.discordapp.com"}},
 	{id: "youtube", name: "YouTube", hint: "В браузере и приложениях (отдельной программы нет — работает по доменам)", google: true,
 		domains: []string{"youtube.com", "youtu.be", "ytimg.com", "googlevideo.com", "ggpht.com", "youtube-nocookie.com", "youtubei.googleapis.com", "youtubekids.com"},
 		probes:  []string{"https://www.youtube.com", "https://i.ytimg.com", "https://redirector.googlevideo.com"}},
-	{id: "telegram", name: "Telegram", hint: "Клиент и web.telegram.org; адреса серверов Telegram добавлены списком подсетей", exes: []string{"Telegram.exe", "Kotatogram.exe", "AyuGram.exe"},
+	{id: "telegram", name: "Telegram", hint: "Клиент и web.telegram.org. В самом Telegram прокси не нужен: оставьте «Отключить прокси»", exes: []string{"Telegram.exe", "AyuGram.exe", "Kotatogram.exe", "64Gram.exe"},
 		domains: []string{"telegram.org", "t.me", "telegram.me", "telegram.dog", "telegra.ph", "telesco.pe", "tdesktop.com", "cdn-telegram.org", "tg.dev"},
 		probes:  []string{"https://web.telegram.org", "https://telegram.org"},
 		ips:     []string{"91.108.4.0/22", "91.108.8.0/22", "91.108.12.0/22", "91.108.16.0/22", "91.108.20.0/22", "91.108.56.0/22", "149.154.160.0/20", "185.76.151.0/24"}},
-	{id: "roblox", name: "Roblox", hint: "Игра и сайт", exes: []string{"RobloxPlayerBeta.exe", "RobloxPlayerLauncher.exe"}, domains: []string{"roblox.com", "rbxcdn.com", "robloxlabs.com"},
+	{id: "roblox", name: "Roblox", hint: "Игра, лаунчер, Roblox Studio и сайт",
+		exes:    []string{"RobloxPlayerBeta.exe", "RobloxPlayerLauncher.exe", "RobloxPlayerInstaller.exe", "RobloxStudioBeta.exe", "RobloxStudioLauncherBeta.exe", "RobloxStudioInstaller.exe", "RobloxCrashHandler.exe"},
+		domains: []string{"roblox.com", "rbxcdn.com", "rbx.com", "robloxlabs.com"}, ips: []string{"128.116.0.0/17"}, // подсеть серверов игры — та же, что в наборе Roblox (logic/rulesets.json)
 		probes: []string{"https://www.roblox.com", "https://setup.rbxcdn.com"}},
-	{id: "spotify", name: "Spotify", hint: "Приложение и веб-плеер", exes: []string{"Spotify.exe"}, domains: []string{"spotify.com", "scdn.co", "spotifycdn.com", "pscdn.co"},
+	{id: "spotify", name: "Spotify", hint: "Приложение и веб-плеер", exes: []string{"Spotify.exe", "SpotifyWebHelper.exe"}, domains: []string{"spotify.com", "scdn.co", "spotifycdn.com", "pscdn.co"},
 		probes: []string{"https://open.spotify.com", "https://i.scdn.co"}},
 }
 
@@ -235,6 +240,7 @@ func normalizeZapret(raw M) M {
 		"game":     zPick(raw["game"], []string{"off", "tcp", "udp", "all"}, "off"),
 		"tcpRange": OrS(tcp, "1024-65535"), "udpRange": OrS(udp, "1024-65535"),
 		"watch": Truthy(raw["watch"]), "learn": raw["learn"] != false, "bypassVpn": raw["bypassVpn"] != false,
+		"tgws": raw["tgws"] != false, "tgwsCf": raw["tgwsCf"] != false, // Telegram через WebSocket и его запасной путь (tgws.go)
 		"presets": presets, "custom": custom,
 		"domains": zMap(zLines(raw["domains"]), zNormDomain), "ips": zMap(zLines(raw["ips"]), zNormIP), "exclude": zMap(zLines(raw["exclude"]), zNormDomain),
 		"dir": strings.TrimSpace(Str(raw["dir"])), "learned": learned,
@@ -355,7 +361,7 @@ func zStrategies(dir string) L {
 		}
 		out = append(out, M{"id": id, "label": label})
 	}
-	return out
+	return zNameStrategies(dir, out)
 }
 
 // natLess — сравнение с числами по значению (ALT2 < ALT10), как localeCompare({numeric:true}).
@@ -542,11 +548,41 @@ func zActiveApps(cfg M, bl zBundleLists) []zApp {
 		out = append(out, zApp{key: p.id, name: p.name, exes: p.exes, domains: uniqStr(d), ips: p.ips, google: p.google, preset: true, probes: p.probes})
 	}
 	for _, c := range objs(cfg["custom"]) {
-		if c["enabled"] == false {
+		if c["enabled"] == false || zPastZapret(cfg, Str(c["exe"])) {
 			continue
 		}
 		out = append(out, zApp{key: Str(c["id"]), name: Str(c["name"]), exes: []string{Str(c["exe"])}, domains: StrList(c["domains"])})
 	}
+	return out
+}
+
+// zPastZapret — программа отмечена в Zapret, но он её не трогает: античит — никогда, игра с античитом — пока включена
+// настройка «Игры с античитом напрямую» (gamesDirect, её добавляет Zapret.cfg).
+func zPastZapret(cfg M, exe string) bool {
+	return IsAntiCheat(exe) || Truthy(cfg["gamesDirect"]) && IsAntiCheatGame(exe)
+}
+
+// zExcluded — адреса, которых Zapret не касается, даже если ими пользуется и выбранная программа: всё, что запомнено у
+// античитов, и собственные сети игр. Адрес, который человек вписал в список сам, остаётся в обходе.
+func zExcluded(cfg M) []string {
+	var out []string
+	learned := func(key string) {
+		for ip := range Obj(Path(cfg, "learned", key)) {
+			out = append(out, ip)
+		}
+	}
+	learned(zAntiCheat)
+	for _, c := range objs(cfg["custom"]) { // запомнено до того, как античиты перестали попадать в обход
+		if IsAntiCheat(Str(c["exe"])) {
+			learned(Str(c["id"]))
+		}
+	}
+	if Truthy(cfg["gamesDirect"]) {
+		out = append(out, AntiCheatNets()...)
+	}
+	own := StrList(cfg["ips"])
+	out = slices.DeleteFunc(uniqStr(out), func(ip string) bool { return slices.Contains(own, ip) })
+	sort.Strings(out)
 	return out
 }
 
@@ -564,7 +600,8 @@ func zWriteLists(outDir string, cfg M, apps []zApp, bl zBundleLists) (domains, g
 			appIPs = append(appIPs, ip)
 		}
 	}
-	appIPs = uniqStr(append(appIPs, StrList(cfg["ips"])...))
+	excluded := zExcluded(cfg)
+	appIPs = slices.DeleteFunc(uniqStr(append(appIPs, StrList(cfg["ips"])...)), func(ip string) bool { return slices.Contains(excluded, ip) })
 	appDomains, googleDomains = uniqStr(appDomains), uniqStr(googleDomains)
 	userDomains := StrList(cfg["domains"])
 	include := map[string]bool{}
@@ -630,7 +667,7 @@ func zWriteLists(outDir string, cfg M, apps []zApp, bl zBundleLists) (domains, g
 	write("list-exclude-user.txt", keepEx(StrList(cfg["exclude"])), zDummyDomain, true)
 	write("ipset-all.txt", ipsetAll, "", len(ipsetAll) > 0) // «any»: пустой файл — фильтр по IP выключен
 	write("ipset-exclude.txt", bl.ipsetExclude, zDummyIP, true)
-	write("ipset-exclude-user.txt", nil, zDummyIP, true)
+	write("ipset-exclude-user.txt", excluded, zDummyIP, true)
 	return len(general) + len(userDomains), len(gl), len(ipsetAll), notes
 }
 
@@ -707,10 +744,12 @@ type Zapret struct {
 	failed  time.Time
 	cancel  bool
 	bundle  M
+	live    map[string]bool // какие из выбранных программ сейчас запущены (имена в нижнем регистре)
 	// автоподбор: таймер, сеть, на которой проверяли, и когда
 	autoTimer *time.Timer
 	netKey    string
 	netAt     time.Time
+	waitsGame bool // подбор отложен до закрытия игры, об этом уже сказано в журнале
 }
 
 func newZapret(b *Backend) *Zapret {
@@ -721,7 +760,23 @@ func newZapret(b *Backend) *Zapret {
 func (z *Zapret) cfg() M {
 	z.b.mu.Lock()
 	defer z.b.mu.Unlock()
-	return CopyM(z.b.state["zapret"])
+	cfg := CopyM(z.b.state["zapret"])
+	cfg["gamesDirect"] = z.b.gamesDirect()
+	return cfg
+}
+
+// под mu: «Игры с античитом напрямую» — мимо VPN и мимо Zapret
+func (b *Backend) gamesDirect() bool { return Path(b.settings(), "antiCheatDirect") != false }
+
+// inGame — сейчас идёт игра. Если слежение за играми выключено в настройках, проверяем сами.
+func (b *Backend) inGame() bool {
+	if b.GameMode() {
+		return true
+	}
+	b.mu.Lock()
+	unwatched := Path(b.settings(), "gameMode") == false
+	b.mu.Unlock()
+	return unwatched && IsGameRunning()
 }
 
 func (z *Zapret) listsDir() string { return filepath.Join(z.b.DataDir, "zapret", "lists") }
@@ -839,6 +894,11 @@ func (z *Zapret) DirectSet() (exes, domains, ips []string) {
 		}
 		ips = append(ips, a.ips...)
 	}
+	for _, c := range objs(cfg["custom"]) { // античит Zapret не трогает, но мимо VPN он идёт по-прежнему
+		if exe := Str(c["exe"]); c["enabled"] != false && IsAntiCheat(exe) {
+			exes = append(exes, exe)
+		}
+	}
 	for _, d := range StrList(cfg["domains"]) {
 		domains = append(domains, strings.TrimPrefix(d, "^"))
 	}
@@ -846,18 +906,53 @@ func (z *Zapret) DirectSet() (exes, domains, ips []string) {
 	return uniqStr(exes), uniqStr(domains), uniqStr(ips)
 }
 
-func (z *Zapret) killStray() {
-	procs := runningProcesses()
-	for _, n := range []string{"winws.exe", "winws2.exe"} {
-		for _, p := range procs {
-			if strings.EqualFold(p, n) {
-				_, _ = runQuiet("taskkill", "/IM", n, "/F")
-				z.b.Log("Zapret: закрыт ранее запущенный " + n + " (два экземпляра конфликтуют).")
-				time.Sleep(400 * time.Millisecond)
-				break
-			}
+// killStray — убрать свой winws, оставшийся от прошлого запуска. Чужой (отдельно установленный Zapret) не закрываем:
+// два обхода на одном драйвере мешают друг другу, поэтому объясняем, что мешает, и даём решить человеку.
+func (z *Zapret) killStray() error {
+	for pid, path := range processPaths("winws.exe", "winws2.exe") {
+		if !z.ownPath(path) {
+			return fmt.Errorf("Уже работает другой Zapret (%s, процесс %d). Два обхода мешают друг другу: закройте его или удалите его службу и включите Zapret снова.", OrS(path, "путь неизвестен"), pid)
+		}
+		_, _ = runQuiet("taskkill", "/PID", fmt.Sprint(pid), "/F")
+		z.b.Log("Zapret: закрыт свой winws, оставшийся от прошлого запуска.")
+		time.Sleep(400 * time.Millisecond)
+	}
+	return nil
+}
+
+// ownPath — файл лежит в папке программы, её данных или в сборке, указанной в настройках.
+func (z *Zapret) ownPath(path string) bool {
+	return pathInside(path, z.b.RootDir, z.b.DataDir, Str(z.cfg()["dir"]))
+}
+
+func pathInside(path string, dirs ...string) bool {
+	if path == "" {
+		return false
+	}
+	p := strings.ToLower(filepath.Clean(path))
+	for _, d := range dirs {
+		if d == "" {
+			continue
+		}
+		if a, err := filepath.Abs(d); err == nil && strings.HasPrefix(p, strings.TrimRight(strings.ToLower(a), `\/`)+string(filepath.Separator)) {
+			return true
 		}
 	}
+	return false
+}
+
+// zMissing — каких файлов драйвера не хватает в сборке («» — всё на месте).
+func zMissing(exe string) string {
+	bin := filepath.Dir(exe)
+	for _, f := range []string{"WinDivert.dll", "WinDivert64.sys"} {
+		if !exists(filepath.Join(bin, f)) {
+			return f
+		}
+	}
+	if strings.EqualFold(filepath.Base(exe), "winws2.exe") && !exists(filepath.Join(bin, "cygwin1.dll")) {
+		return "cygwin1.dll"
+	}
+	return ""
 }
 
 func (z *Zapret) Start(strategy string, override M) error {
@@ -876,6 +971,9 @@ func (z *Zapret) Start(strategy string, override M) error {
 func (z *Zapret) start(strategy string, override M) error {
 	if !isWindows {
 		return errors.New("Zapret (winws + WinDivert) работает только в Windows.")
+	}
+	if a := nativeArch(); a != "amd64" {
+		return fmt.Errorf("Zapret не поддерживает эту архитектуру Windows (%s): драйвер WinDivert в сборке есть только для 64-битных процессоров Intel и AMD.", a)
 	}
 	if !isAdmin() {
 		return errors.New("Zapret нужны права администратора: запустите UniConnect.exe от имени администратора.")
@@ -896,10 +994,14 @@ func (z *Zapret) start(strategy string, override M) error {
 			st = want
 		}
 	}
+	note := any(nil)
 	if st != want {
-		z.b.Log(fmt.Sprintf("Zapret: стратегия «%s» не найдена в сборке, использую «%s».", want, st))
+		note = fmt.Sprintf("Стратегии «%s» нет в этой сборке, работает «%s».", want, st)
+		z.b.Log("Zapret: " + Str(note))
 	}
-	z.killStray()
+	if err := z.killStray(); err != nil {
+		return err
+	}
 	z.refreshLists(cfg)
 	plan, err := zBuildPlan(dir, z.listsDir(), cfg, st)
 	if err != nil {
@@ -907,6 +1009,9 @@ func (z *Zapret) start(strategy string, override M) error {
 	}
 	if !exists(plan.exe) {
 		return errors.New("Нет файла bin\\winws.exe или bin\\winws2.exe. Антивирус мог его удалить: добавьте папку zapret в исключения и распакуйте сборку заново.")
+	}
+	if f := zMissing(plan.exe); f != "" {
+		return fmt.Errorf("В сборке Zapret нет файла bin\\%s, без него обход не запустится. Обычно его удаляет антивирус: добавьте папку zapret в исключения и скачайте сборку заново.", f)
 	}
 	cmd := exec.Command(plan.exe, plan.args...)
 	cmd.Dir = plan.cwd
@@ -974,7 +1079,7 @@ func (z *Zapret) start(strategy string, override M) error {
 	z.mu.Lock()
 	z.failed = time.Time{}
 	z.mu.Unlock()
-	z.set(M{"running": true, "starting": false, "ready": true, "pid": cmd.Process.Pid, "strategy": st, "since": time.Now().UnixMilli(), "error": nil})
+	z.set(M{"running": true, "starting": false, "ready": true, "pid": cmd.Process.Pid, "strategy": st, "since": time.Now().UnixMilli(), "error": nil, "note": note})
 	return nil
 }
 
@@ -994,7 +1099,7 @@ func (z *Zapret) Stop(quiet bool) {
 		case <-done:
 		case <-time.After(3 * time.Second):
 		}
-		if isWindows {
+		if isWindows && len(processPaths("winws.exe", "winws2.exe", "goodbyedpi.exe")) == 0 {
 			_, _ = runQuiet("sc", "stop", "WinDivert") // отпускаем драйвер, если он больше никому не нужен
 		}
 		if !quiet {
@@ -1053,7 +1158,10 @@ func (z *Zapret) tick() {
 	for _, n := range runningProcesses() {
 		running[strings.ToLower(n)] = true
 	}
-	active, allHaveExe := false, len(apps) > 0
+	// отмечены только игры, которые идут мимо Zapret: «по требованию» его запускать незачем
+	past := len(apps)+len(StrList(cfg["domains"]))+len(StrList(cfg["ips"])) == 0 && slices.ContainsFunc(objs(cfg["custom"]), func(c M) bool { return c["enabled"] != false && zPastZapret(cfg, Str(c["exe"])) })
+	active, allHaveExe := false, len(apps) > 0 || past
+	live := map[string]bool{}
 	for _, a := range apps {
 		if len(a.exes) == 0 {
 			allHaveExe = false
@@ -1061,8 +1169,16 @@ func (z *Zapret) tick() {
 		for _, e := range a.exes {
 			if running[strings.ToLower(e)] {
 				active = true
+				live[strings.ToLower(e)] = true
 			}
 		}
+	}
+	z.mu.Lock()
+	changed := !maps.Equal(z.live, live)
+	z.live = live
+	z.mu.Unlock()
+	if changed {
+		z.b.pushZapret()
 	}
 	retryOK := failed.IsZero() || time.Since(failed) > time.Minute
 	if Truthy(cfg["watch"]) && allHaveExe { // «по требованию»: только пока запущено выбранное приложение
@@ -1092,8 +1208,18 @@ func (z *Zapret) tick() {
 	} else if !z.running() && retryOK && !errored {
 		_ = z.Start("", nil)
 	}
-	if Truthy(cfg["learn"]) && z.running() && active {
-		z.learn(apps, running)
+	if Truthy(cfg["learn"]) && z.running() {
+		var who []zApp
+		if active {
+			who = slices.Clone(apps)
+		}
+		// адреса античита запоминаются, чтобы исключить их; vgtray.exe — только значок и запущен всегда, ради него не проверяем
+		if slices.ContainsFunc(AntiCheatServices(), func(e string) bool { return e != "vgtray.exe" && running[strings.ToLower(e)] }) {
+			who = append(who, zApp{key: zAntiCheat, exes: AntiCheatServices()})
+		}
+		if len(who) > 0 {
+			z.learn(who, running)
+		}
 	}
 	z.checkNetwork(cfg)
 }
@@ -1112,7 +1238,13 @@ func (z *Zapret) learn(apps []zApp, running map[string]bool) {
 		return
 	}
 	byExe := remotesByExe(wanted)
-	added := 0
+	if byExe == nil {
+		byExe = map[string][]string{}
+	}
+	for exe, ips := range directRemotes(z.b.coreConns(), wanted) {
+		byExe[exe] = append(byExe[exe], ips...)
+	}
+	added, excluded := 0, 0
 	now := float64(time.Now().UnixMilli())
 	z.b.mu.Lock()
 	zc := Obj(z.b.state["zapret"])
@@ -1134,7 +1266,11 @@ func (z *Zapret) learn(apps []zApp, running map[string]bool) {
 			}
 			for _, ip := range ips {
 				if _, ok := bucket[ip]; !ok {
-					added++
+					if a.key == zAntiCheat {
+						excluded++
+					} else {
+						added++
+					}
 				}
 				bucket[ip] = now
 			}
@@ -1151,12 +1287,33 @@ func (z *Zapret) learn(apps []zApp, running map[string]bool) {
 		}
 	}
 	z.b.mu.Unlock()
-	if added > 0 {
+	if added+excluded > 0 {
 		z.b.save()
 		z.refreshLists(nil)
-		z.b.Log(fmt.Sprintf("Zapret: запомнил %d новых адресов выбранных приложений.", added))
+		if added > 0 {
+			z.b.Log(fmt.Sprintf("Zapret: запомнил %d новых адресов выбранных приложений.", added))
+		}
+		if excluded > 0 {
+			z.b.Log(fmt.Sprintf("Zapret: адресов античита внесено в исключения: %d.", excluded))
+		}
 		z.b.pushZapret()
 	}
+}
+
+// directRemotes — адреса, к которым программы подключены через ядро напрямую. netstat не показывает собеседника
+// у UDP (голос, игры) и у программ, которые ходят через системный прокси, а ядро знает и адрес, и процесс.
+func directRemotes(conns []M, exes []string) map[string][]string {
+	out := map[string][]string{}
+	for _, c := range conns {
+		exe, ip := strings.ToLower(Str(c["process"])), Str(c["ip"])
+		if Str(c["outbound"]) != Tags["direct"] || !isPublicIP(ip) || slices.Contains(out[exe], ip) {
+			continue
+		}
+		if slices.ContainsFunc(exes, func(e string) bool { return strings.EqualFold(e, exe) }) {
+			out[exe] = append(out[exe], ip)
+		}
+	}
+	return out
 }
 
 func (z *Zapret) probeAll(targets []zTarget) int {
@@ -1243,11 +1400,30 @@ func (z *Zapret) UpdateBundle() (M, error) {
 		return nil, errors.New("В архиве нет bin\\winws.exe или bin\\winws2.exe: формат сборки изменился.")
 	}
 	target := filepath.Join(z.b.DataDir, "zapret-bundle")
-	_ = os.RemoveAll(target)
-	if err := os.Rename(root, target); err != nil {
-		return nil, err
+	if err := swapDir(root, target); err != nil {
+		return nil, fmt.Errorf("Новая сборка не установлена, прежняя осталась на месте: %v", err)
 	}
 	return M{"version": Or(zBundleVersion(target), rel["tag_name"]), "dir": target}, nil
+}
+
+// swapDir — поставить новую папку на место старой. Старая удаляется только после успеха: при ошибке она возвращается.
+func swapDir(fresh, target string) error {
+	old := target + ".old"
+	_ = os.RemoveAll(old)
+	had := exists(target)
+	if had {
+		if err := os.Rename(target, old); err != nil {
+			return err
+		}
+	}
+	if err := os.Rename(fresh, target); err != nil {
+		if had {
+			_ = os.Rename(old, target)
+		}
+		return err
+	}
+	_ = os.RemoveAll(old)
+	return nil
 }
 
 func unzipTo(file, dir string) error {

@@ -46,6 +46,14 @@ const iconOf = (path) => (path && CAT.icons?.[path]) || null;
 
 const exeKey = (s) => String(s ?? '').toLowerCase();
 
+// Античит ('service') или игра с ним ('game'): идут мимо VPN и Zapret. Сам античит Zapret не трогает и при выключенной настройке.
+function antiCheatOf(exe, forZapret = false) {
+  const a = S.zapret?.antiCheat, k = exeKey(exe), has = (list) => (list ?? []).some((x) => exeKey(x) === k);
+  if (!a) return null; // программа старой версии
+  if (has(a.services) && (a.on || forZapret)) return 'service';
+  return a.on && has(a.games) ? 'game' : null;
+}
+
 /* Папки: игра и всё, что ходит в сеть вместе с ней (лаунчер, античит, голос, помощники).
    Один переключатель — сразу для всех процессов, искать их по одному не нужно. */
 const APP_FOLDERS = [
@@ -101,7 +109,7 @@ function catalogRows(selected) {
   for (const e of selected.values()) { // выбранное показываем всегда, даже если его нет в каталоге
     if (!e?.exe) continue;
     const r = get(e.exe);
-    r.listed = true; r.path ||= e.path || '';
+    r.listed = true; r.path = e.path || r.path; // путь, указанный человеком, важнее найденного
     if (!r.cat || /вручную|файл/i.test(e.source ?? '')) r.manual = true; // добавлено руками: файлом или по имени
     if (e.name && r.title === r.exe) r.title = e.name;
     if (e.known && !r.known) r.known = e.known;

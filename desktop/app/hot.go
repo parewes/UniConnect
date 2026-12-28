@@ -19,14 +19,15 @@ import (
 // трафик ни на миг не уходит напрямую, а маршруты сервисов (свой селектор svc) вообще не трогаются.
 
 type hotSel struct {
-	tags  map[string]string   // id сервера или группы → тег в селекторах
-	auto  map[string]string   // id сервера → тег группы автовыбора протокола (соседи на одном адресе)
-	names map[string][]string // тег группы → протоколы или имена участников
-	kinds map[string]string   // тег группы → "proto" | "group" | "pool"
-	bal   map[string]bool     // группа «balance»: участники работают вместе
-	cur   string              // что выбрано в proxy
-	svc   string              // что выбрано в svc («» — канала нет)
-	ok    bool                // можно переключать без переподключения
+	tags    map[string]string   // id сервера или группы → тег в селекторах
+	auto    map[string]string   // id сервера → тег группы автовыбора протокола (соседи на одном адресе)
+	names   map[string][]string // тег группы → протоколы или имена участников
+	kinds   map[string]string   // тег группы → "proto" | "group" | "pool"
+	bal     map[string]bool     // группа «balance»: участники работают вместе
+	cur     string              // что выбрано в proxy
+	svc     string              // что выбрано в svc («» — канала нет)
+	ok      bool                // можно переключать без переподключения
+	options map[string][]string // селектор → что в нём есть
 }
 
 type groupInfo struct {
@@ -68,6 +69,14 @@ func selectionConfig(cfg M, serverTags M, groups []groupInfo, resolved map[strin
 			svc["outbounds"] = append(Arr(svc["outbounds"]), t)
 		}
 	}
+	defer func() {
+		h.options = map[string][]string{}
+		for _, o := range objs(cfg["outbounds"]) {
+			if Str(o["type"]) == "selector" {
+				h.options[Str(o["tag"])] = StrList(o["outbounds"])
+			}
+		}
+	}()
 	group := func(tag string, members []string, tolerance int, together bool) M {
 		if together { // «работать сообща»: соединения раскладываются по всем живым участникам, упавший выпадает
 			return M{"type": "balance", "tag": tag, "outbounds": ToL(members), "url": "http://cp.cloudflare.com/generate_204", "interval": "1m", "idle_timeout": "30m"}
@@ -211,9 +220,10 @@ func (b *Backend) clashDo(method, path, body string) error {
 	b.mu.Lock()
 	api := CopyM(b.apiInfo)
 	b.mu.Unlock()
-	if api == nil || Int(api["apiPort"]) == 0 {
+	if Int(api["apiPort"]) == 0 {
 		return errNoSwitch
 	}
+	b.hotGen.Add(1) // если сейчас собирается новая конфигурация, она учтёт это переключение
 	req, _ := http.NewRequest(method, fmt.Sprintf("http://127.0.0.1:%d%s", Int(api["apiPort"]), path), strings.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+Str(api["secret"]))
 	req.Header.Set("Content-Type", "application/json")
@@ -224,6 +234,18 @@ func (b *Backend) clashDo(method, path, body string) error {
 	res.Body.Close()
 	if res.StatusCode >= 300 {
 		return fmt.Errorf("API ядра: HTTP %d", res.StatusCode)
+	}
+	// запоминаем переключённое: если новая конфигурация не запустится, прежняя вернётся с этим же выбором
+	var v M
+	_ = json.Unmarshal([]byte(body), &v)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if tag, ok := strings.CutPrefix(path, "/proxies/"); ok && method == "PUT" {
+		if t, err := url.PathUnescape(tag); err == nil && b.selNow != nil {
+			b.selNow[t] = Str(v["name"])
+		}
+	} else if path == "/configs" {
+		b.modeNow = Str(v["mode"])
 	}
 	return nil
 }
@@ -267,7 +289,7 @@ func (b *Backend) hotSwitch(id string) bool {
 		return false
 	}
 	b.mu.Lock()
-	h.cur = tag
+	h.cur, b.liveSelected = tag, id
 	b.autoNames = h.names[tag]
 	srv := b.serverByID(id)
 	name := Str(srv["name"])

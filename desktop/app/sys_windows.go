@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -40,32 +41,61 @@ func refreshInet() {
 	internetSetOption.Call(0, 37, 0, 0) // INTERNET_OPTION_REFRESH
 }
 
-func setSystemProxy(host string, http, socks int) (string, error) {
-	k, _, err := registry.CreateKey(registry.CURRENT_USER, inetKey, registry.SET_VALUE)
+// В Windows прокси ставится и возвращается через readSystemProxy/writeSystemProxy (см. proxy.go).
+func setSystemProxy(string, int, int) (string, error) { return "", nil }
+func clearSystemProxy() error                         { return nil }
+
+// readSystemProxy — что сейчас стоит в настройках прокси Windows (WinINET). Отсутствующее значение — nil,
+// чтобы при возврате его удалить, а не записать пустую строку. pac — сценарий автонастройки, мы его не меняем.
+func readSystemProxy() (M, error) {
+	k, err := registry.OpenKey(registry.CURRENT_USER, inetKey, registry.QUERY_VALUE)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	defer k.Close()
-	if err := k.SetStringValue("ProxyServer", fmt.Sprintf("%s:%d", host, http)); err != nil {
-		return "", err
+	out := M{"enable": false, "server": nil, "override": nil, "pac": nil}
+	if v, _, err := k.GetIntegerValue("ProxyEnable"); err == nil {
+		out["enable"] = v != 0
 	}
-	_ = k.SetStringValue("ProxyOverride", bypassWin)
-	if err := k.SetDWordValue("ProxyEnable", 1); err != nil {
-		return "", err
+	for name, key := range map[string]string{"ProxyServer": "server", "ProxyOverride": "override", "AutoConfigURL": "pac"} {
+		if v, _, err := k.GetStringValue(name); err == nil {
+			out[key] = v
+		}
 	}
-	refreshInet()
-	return "", nil
+	return out, nil
 }
 
-func clearSystemProxy() error {
-	k, err := registry.OpenKey(registry.CURRENT_USER, inetKey, registry.SET_VALUE)
+// writeSystemProxy — записать состояние прокси; сценарий автонастройки (AutoConfigURL) не трогаем.
+// Выключаем раньше, чем меняем адрес, а включаем после: программы не увидят половину настройки.
+func writeSystemProxy(st M) error {
+	k, _, err := registry.CreateKey(registry.CURRENT_USER, inetKey, registry.SET_VALUE)
 	if err != nil {
 		return err
 	}
 	defer k.Close()
-	err = k.SetDWordValue("ProxyEnable", 0)
+	on := Truthy(st["enable"])
+	if !on {
+		if err := k.SetDWordValue("ProxyEnable", 0); err != nil {
+			return err
+		}
+	}
+	for _, x := range [][2]string{{"ProxyServer", "server"}, {"ProxyOverride", "override"}} {
+		if s, ok := st[x[1]].(string); ok {
+			err = k.SetStringValue(x[0], s)
+		} else if err = k.DeleteValue(x[0]); err == registry.ErrNotExist {
+			err = nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if on {
+		if err := k.SetDWordValue("ProxyEnable", 1); err != nil {
+			return err
+		}
+	}
 	refreshInet()
-	return err
+	return nil
 }
 
 func isAdmin() bool {
@@ -159,6 +189,57 @@ func runningProcesses() []string {
 		out = append(out, windows.UTF16ToString(e.ExeFile[:]))
 	}
 	return out
+}
+
+// processPaths — процессы с такими именами: номер → полный путь («» — путь недоступен).
+func processPaths(names ...string) map[int]string {
+	out := map[int]string{}
+	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		return out
+	}
+	defer windows.CloseHandle(snap)
+	e := windows.ProcessEntry32{Size: uint32(sizeofProcessEntry)}
+	for err = windows.Process32First(snap, &e); err == nil; err = windows.Process32Next(snap, &e) {
+		name := windows.UTF16ToString(e.ExeFile[:])
+		for _, n := range names {
+			if strings.EqualFold(n, name) {
+				out[int(e.ProcessID)] = processPath(e.ProcessID)
+			}
+		}
+	}
+	return out
+}
+
+func processPath(pid uint32) string {
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
+		return ""
+	}
+	defer windows.CloseHandle(h)
+	buf := make([]uint16, 32<<10)
+	n := uint32(len(buf))
+	if windows.QueryFullProcessImageName(h, 0, &buf[0], &n) != nil {
+		return ""
+	}
+	return windows.UTF16ToString(buf[:n])
+}
+
+// nativeArch — архитектура самой Windows, а не программы: на ARM программа для x64 работает через эмуляцию, а драйвер — нет.
+func nativeArch() string {
+	var proc, native uint16
+	if err := windows.IsWow64Process2(windows.CurrentProcess(), &proc, &native); err != nil {
+		return runtime.GOARCH // старая Windows 10 без этой функции: на ARM она не бывает
+	}
+	switch native {
+	case 0x8664:
+		return "amd64"
+	case 0xAA64:
+		return "arm64"
+	case 0x014c:
+		return "386"
+	}
+	return fmt.Sprintf("0x%x", native)
 }
 
 var shQueryNotify = windows.NewLazySystemDLL("shell32.dll").NewProc("SHQueryUserNotificationState")

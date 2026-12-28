@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // M — JSON-объект. Значение nil означает «поля нет» (как undefined в JS) и убирается Clean.
@@ -271,13 +272,14 @@ func sortedKeys(m M) []string {
 	return k
 }
 
-var reCache = map[string]*regexp.Regexp{}
+// Конфиги и подписки разбираются сразу в нескольких потоках (пинг, форматы подписки): обычная map здесь
+// роняла всю программу с «concurrent map writes».
+var reCache sync.Map
 
 func re(p string) *regexp.Regexp {
-	if r, ok := reCache[p]; ok {
-		return r
+	if r, ok := reCache.Load(p); ok {
+		return r.(*regexp.Regexp)
 	}
-	r := regexp.MustCompile(p)
-	reCache[p] = r
-	return r
+	r, _ := reCache.LoadOrStore(p, regexp.MustCompile(p))
+	return r.(*regexp.Regexp)
 }

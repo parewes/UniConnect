@@ -50,7 +50,16 @@ var reIPEntry = regexp.MustCompile(`(?i)^[0-9a-f:.]+(/\d{1,3})?$`)
 var reGeoIP = regexp.MustCompile(`(?i)^geoip:`)
 
 // IsIPEntry — запись — адрес/подсеть или geoip.
-func IsIPEntry(e string) bool { return reGeoIP.MatchString(e) || reIPEntry.MatchString(e) }
+func IsIPEntry(e string) bool {
+	if reGeoIP.MatchString(e) {
+		return true
+	}
+	if !reIPEntry.MatchString(e) {
+		return false
+	}
+	_, ok := parseIPEntry(e) // «fb.cc» и «10.0.0» состоят из тех же символов, но адресами не являются
+	return ok
+}
 
 func toBool(v any) bool { return v == true || strings.ToLower(Str(v)) == "true" }
 

@@ -263,6 +263,7 @@ if (Test-Path $st) {
   } catch {}
 }
 netsh advfirewall firewall delete rule name=UniConnect-KillSwitch | Out-Null
+netsh advfirewall firewall delete rule name=UniConnect-Guard | Out-Null
 # Zapret: драйвер WinDivert, который запускал winws.exe
 Get-Process winws, winws2 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 sc.exe stop WinDivert 2>$null | Out-Null

@@ -35,6 +35,75 @@ type Core struct {
 	done  chan struct{}
 	ver   string
 	feats map[string]bool // типы выходов, которые знает ядро (uniconnect-core protocols)
+
+	askN int
+	ask  map[string]chan string // просьбы сменить конфиг, на которые ядро ещё не ответило
+}
+
+// errRestart — в работающем ядре такое не поменять, нужен перезапуск.
+type errRestart struct{ what string }
+
+func (e *errRestart) Error() string { return "нужен перезапуск ядра: " + e.what }
+
+var errCoreGone = errors.New("ядро остановилось")
+
+// Reload — сменить конфиг в работающем ядре: туннель, порты и соединения, которых правка не касается, остаются.
+// renew — заодно заново соединиться со всеми серверами. При любой ошибке ядро продолжает работать по-прежнему.
+func (c *Core) Reload(cfg string, renew bool) error {
+	if !c.Has("reload") {
+		return &errRestart{"это ядро не умеет менять правила на ходу"}
+	}
+	c.mu.Lock()
+	stdin, done := c.stdin, c.done
+	if c.cmd == nil || stdin == nil {
+		c.mu.Unlock()
+		return errCoreGone
+	}
+	c.askN++
+	id, answer := fmt.Sprint(c.askN), make(chan string, 1)
+	if c.ask == nil {
+		c.ask = map[string]chan string{}
+	}
+	c.ask[id] = answer
+	c.mu.Unlock()
+	defer func() { c.mu.Lock(); delete(c.ask, id); c.mu.Unlock() }()
+	cmd := map[bool]string{true: "renew", false: "reload"}[renew]
+	if _, err := fmt.Fprintf(stdin, "%s %s %s\n", cmd, id, cfg); err != nil {
+		return errCoreGone
+	}
+	select {
+	case a := <-answer:
+		how, what, _ := strings.Cut(a, " ")
+		switch how {
+		case "ok":
+			return nil
+		case "restart":
+			return &errRestart{what}
+		}
+		return errors.New(what)
+	case <-done:
+		return errCoreGone
+	case <-time.After(20 * time.Second):
+		return errors.New("ядро не ответило")
+	}
+}
+
+// answered — строка вывода ядра: ответ на Reload («@reload <номер> …») или обычный журнал.
+func (c *Core) answered(line string) bool {
+	_, a, ok := strings.Cut(line, "@reload ")
+	if !ok {
+		return false
+	}
+	id, a, _ := strings.Cut(a, " ")
+	c.mu.Lock()
+	ch := c.ask[id]
+	delete(c.ask, id)
+	c.mu.Unlock()
+	if ch == nil {
+		return false
+	}
+	ch <- a
+	return true
 }
 
 // Has — знает ли ядро тип выхода (например "balance"). Список спрашивается у ядра один раз.
@@ -153,7 +222,7 @@ func (c *Core) Start(cfg string, readyPort int) error {
 		sc.Buffer(make([]byte, 64<<10), 1<<20)
 		for sc.Scan() {
 			line := reANSI.ReplaceAllString(sc.Text(), "")
-			if strings.TrimSpace(line) == "" {
+			if strings.TrimSpace(line) == "" || c.answered(line) {
 				continue
 			}
 			c.mu.Lock()
@@ -256,7 +325,13 @@ func (c *Core) EnsureRuleSets(list []M, progress func(string)) map[string]bool {
 	ok := map[string]bool{}
 	for _, r := range list {
 		file := filepath.Join(c.RuleSetDir(), Str(r["file"]))
-		if exists(file) {
+		if Str(r["file"]) == VoiceSetFile { // не скачивается: копия есть в самой программе
+			if c.ensureVoice() {
+				ok[Str(r["tag"])] = true
+			}
+			continue
+		}
+		if exists(file) || seedRuleSet(file) { // часть списков лежит в самой программе
 			ok[Str(r["tag"])] = true
 			continue
 		}

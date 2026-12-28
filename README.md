@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/parewes/UniConnect/releases/latest/download/uniconnect-windows-setup.exe"><img src="https://img.shields.io/badge/%D0%A1%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C%20%D0%B4%D0%BB%D1%8F%20Windows-v2.0.0-7c8cff?style=for-the-badge&logo=windows11&logoColor=white" alt="Скачать для Windows" height="40"></a>
+  <a href="https://github.com/parewes/UniConnect/releases/latest/download/uniconnect-windows-setup.exe"><img src="https://img.shields.io/badge/%D0%A1%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C%20%D0%B4%D0%BB%D1%8F%20Windows-v2.1.0-7c8cff?style=for-the-badge&logo=windows11&logoColor=white" alt="Скачать для Windows" height="40"></a>
 </p>
 
 <p align="center">
@@ -82,7 +82,7 @@ VLESS (Reality, Vision, XHTTP, gRPC, WS), VMess, Trojan, Shadowsocks, Hysteria 1
 <td valign="top">
 
 **☁️ WARP и Zapret**<br>
-Cloudflare WARP поверх вашего сервера или отдельно — ключи создаются в программе. Zapret обходит блокировки Discord и YouTube без сервера, стратегия подбирается сама.
+Cloudflare WARP поверх вашего сервера или отдельно — ключи создаются в программе. Zapret обходит блокировки Discord и YouTube без сервера, стратегия подбирается сама. Telegram работает через WebSocket: прокси в самом Telegram не нужен.
 
 </td>
 </tr>
@@ -119,15 +119,15 @@ Cloudflare WARP поверх вашего сервера или отдельно
 
 | Система | Версия | Файл |
 |---|---|---|
-| **Windows 10/11** (x64) | **2.0.0** | [uniconnect-windows-setup.exe](https://github.com/parewes/UniConnect/releases/latest/download/uniconnect-windows-setup.exe) · [zip](https://github.com/parewes/UniConnect/releases/latest/download/UniConnect-2.0.0-windows-x64.zip) |
-| **Windows 11 ARM64** | **2.0.0** | [uniconnect-windows-arm64-setup.exe](https://github.com/parewes/UniConnect/releases/latest/download/uniconnect-windows-arm64-setup.exe) · [zip](https://github.com/parewes/UniConnect/releases/latest/download/UniConnect-2.0.0-windows-arm64.zip) |
-| **Linux** x64 / ARM64 | **2.0.0** | [x64.tar.gz](https://github.com/parewes/UniConnect/releases/latest/download/UniConnect-2.0.0-linux-x64.tar.gz) · [arm64.tar.gz](https://github.com/parewes/UniConnect/releases/latest/download/UniConnect-2.0.0-linux-arm64.tar.gz) |
-| **macOS** Apple Silicon / Intel | **2.0.0** | [arm64.tar.gz](https://github.com/parewes/UniConnect/releases/latest/download/UniConnect-2.0.0-macos-arm64.tar.gz) · [x64.tar.gz](https://github.com/parewes/UniConnect/releases/latest/download/UniConnect-2.0.0-macos-x64.tar.gz) |
+| **Windows 10/11** (x64) | **2.1.0** | [uniconnect-windows-setup.exe](https://github.com/parewes/UniConnect/releases/latest/download/uniconnect-windows-setup.exe) · [zip](https://github.com/parewes/UniConnect/releases/latest/download/UniConnect-2.1.0-windows-x64.zip) |
+| **Windows 11 ARM64** | **2.1.0** | [uniconnect-windows-arm64-setup.exe](https://github.com/parewes/UniConnect/releases/latest/download/uniconnect-windows-arm64-setup.exe) · [zip](https://github.com/parewes/UniConnect/releases/latest/download/UniConnect-2.1.0-windows-arm64.zip) |
+| **Linux** x64 / ARM64 | **2.1.0** | [x64.tar.gz](https://github.com/parewes/UniConnect/releases/latest/download/UniConnect-2.1.0-linux-x64.tar.gz) · [arm64.tar.gz](https://github.com/parewes/UniConnect/releases/latest/download/UniConnect-2.1.0-linux-arm64.tar.gz) |
+| **macOS** Apple Silicon / Intel | **2.1.0** | [arm64.tar.gz](https://github.com/parewes/UniConnect/releases/latest/download/UniConnect-2.1.0-macos-arm64.tar.gz) · [x64.tar.gz](https://github.com/parewes/UniConnect/releases/latest/download/UniConnect-2.1.0-macos-x64.tar.gz) |
 | Android 7+ / Meta Quest — бета | 1.0.0 | [uniconnect-android-arm64.apk](https://github.com/parewes/UniConnect/releases/download/v1.0.0/uniconnect-android-arm64.apk) |
 
 Ядро уже внутри сборки, отдельно ничего скачивать не нужно. Версии для iPhone нет; версия 2.0 для Android выйдет позже.
 
-**Linux и macOS (2.0)**: распакуйте архив, запустите `./UniConnect` (нужны права root для TUN: `sudo ./UniConnect`). Окно открывается в браузере по адресу `http://127.0.0.1:17890`. На macOS при первом запуске выполните `xattr -dr com.apple.quarantine UniConnect/`: сборка без подписи Apple. Zapret и «защита от утечек» работают только в Windows; WinDivert-драйвер Zapret есть только для x64, поэтому в сборке для Windows ARM64 Zapret не входит.
+**Linux и macOS (2.1)**: распакуйте архив, запустите `./UniConnect` (нужны права root для TUN: `sudo ./UniConnect`). Окно открывается в браузере по адресу `http://127.0.0.1:17890`. На macOS при первом запуске выполните `xattr -dr com.apple.quarantine UniConnect/`: сборка без подписи Apple. Zapret и «защита от утечек» работают только в Windows; WinDivert-драйвер Zapret есть только для x64, поэтому в сборке для Windows ARM64 Zapret не входит.
 
 ### Установка в Windows
 
@@ -143,7 +143,7 @@ Cloudflare WARP поверх вашего сервера или отдельно
 - **Свой протокол «Авто»**: режимы «Все вместе» (балансировка с мгновенной заменой упавшего) и «Самый быстрый».
 - **Канал сервисов**: маршруты идут своим сервером и не переезжают вместе с основным VPN.
 - **Правила провайдеров**: Happ, INCY, Xray, sing-box, Clash и простые списки; правила из подписки (заголовок `routing`) подхватываются сами.
-- **Защита от утечек**: выбранным сервисам можно запретить выходить в интернет мимо VPN.
+- **Защита от утечек**: выбранным программам, сервисам и сайтам можно запретить выходить в интернет мимо VPN (Настройки → Соединение). VPN включён — они идут через него, выключен или отвалился — не работают.
 - **DNS через DoT/DoH**, если обычный DNS заблокирован сетью; диагностика сама находит и чинит такие случаи.
 - **Оформление**: профили «Слабый / Средний / Мощный», готовые наборы эффектов, спокойная анимация по умолчанию.
 - **Обновления в программе** с проверкой SHA256 и автоматической установкой по желанию (не во время игры и не при включённом VPN); на ARM64 берётся сборка arm64.
@@ -154,9 +154,22 @@ Cloudflare WARP поверх вашего сервера или отдельно
 - **Подписки сворачиваются** в списке серверов; User-Agent подписок выставляется сам.
 - **По умолчанию «Переключаться при сбое» выключено**: программа не меняет сервер за вашей спиной.
 
+## 🧭 Что важнее: порядок маршрутов
+
+«Защита от утечек» важнее всего списка: если для программы или сайта ниже выбрано «Напрямую» или Zapret, защищённое всё равно пойдёт через VPN, а без VPN не пойдёт никуда. Свой сервер программы, сайта или набора защита не меняет.
+
+1. Программы со страницы «Приложения»: сначала «Напрямую», затем VPN и свой сервер.
+2. Свои домены и адреса (Маршрутизация → Профили и списки).
+3. Сервисы, которые обходит Zapret: мимо VPN идут и сама программа со всеми её процессами, и сайт, и адреса серверов. Telegram для Windows при этом идёт через WebSocket, как web.telegram.org: нужен режим TUN и хотя бы один сервер в списке (сам VPN можно не включать). Звонки через WebSocket не проходят.
+4. Наборы сервисов вместе с доменами и программами, которые вы в них добавили. Наборы с блокировкой проверяются первыми. Отдельная нейросеть важнее «Всех нейросетей», а они важнее наборов «Google» и «Microsoft».
+5. Правила профиля и провайдеров, страна.
+6. Всё остальное — маршрут по умолчанию из профиля.
+
+DNS каждого маршрута идёт тем же путём, что и сам маршрут. Если выбранный сервер пропал из подписки, маршрут временно идёт через общий VPN, а выбор сохраняется до возвращения сервера.
+
 ## 🔒 Конфиденциальность
 
-Нет аккаунтов, телеметрии и аналитики. Программа обращается только к вашим серверам, к GitHub (обновления, гео-базы, Zapret) и, если включить WARP, к Cloudflare. Серверы, подписки и настройки хранятся только на вашем компьютере.
+Нет аккаунтов, телеметрии и аналитики. Программа обращается только к вашим серверам, к GitHub (обновления, гео-базы, Zapret), если включить WARP — к Cloudflare, а если включить набор ChatGPT или «Все нейросети» — к сайту OpenAI за списком адресов голосового режима (только через маршрут, выбранный для ChatGPT). Если в Zapret включён сервис Telegram и прямой WebSocket закрыт, соединение Telegram идёт через Cloudflare на домены проекта [TG WS Proxy](https://github.com/Flowseal/tg-ws-proxy): переписку шифрует сам Telegram, посреднику виден только ваш IP. Этот запасной путь можно выключить. Серверы, подписки и настройки хранятся только на вашем компьютере.
 
 ## 🛠 Сборка из исходников
 
@@ -199,14 +212,14 @@ UniConnect — это клиент, серверов он не предоста�
 - **Per-service routing**: AI, games, video, social, messengers, countries, ads — each direct, via VPN, via a specific server or blocked, independent of the main VPN.
 - **Provider rules** *(new)*: add your provider's routing rules — `happ://routing/…`, Xray or sing-box JSON, Clash rules or plain lists; they layer on top of your profile and update themselves.
 - **No leaks**: chosen services can be blocked from ever bypassing the VPN; DNS falls back to DoT/DoH when port 53 is blocked.
-- **Apps and games** through their own route, **Cloudflare WARP** (over your server or alone), **Zapret** for Discord and YouTube without a server.
+- **Apps and games** through their own route, **Cloudflare WARP** (over your server or alone), **Zapret** for Discord and YouTube without a server, and Telegram over WebSocket with no proxy set in Telegram itself.
 - **Look**: 11 themes, live backgrounds, effects and three presets for your computer's power; live traffic panel; in-app updates with SHA256 check; 8 UI languages.
 
-**Download**: [Windows 10/11 x64 — v2.0.0](https://github.com/parewes/UniConnect/releases/latest/download/uniconnect-windows-setup.exe), [Windows ARM64](https://github.com/parewes/UniConnect/releases/latest/download/uniconnect-windows-arm64-setup.exe), and `.tar.gz` builds for Linux and macOS (x64 and ARM64) on the [releases page](https://github.com/parewes/UniConnect/releases/latest). On Linux and macOS the window opens in your browser; Zapret and the leak guard are Windows-only. Android is still on [v1.0.0](https://github.com/parewes/UniConnect/releases/tag/v1.0.0) and will get 2.0 later. No iPhone version.
+**Download**: [Windows 10/11 x64 — v2.1.0](https://github.com/parewes/UniConnect/releases/latest/download/uniconnect-windows-setup.exe), [Windows ARM64](https://github.com/parewes/UniConnect/releases/latest/download/uniconnect-windows-arm64-setup.exe), and `.tar.gz` builds for Linux and macOS (x64 and ARM64) on the [releases page](https://github.com/parewes/UniConnect/releases/latest). On Linux and macOS the window opens in your browser; Zapret and the leak guard are Windows-only. Android is still on [v1.0.0](https://github.com/parewes/UniConnect/releases/tag/v1.0.0) and will get 2.0 later. No iPhone version.
 
 Windows SmartScreen may say *“Windows protected your PC”* because the installer isn't code-signed: click **More info → Run anyway**. Installing over an older version keeps your servers and settings.
 
-**Privacy**: no accounts, telemetry or analytics. Your servers, subscriptions and settings stay on your computer.
+**Privacy**: no accounts, telemetry or analytics. When Telegram is on in Zapret and the direct WebSocket is blocked, its connection is relayed through Cloudflare to the TG WS Proxy project's domains; Telegram encrypts the messages, the relay sees only your IP, and you can turn this route off. Your servers, subscriptions and settings stay on your computer.
 
 **Build**: Go 1.27+, Python 3 and the [uniconnect-core](https://github.com/parewes/uniconnect-core) sources next to this repo — `cd desktop && go test ./...`, then `cd installer && CORE_SRC=../../uniconnect-core ./build-go.sh`.
 
@@ -214,6 +227,6 @@ UniConnect is a client and doesn't provide VPN servers. Use it in line with the 
 
 ## Credits
 
-[sing-box](https://github.com/SagerNet/sing-box) · [Xray-core](https://github.com/XTLS/Xray-core) · [mihomo](https://github.com/MetaCubeX/mihomo) · [Zapret](https://github.com/bol-van/zapret) and the [Flowseal bundle](https://github.com/Flowseal/zapret-discord-youtube) · [Wintun](https://www.wintun.net/) · [go-webview2](https://github.com/jchv/go-webview2) · [zashboard](https://github.com/Zephyruso/zashboard) · [MetaCubeXD](https://github.com/MetaCubeX/metacubexd) · flags from [Noto Color Emoji](https://github.com/googlefonts/noto-emoji) (OFL).
+[sing-box](https://github.com/SagerNet/sing-box) · [Xray-core](https://github.com/XTLS/Xray-core) · [mihomo](https://github.com/MetaCubeX/mihomo) · [Zapret](https://github.com/bol-van/zapret) and the [Flowseal bundle](https://github.com/Flowseal/zapret-discord-youtube) · [TG WS Proxy](https://github.com/Flowseal/tg-ws-proxy) · [Wintun](https://www.wintun.net/) · [go-webview2](https://github.com/jchv/go-webview2) · [zashboard](https://github.com/Zephyruso/zashboard) · [MetaCubeXD](https://github.com/MetaCubeX/metacubexd) · flags from [Noto Color Emoji](https://github.com/googlefonts/noto-emoji) (OFL).
 
 UniConnect Core is built from these projects' sources and keeps their licenses (sing-box, Xray-core and mihomo: GPL-3.0). The app itself is [MIT](LICENSE).

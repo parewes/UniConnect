@@ -199,7 +199,7 @@ func serverTriple(x M) string {
 // serverIdentity — содержимое сервера без имени, id, подписки и моста: сервер тот же, если не изменилось ничего, кроме имени.
 func serverIdentity(x M) string {
 	c := CopyM(x)
-	for _, k := range []string{"id", "name", "subId", "via", "json"} {
+	for _, k := range []string{"id", "name", "subId", "via", "json", "keptSince"} {
 		delete(c, k)
 	}
 	data, _ := json.Marshal(c) // ключи map сортируются сами
@@ -239,7 +239,11 @@ func (b *Backend) remapServerIDs(idMap map[string]string) {
 	for k, v := range Obj(set["serviceSets"]) {
 		Obj(set["serviceSets"])[k] = m(Str(v))
 	}
-	for _, x := range objs(Path(b.state, "profile", "serverBindings")) {
+	binds := objs(Path(b.state, "profile", "serverBindings"))
+	for _, p := range objs(b.state["profiles"]) { // и в сохранённых профилях: их включат позже
+		binds = append(binds, objs(Path(p, "profile", "serverBindings"))...)
+	}
+	for _, x := range binds {
 		x["server"] = m(Str(x["server"]))
 	}
 	for _, x := range b.servers() { // участники своих групп «Авто»
@@ -325,12 +329,14 @@ type subFetch struct {
 	routingText     string // правила провайдера из заголовка routing
 	userinfo        M
 	intervalHours   int
+	failed          []string // «Авто»: форматы, которые не загрузились; часть типов серверов могла прийти только в них
 }
 
 // autoUAs — форматы для «Авто»: ссылки, JSON Xray (балансировщики, XHTTP), Clash/mihomo (AmneziaWG и др.).
 var autoUAs = []struct{ ua, name string }{{"v2rayN/7.0", "ссылки v2rayN"}, {"Happ/3.0", "JSON Xray (Happ)"}, {"clash.meta", "Clash / mihomo"}}
 
-// fetchSubscriptionAuto — «Авто»: подписка запрашивается во всех форматах сразу, берётся тот, где больше серверов.
+// fetchSubscriptionAuto — «Авто»: подписка запрашивается во всех форматах сразу. За основу берётся тот, где больше
+// серверов, недостающие добавляются из остальных: AmneziaWG есть только в Clash, балансировщики — только в JSON Xray.
 func fetchSubscriptionAuto(rawURL string, headers map[string]string) (*subFetch, string, error) {
 	type res struct {
 		f   *subFetch
@@ -347,23 +353,101 @@ func fetchSubscriptionAuto(rawURL string, headers map[string]string) (*subFetch,
 		}(i, u.ua)
 	}
 	wg.Wait()
-	best, bestN := -1, 0
 	var firstErr error
+	var failed []string
+	list := make([]*subFetch, len(out))
 	for i, r := range out {
 		if r.err != nil {
+			failed = append(failed, autoUAs[i].name)
 			if firstErr == nil {
 				firstErr = r.err
 			}
 			continue
 		}
-		if n := len(r.f.servers); n > bestN { // при равенстве остаётся раньше стоящий (ссылки — самый совместимый)
-			best, bestN = i, n
-		}
+		list[i] = r.f
 	}
+	best, f := mergeFormats(list)
 	if best < 0 {
 		return nil, "", firstErr
 	}
-	return out[best].f, autoUAs[best].name, nil
+	f.failed = failed
+	return f, autoUAs[best].name, nil
+}
+
+// mergeFormats — одна подписка в разных форматах → один список без потерь и повторов. Возвращает номер основного формата.
+func mergeFormats(list []*subFetch) (int, *subFetch) {
+	best := -1
+	for i, f := range list {
+		if f != nil && len(f.servers) > 0 && (best < 0 || len(f.servers) > len(list[best].servers)) { // при равенстве остаётся раньше стоящий (ссылки — самый совместимый)
+			best = i
+		}
+	}
+	if best < 0 {
+		return -1, nil
+	}
+	key := func(x M) string {
+		if Obj(x["group"]) != nil { // балансировщик: адреса у него нет, отличается именем
+			return "group|" + Str(x["name"])
+		}
+		return ServerKey(x)
+	}
+	f := *list[best]
+	f.servers = append([]M{}, f.servers...)
+	have, ids := map[string]bool{}, map[string]bool{}
+	for _, x := range f.servers {
+		have[key(x)], ids[Str(x["id"])] = true, true
+	}
+	for i, o := range list {
+		if o == nil || i == best {
+			continue
+		}
+		for _, x := range o.servers {
+			if k := key(x); !have[k] && !ids[Str(x["id"])] {
+				have[k], ids[Str(x["id"])] = true, true
+				f.servers = append(f.servers, x)
+				f.extra++
+			}
+		}
+		if f.routing == nil {
+			f.routing = o.routing
+		}
+		if len(f.telegram) == 0 {
+			f.telegram = o.telegram
+		}
+		if f.userinfo == nil {
+			f.userinfo = o.userinfo
+		}
+		f.title, f.announce, f.routingText = OrS(f.title, o.title), OrS(f.announce, o.announce), OrS(f.routingText, o.routingText)
+	}
+	return best, &f
+}
+
+const keepLost = 7 * 24 * time.Hour
+
+// keepLostKinds — часть форматов не загрузилась: серверы тех видов, которых в ответе нет совсем (например, AmneziaWG без
+// формата Clash), остаются из прежнего списка. Не дольше недели: если провайдер их убрал, они не должны висеть вечно.
+func keepLostKinds(old, fresh []M, now time.Time) []M {
+	kinds := map[string]bool{}
+	for _, x := range fresh {
+		kinds[Str(x["protocol"])] = true
+	}
+	var keep []M
+	for _, o := range old {
+		if kinds[Str(o["protocol"])] {
+			continue
+		}
+		since := int64(Int(o["keptSince"]))
+		if since == 0 {
+			since = now.UnixMilli()
+		}
+		if now.Sub(time.UnixMilli(since)) > keepLost {
+			continue
+		}
+		x := CopyM(o)
+		x["keptSince"] = since
+		keep = append(keep, x)
+	}
+	return keep
 }
 
 func fetchSubscription(rawURL, ua string, headers map[string]string) (*subFetch, error) {
@@ -497,7 +581,13 @@ func (b *Backend) RefreshSubscription(id string) (M, error) {
 	} else {
 		res, err = fetchSubscription(subURL, ua, b.hwidHeaders())
 	}
-	if err != nil {
+	if err != nil { // рабочий список не трогаем, причину показываем у самой подписки
+		b.mu.Lock()
+		if sub = b.subByID(id); sub != nil {
+			sub["error"] = M{"text": strings.SplitN(err.Error(), "\n", 2)[0], "at": time.Now().UnixMilli()}
+		}
+		b.mu.Unlock()
+		b.pushState()
 		return nil, err
 	}
 	b.mu.Lock()
@@ -519,6 +609,12 @@ func (b *Backend) RefreshSubscription(id string) (M, error) {
 		x = CopyM(x)
 		x["subId"] = id
 		fresh = append(fresh, x)
+	}
+	kept := 0
+	if len(res.failed) > 0 {
+		k := keepLostKinds(old, fresh, time.Now())
+		kept = len(k)
+		fresh = append(fresh, k...)
 	}
 	idMap := map[string]string{}
 	taken := map[string]bool{}
@@ -582,6 +678,7 @@ func (b *Backend) RefreshSubscription(id string) (M, error) {
 		}
 	}
 	b.remapServerIDs(idMap)
+	b.healRefsLocked() // серверы, которых не было в прошлых обновлениях, возвращаются к своим маршрутам
 	b.dropDanglingVia()
 	if Str(sub["name"]) == "" {
 		sub["name"] = OrS(res.title, hostOf(subURL))
@@ -601,6 +698,8 @@ func (b *Backend) RefreshSubscription(id string) (M, error) {
 	sub["userinfo"] = res.userinfo
 	sub["announce"] = res.announce
 	sub["updatedAt"] = time.Now().UnixMilli()
+	delete(sub, "retryAt")
+	delete(sub, "error")
 	tgs := L{}
 	for _, t := range objs(b.state["telegramProxies"]) {
 		if Str(t["subId"]) != id {
@@ -615,13 +714,16 @@ func (b *Backend) RefreshSubscription(id string) (M, error) {
 	name := Str(sub["name"])
 	b.mu.Unlock()
 	if res.extra > 0 {
-		b.Log(fmt.Sprintf("Подписка «%s»: из формата Clash добавлено ещё %d (AmneziaWG, WireGuard и др.).", name, res.extra))
+		b.Log(fmt.Sprintf("Подписка «%s»: из других форматов добавлено ещё %d (AmneziaWG, WireGuard и др.).", name, res.extra))
+	}
+	if kept > 0 {
+		b.Log(fmt.Sprintf("Подписка «%s»: не загрузилась часть форматов (%s), %d серверов оставлены из прежнего списка.", name, strings.Join(res.failed, ", "), kept))
 	}
 	if format != "" {
 		b.Log(fmt.Sprintf("Подписка «%s»: формат выбран автоматически — %s, серверов: %d.", name, format, len(res.servers)))
 	}
 	b.saveAndPush()
-	return M{"count": len(res.servers), "skipped": res.skipped}, nil
+	return M{"count": len(fresh), "skipped": res.skipped, "kept": kept}, nil
 }
 
 // под mu
@@ -708,7 +810,7 @@ func (b *Backend) subTick() {
 	b.mu.Lock()
 	var due []M
 	for _, x := range objs(b.state["subscriptions"]) {
-		if time.Since(time.UnixMilli(int64(Int(x["updatedAt"])))) > interval {
+		if time.Since(time.UnixMilli(int64(Int(x["updatedAt"])))) > interval && time.Now().UnixMilli() > int64(Int(x["retryAt"])) {
 			due = append(due, x)
 		}
 	}
@@ -723,7 +825,7 @@ func (b *Backend) subTick() {
 		if err != nil {
 			b.Log(fmt.Sprintf("Автообновление «%s»: %s", x["name"], strings.SplitN(err.Error(), "\n", 2)[0]))
 			b.mu.Lock()
-			x["updatedAt"] = time.Now().Add(-interval + 15*time.Minute).UnixMilli() // повторим через 15 минут
+			x["retryAt"] = time.Now().Add(15 * time.Minute).UnixMilli() // повторим через 15 минут, время последнего обновления остаётся честным
 			b.mu.Unlock()
 		} else if Truthy(c["notify"]) {
 			b.notice("Подписка обновлена", fmt.Sprintf("«%s»: серверов %v", x["name"], r["count"]))
@@ -794,6 +896,7 @@ func (b *Backend) RemoveSubscription(id string) {
 	b.state["providerRules"] = pr
 	b.dropDanglingVia()
 	b.fixSelection()
+	b.healRefsLocked()
 	b.mu.Unlock()
 	b.saveAndPush()
 	if prOn {

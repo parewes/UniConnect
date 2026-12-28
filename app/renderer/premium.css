@@ -503,21 +503,51 @@ html[data-pfx=spark] .orb.connecting .pfx b { animation-duration: 1.4s; }
 @keyframes autoPulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 60%, transparent); } 100% { box-shadow: 0 0 0 7px transparent; } }
 .auto-now { font-size: .85em; color: var(--accent); font-weight: 600; }
 
-/* «Мой IP» в правом верхнем углу главной */
+/* IP подключения под названием сервера: высота строки постоянная, экран не прыгает */
 .hero { position: relative; container-type: inline-size; }
-.hero-top { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 12px; width: 100%; }
-.hero-top > .speedrow { grid-column: 2; }
-.ip-corner { justify-self: end; min-width: 0; max-width: 100%; }
-.ip-corner .ip-pill { min-width: 0; }
-.ip-pill { display: flex; align-items: center; gap: 10px; padding: 6px 14px 6px 7px; border-radius: 999px; min-width: 150px; max-width: 260px;
-  background: color-mix(in srgb, var(--panel2) 60%, transparent); border: 1px solid var(--hair); box-shadow: inset 0 1px 0 var(--hi); transition: border-color .3s, box-shadow .3s; }
-.ip-pill.on { border-color: color-mix(in srgb, var(--ok) 35%, var(--hair)); }
-.ip-flag { width: 30px; height: 30px; flex: none; display: grid; place-items: center; border-radius: 50%; font-size: 1.05em; background: color-mix(in srgb, var(--ok) 16%, transparent); }
-.ip-pill:not(.on) .ip-flag { background: color-mix(in srgb, var(--text) 8%, transparent); filter: grayscale(.4); }
-.ip-txt { display: grid; min-width: 0; line-height: 1.2; }
-.ip-txt b { font-family: "Twemoji Country Flags", Consolas, "Cascadia Mono", monospace; font-variant-numeric: tabular-nums; font-size: .95em; }
-.ip-txt small { color: var(--muted); font-size: .78em; }
-@container (max-width: 790px) { .hero-top { grid-template-columns: 1fr; justify-items: center; } .hero-top > span:first-child { display: none; } .hero-top > .speedrow { grid-column: 1; } .ip-corner { justify-self: center; } }
+.ip-under { min-height: 1.5em; display: flex; justify-content: center; }
+.ip-line { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); font-size: .92em; line-height: 1.5; }
+.ip-line b { color: var(--text); font-family: Consolas, "Cascadia Mono", monospace; font-weight: 600; font-variant-numeric: tabular-nums; user-select: text; }
+.cbar .ip-under { justify-content: flex-start; min-height: 0; }
+.cbar-meta { gap: 12px; flex-wrap: wrap; row-gap: 0; }
+
+/* состояние защиты */
+.prot { display: inline-flex; align-items: center; gap: 7px; font-size: .88em; white-space: nowrap; color: var(--muted); cursor: help; }
+.prot i { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
+.prot.on { color: var(--ok); } .prot.on i { background: var(--ok); }
+.prot.part, .prot.unk { color: var(--warn); } .prot.part i { background: var(--warn); }
+.prot.unk i { background: transparent; box-shadow: inset 0 0 0 2px var(--warn); }
+
+/* путь подключения */
+.pathline { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 9px; margin: 10px 0 8px; }
+.pathline i { font-style: normal; color: var(--muted); }
+.pathline .mid { font-weight: 600; overflow-wrap: anywhere; }
+.pathcard.on .pathline .mid { color: var(--accent); }
+
+/* свёрнутые предупреждения */
+.banner.warnbox { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 8px; }
+.warnhead { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.warnlist { grid-column: 1 / -1; display: grid; gap: 6px; }
+
+/* сообщения в углу: закрываются крестиком, не исчезают под курсором, могут быть в одну строку */
+.toast { cursor: pointer; }
+.toast .t-text { min-width: 0; overflow-wrap: anywhere; max-height: 40vh; overflow-y: auto; }
+.toast .t-x { flex: none; border: 0; background: none; color: var(--muted); font-size: 1.15em; line-height: 1; padding: 3px; cursor: pointer; }
+.toast .t-x:hover { color: var(--text); }
+.toast.hold::after { animation-play-state: paused; }
+.toast.mini { max-width: 300px; padding: 7px 10px; align-items: center; }
+.toast.mini .t-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* наборы: свои домены и пропавший сервер */
+.set-more { display: block; border: 0; background: none; padding: 2px 0 0; color: var(--accent); font: inherit; font-size: .82em; cursor: pointer; text-align: left; }
+.set-more:hover { text-decoration: underline; }
+.set-tile .meta.lost { color: var(--warn); white-space: normal; }
+.set-edit { grid-column: 1 / -1; padding: 14px; border: 1px solid var(--hair); border-radius: var(--radius); background: color-mix(in srgb, var(--panel2) 60%, transparent); }
+.set-edit textarea { width: 100%; font-family: Consolas, "Cascadia Mono", monospace; }
+.appextra { gap: 10px; min-width: 0; flex-wrap: nowrap; }
+.appextra .link { padding: 0 2px; white-space: nowrap; font-size: .95em; }
+.meta.pextra .appsrv { width: 230px; min-width: 0; }
+.sub-err { color: var(--bad); }
 
 /* обновления */
 .upd-card.has { border-color: color-mix(in srgb, var(--accent) 45%, var(--hair)); }

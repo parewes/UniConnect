@@ -39,13 +39,21 @@ func (b *Backend) PingServers(scope string, override M) (M, error) {
 		return nil, errors.New("Проверка уже идёт, подождите")
 	}
 	cfg := normalizePing(Merge(CopyM(Obj(b.settings()["ping"])), override))
+	// Своя группа «Авто» — не сервер: у неё нет собственного отклика, поэтому измеряется каждый её участник отдельно.
 	var list []M
 	for _, x := range b.servers() {
 		sub := Str(x["subId"])
 		if id, one := strings.CutPrefix(scope, "id:"); one { // точечная проверка одного сервера
 			if Str(x["id"]) == id {
-				list = append(list, x)
+				if isAutoGroup(x) {
+					list = append(list, b.groupMembers(x)...)
+				} else {
+					list = append(list, x)
+				}
 			}
+			continue
+		}
+		if isAutoGroup(x) {
 			continue
 		}
 		if scope == "all" || (scope == "manual" && sub == "") || (scope != "manual" && sub == scope) {
@@ -72,7 +80,17 @@ func (b *Backend) PingServers(scope string, override M) (M, error) {
 	}
 	b.pingRun = M{"done": 0, "total": len(list), "scope": scope, "method": method, "pending": pending}
 	run := Copy(b.pingRun)
+	stop := make(chan struct{})
+	b.pingStop = stop
 	b.mu.Unlock()
+	stopped := func() bool {
+		select {
+		case <-stop:
+			return true
+		default:
+			return false
+		}
+	}
 	b.Emit("pingState", run)
 	msg := fmt.Sprintf("Проверка серверов: %d шт., способ «%s»", len(list), method)
 	if needURL {
@@ -88,7 +106,7 @@ func (b *Backend) PingServers(scope string, override M) (M, error) {
 			defer wg.Done()
 			for {
 				imu.Lock()
-				if i >= len(list) {
+				if i >= len(list) || stopped() {
 					imu.Unlock()
 					return
 				}
@@ -98,8 +116,13 @@ func (b *Backend) PingServers(scope string, override M) (M, error) {
 				ms := b.pingOne(s, cfg)
 				id := Str(s["id"])
 				at := time.Now().UnixMilli()
+				how := pingHow(s, cfg, ms)
 				b.mu.Lock()
-				b.pings[id], b.pingAt[id] = msOrNil(ms), at
+				if stopped() { // остановили, пока ждали ответа: этот результат уже не нужен
+					b.mu.Unlock()
+					return
+				}
+				b.pings[id], b.pingAt[id], b.pingHow[id] = msOrNil(ms), at, how
 				b.pingRun["done"] = Int(b.pingRun["done"]) + 1
 				left := L{}
 				for _, p := range Arr(b.pingRun["pending"]) {
@@ -110,12 +133,17 @@ func (b *Backend) PingServers(scope string, override M) (M, error) {
 				b.pingRun["pending"] = left
 				run := Copy(b.pingRun)
 				b.mu.Unlock()
-				b.Emit("ping", M{"id": id, "ms": msOrNil(ms), "at": at})
+				b.Emit("ping", M{"id": id, "ms": msOrNil(ms), "at": at, "how": how})
 				b.Emit("pingState", run)
 			}
 		}()
 	}
-	wg.Wait()
+	finished := make(chan struct{})
+	go func() { wg.Wait(); close(finished) }()
+	select {
+	case <-finished:
+	case <-stop: // начатые проверки доживают в фоне до своего тайм-аута, их результат отбрасывается
+	}
 	ok := 0
 	b.mu.Lock()
 	for _, s := range list {
@@ -123,12 +151,49 @@ func (b *Backend) PingServers(scope string, override M) (M, error) {
 			ok++
 		}
 	}
-	b.pingRun = nil
+	done := Int(b.pingRun["done"])
+	b.pingRun, b.pingStop = nil, nil
 	b.mu.Unlock()
-	b.Log(fmt.Sprintf("Проверка завершена: доступно %d из %d", ok, len(list)))
+	if stopped() {
+		b.Log(fmt.Sprintf("Проверка серверов остановлена: проверено %d из %d", done, len(list)))
+	} else {
+		b.Log(fmt.Sprintf("Проверка завершена: доступно %d из %d", ok, len(list)))
+	}
 	b.Emit("pingState", nil)
 	b.pushState()
-	return M{"total": len(list), "ok": ok}, nil
+	return M{"total": len(list), "ok": ok, "done": done, "cancelled": stopped()}, nil
+}
+
+// CancelPing — остановить проверку серверов. Уже полученные значения остаются.
+func (b *Backend) CancelPing() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.pingStop != nil {
+		select {
+		case <-b.pingStop:
+		default:
+			close(b.pingStop)
+		}
+	}
+}
+
+// pingHow — чем измерен отклик и чем закончилось: число без способа измерения сравнивать не с чем.
+func pingHow(s, cfg M, ms int) M {
+	method := "TCP"
+	timeout := Int(cfg["timeout"])
+	switch m := Str(cfg["method"]); {
+	case Truthy(cfg["exact"]) || Obj(s["group"]) != nil || m == "uni" && udpProtocols[Str(s["protocol"])] || m == "tcp" && udpProtocols[Str(s["protocol"])]:
+		method, timeout = "запрос через сервер", max(timeout, 5000)
+	case m == "get" || m == "head":
+		method = "HTTP " + strings.ToUpper(m) + " через сервер"
+	case m == "icmp":
+		method = "ICMP"
+	}
+	status := "ok"
+	if ms < 0 {
+		status = "timeout"
+	}
+	return M{"method": method, "status": status, "timeout": timeout}
 }
 
 // pingOne — задержка до сервера в мс, -1 — не ответил.
@@ -328,7 +393,7 @@ func (b *Backend) runHealth() {
 		b.mu.Unlock()
 		return
 	}
-	list := b.servers()
+	list := withoutGroups(b.servers()) // отклик группы «Авто» — это отклики её участников, своего у неё нет
 	// точная проверка в фоне — только через уже работающее ядро: поднимать ядро на каждый сервер каждые 2 минуты слишком тяжело
 	exact := Truthy(Obj(b.settings()["ping"])["exact"]) && Str(b.status["state"]) == "on"
 	b.mu.Unlock()

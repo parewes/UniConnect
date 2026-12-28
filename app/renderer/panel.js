@@ -152,12 +152,12 @@ function pnServers() {
     .filter(({ x, a }) => (PN.sFilter === 'all' || (PN.sFilter === 'up' ? a.cls === 'up' : a.cls === 'down')) && (!q || `${x.name} ${x.protocol} ${x.network} ${x.address ?? ''}`.toLowerCase().includes(q)));
   if (PN.sSort === 'ping') rows.sort((p, r) => ({ up: 0, unk: 1, down: 2 }[p.a.cls] - { up: 0, unk: 1, down: 2 }[r.a.cls]) || ((p.a.ms ?? 1e9) - (r.a.ms ?? 1e9)));
   else if (PN.sSort === 'name') rows.sort((p, r) => plainName(p.x.name).localeCompare(plainName(r.x.name), 'ru'));
-  const up = S.servers.filter((x) => availOf(x).cls === 'up').length;
+  const all = realServers(), up = all.filter((x) => availOf(x).cls === 'up').length;
   const pg = S.pinging, on = S.status.state === 'on';
   const body = h('div', { class: 'ptable' },
     h('div', { class: 'tr th' }, h('div', {}, ''), h('div', {}, 'Сервер'), h('div', {}, 'Тип'), h('div', {}, 'Отклик'), h('div', {}, '')),
     rows.map(({ x, a }, i) => h('div', { class: 'tr' + (x.id === S.selectedServerId ? ' sel' : '') + (x.supported ? '' : ' off'), style: `--i:${Math.min(i, 14)}`, onclick: safe(() => call('selectServer', x.id)) },
-      h('div', {}, h('i', { class: 'dot ' + a.cls, title: a.text })),
+      h('div', {}, h('i', { class: 'dot ' + a.cls, 'data-dot': x.id, title: a.text })),
       h('div', { class: 'ellipsis' }, nameNodes(x.name), x.id === S.selectedServerId && h('span', { class: 'tag hi', style: 'margin-left:8px' }, on ? 'используется' : 'выбран'), x.hybrid && h('span', { class: 'tag', style: 'margin-left:6px' }, 'гибрид')),
       h('div', { class: 'flex tags' }, srvTags(x).filter(Boolean).slice(0, 3)),
       h('div', { class: 'flex' }, ...pingCells(a, x.id)),
@@ -169,10 +169,10 @@ function pnServers() {
     Seg([['all', 'Все'], ['up', 'Работают'], ['down', 'Не отвечают']], PN.sFilter, (v) => { PN.sFilter = v; draw(); }),
     Seg([['ping', 'По отклику'], ['name', 'По имени'], ['orig', 'Как в списке']], PN.sSort, (v) => { PN.sSort = v; draw(); }),
     h('div', { class: 'grow' }),
-    h('span', { class: 'meta' }, `Работают: ${up} из ${S.servers.length}`),
-    h('button', { class: 'btn', disabled: !!pg || !S.servers.length, onclick: () => runPing('all') }, pg ? `${pg.done}/${pg.total}` : 'Проверить все'),
+    h('span', { class: 'meta' }, `Работают: ${up} из ${all.length}`),
+    S.servers.length > 0 && pingBtn('all', 'Проверить все'),
     h('button', { class: 'btn', title: 'Подключиться к лучшему серверу по настройкам автоподключения', onclick: safe(async () => { await call('autoConnect'); }) }, 'Авто')),
-  pg && h('div', { class: 'bar scan' }, h('i', { style: `width:${Math.round((pg.done / pg.total) * 100)}%` })),
+  pg && h('div', { class: 'bar scan' }, h('i', { 'data-prunbar': true, style: `width:${pingPct()}%` })),
   body];
 }
 
@@ -184,8 +184,9 @@ function pnPaintConns() {
   if (PN.el.total) PN.el.total.textContent = c ? `Всего: ${c.total ?? c.list.length}` : '';
   if (!c) { box.replaceChildren(h('div', { class: 'sub' }, S.status.state === 'on' ? 'Загружаю…' : 'Подключитесь к VPN, чтобы увидеть соединения.')); return; }
   const q = PN.cq.trim().toLowerCase();
-  const isVpn = (x) => x.outbound !== 'direct' && x.outbound !== 'block';
-  const list = c.list.filter((x) => (PN.cdir === 'all' || (PN.cdir === 'vpn' ? isVpn(x) : x.outbound === PN.cdir))
+  const isDirect = (x) => x.outbound === 'direct' || x.outbound === 'tg-ws'; // tg-ws — Telegram через WebSocket, тоже мимо VPN
+  const isVpn = (x) => !isDirect(x) && x.outbound !== 'block';
+  const list = c.list.filter((x) => (PN.cdir === 'all' || (PN.cdir === 'vpn' ? isVpn(x) : PN.cdir === 'direct' ? isDirect(x) : x.outbound === PN.cdir))
     && (!q || [x.host, x.ip, x.process, x.outboundLabel, x.network].some((s) => String(s ?? '').toLowerCase().includes(q))));
   const when = (x) => x.time ?? (x.start ? new Date(x.start).toLocaleTimeString('ru-RU') : '');
   const num = (n) => (n ? fmtBytes(n) : '—');

@@ -9,26 +9,27 @@ import (
 
 // Tags — теги входов и выходов.
 var Tags = map[string]string{"tun": "in-tun", "socks": "in-socks", "http": "in-http", "proxy": "proxy", "direct": "direct", "block": "block",
-	"dnsOut": "dns-out", "apiIn": "api-in", "probeIn": "in-probe"}
+	"dnsOut": "dns-out", "apiIn": "api-in", "probeIn": "in-probe", "tgws": "tg-ws"}
 
 // Settings — настройки генератора (как settings в JS); отсутствующее берётся по умолчанию.
 type Settings struct {
-	Mode           string
-	Tun            M
-	SystemProxy    M
-	Sniffing       M
-	IPType         string
-	LogLevel       string
-	AccessLog      bool
-	BypassMesh     bool
-	ForceDirect    M
-	API            M
-	AccessLogFile  string
-	Probe          M
-	RemoteDirect   bool
-	BlockQuic      bool // в режиме правил UDP 443 отклоняется: браузер переходит на TCP, где виден домен
-	LauncherDirect bool // загрузки лаунчеров игр (Epic, Steam…) идут напрямую, не через VPN
-	Exclude        []string
+	Mode            string
+	Tun             M
+	SystemProxy     M
+	Sniffing        M
+	IPType          string
+	LogLevel        string
+	AccessLog       bool
+	BypassMesh      bool
+	ForceDirect     M
+	API             M
+	AccessLogFile   string
+	Probe           M
+	RemoteDirect    bool
+	BlockQuic       bool // в режиме правил UDP 443 отклоняется: браузер переходит на TCP, где виден домен
+	LauncherDirect  bool // загрузки лаунчеров игр (Epic, Steam…) идут напрямую, не через VPN
+	AntiCheatDirect bool // игры с античитом идут напрямую (anticheat.go)
+	Exclude         []string
 }
 
 // SettingsFrom — settings-объект (как в JS) → Settings с умолчаниями.
@@ -42,18 +43,19 @@ func SettingsFrom(s M, singbox bool) Settings {
 		sniffDef = M{"quic": false}
 	}
 	out := Settings{
-		Mode:           OrS(Str(s["mode"]), "rules"),
-		Tun:            Merge(tunDef, objOr(s["tun"])),
-		SystemProxy:    Merge(M{"enabled": true, "socksPort": 10808, "httpPort": 10809, "listen": "127.0.0.1"}, objOr(s["systemProxy"])),
-		Sniffing:       Merge(sniffDef, objOr(s["sniffing"])),
-		IPType:         "auto",
-		LogLevel:       "warning",
-		AccessLog:      Truthy(s["accessLog"]),
-		BypassMesh:     true,
-		ForceDirect:    Merge(M{"domains": L{}, "ips": L{}}, objOr(s["forceDirect"])),
-		RemoteDirect:   Truthy(s["remoteDirect"]),
-		LauncherDirect: Truthy(s["launcherDirect"]),
-		BlockQuic:      Truthy(s["blockQuic"]),
+		Mode:            OrS(Str(s["mode"]), "rules"),
+		Tun:             Merge(tunDef, objOr(s["tun"])),
+		SystemProxy:     Merge(M{"enabled": true, "socksPort": 10808, "httpPort": 10809, "listen": "127.0.0.1"}, objOr(s["systemProxy"])),
+		Sniffing:        Merge(sniffDef, objOr(s["sniffing"])),
+		IPType:          "auto",
+		LogLevel:        "warning",
+		AccessLog:       Truthy(s["accessLog"]),
+		BypassMesh:      true,
+		ForceDirect:     Merge(M{"domains": L{}, "ips": L{}}, objOr(s["forceDirect"])),
+		RemoteDirect:    Truthy(s["remoteDirect"]),
+		LauncherDirect:  Truthy(s["launcherDirect"]),
+		AntiCheatDirect: Truthy(s["antiCheatDirect"]),
+		BlockQuic:       Truthy(s["blockQuic"]),
 	}
 	if s["mode"] == nil {
 		out.Mode = "rules"
@@ -432,6 +434,24 @@ type GenInput struct {
 	// Канал сервисов: маршруты «через VPN» идут не за основным сервером, а через свой селектор svc.
 	// Значение — id сервера («» — как раньше, за основным). Смена основного сервера сервисы не трогает.
 	ServiceVia string
+	// Strict — порядок и DNS приложения на Go (без него генератор совпадает с прежним на JS, с ним сверяются тесты):
+	//   1) программы; 2) явные домены и адреса (привязки); 3) сервисы Zapret; 4) наборы: сначала «блокировать», потом
+	//   остальные по каталогу; 5) служебное «напрямую» (лаунчеры, удалённый доступ, Tailscale); 6) правила профиля и
+	//   провайдеров; 7) маршрут по умолчанию.
+	// DNS каждого правила идёт тем же путём, что и само соединение.
+	Strict bool
+	Groups []M // свои группы «Авто»: {id, name, members: [id]} — их тоже можно назначить набору, программе и привязке
+	// Telegram через WebSocket (сервис Telegram в Zapret): соединения программы с серверами Telegram ядро отдаёт местному
+	// входу UniConnect. Это путь мимо VPN, поэтому для защиты от утечек он считается прямым.
+	Telegram *TelegramWS
+}
+
+// TelegramWS — куда и что отдавать.
+type TelegramWS struct {
+	Port    int      // вход SOCKS на 127.0.0.1
+	Exes    []string // программы Telegram
+	Nets    []string // сети серверов Telegram
+	Domains []string // сайты запасного пути: всегда напрямую и с местным DNS
 }
 
 // GenResult — результат генератора.
@@ -650,6 +670,12 @@ func GenerateXrayConfig(in GenInput) (*GenResult, error) {
 		}
 	}
 	forced = append(forced, entries(s.ForceDirect["ips"])...)
+	if s.AntiCheatDirect {
+		if exes, domains, _ := antiCheatDirect(in); len(exes) > 0 {
+			rules = append(rules, M{"type": "field", "process": ToL(exes), "outboundTag": Tags["direct"]})
+			forced = append(forced, domains...)
+		}
+	}
 	if s.LauncherDirect { // Epic Games, Steam и другие лаунчеры: загрузки напрямую
 		rules = append(rules, M{"type": "field", "process": ToL(LauncherExes), "outboundTag": Tags["direct"]})
 		forced = append(forced, LauncherDomains...)

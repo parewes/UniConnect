@@ -23,7 +23,7 @@ import (
 	. "github.com/parewes/UniConnect/desktop/logic"
 )
 
-const Version = "2.0.0"
+const Version = "2.1.0"
 
 var defaultPing = M{"method": "uni", "display": "both", "url": "http://cp.cloudflare.com/generate_204", "timeout": 4000, "attempts": 2, "exact": true}
 
@@ -31,7 +31,7 @@ func defaultSettings() M {
 	return M{
 		"mode": "rules", "tun": true, "systemProxy": true, "autoConnect": false, "core": "auto", "ipType": "auto",
 		"subs":      M{"autoUpdate": true, "intervalMin": 120, "onStart": true, "pingOnStart": false, "notify": false, "expiryNotify": true, "expiryDays": 3},
-		"onboarded": false, "geoUpdateDays": 7, "remoteDirect": true, "launcherDirect": true, "blockQuic": true, "gameMode": true, "serviceSets": M{}, "sendHwid": true, "tlsFingerprint": "auto",
+		"onboarded": false, "geoUpdateDays": 7, "remoteDirect": true, "launcherDirect": true, "antiCheatDirect": true, "blockQuic": true, "gameMode": true, "toasts": "all", "serviceSets": M{}, "setExtras": M{}, "sendHwid": true, "tlsFingerprint": "auto",
 		"logLevel": "warning", "sniffQuic": false, "socksPort": 10808, "httpPort": 10809, "userAgent": "auto", "lan": false,
 		"autoHealth": true, "accessLog": false, "bypassMesh": true, "checkUpdates": true, "tunEngine": "singbox", "awgPath": "",
 		"autostart": false, "bootStart": false, "lang": "system", "appIcon": "classic", "uiMode": "advanced", "mainOff": false, "routesKeep": true, "warmCore": true, "tunnelV": 2, "routesOff": L{}, "autoProto": false, "autoProtoMode": "together", "autoPick": false, "svc": M{"server": ""}, "killSwitch": false, "updates": M{"auto": true, "autoInstall": false}, "webPanel": "uniconnect",
@@ -74,7 +74,11 @@ func normalizeGuard(g M) M {
 		}
 	}
 	for _, x := range Arr(g["domains"]) {
-		if v := strings.TrimSpace(strings.ToLower(Str(x))); v != "" && len(domains) < 500 {
+		v := strings.TrimSpace(Str(x))
+		if !strings.HasPrefix(v, "regexp:") {
+			v = strings.ToLower(v)
+		}
+		if v != "" && len(domains) < 500 {
 			domains = append(domains, v)
 		}
 	}
@@ -166,19 +170,22 @@ type Backend struct {
 	DataDir, RuntimeDir, RootDir string
 	Emit                         func(name string, payload any)
 
-	mu      sync.Mutex
-	op      sync.Mutex // очередь подключений (как queue() в JS)
-	state   M
-	status  M
-	logs    []string
-	pings   M
-	pingAt  M
-	health  M
-	pingRun M
-	admin   bool
+	mu       sync.Mutex
+	op       sync.Mutex // очередь подключений (как queue() в JS)
+	state    M
+	status   M
+	logs     []string
+	pings    M
+	pingAt   M
+	health   M
+	pingRun  M
+	pingStop chan struct{} // закрывается кнопкой «Остановить»
+	pingHow  M             // чем и с каким исходом измерен сервер: id → {method, status, timeout}
+	admin    bool
 
 	core          *Core
 	zapret        *Zapret
+	tg            *tgWS // Telegram через WebSocket (nil — в тестах)
 	zmu           sync.Mutex
 	ubBusy        any    // идёт «Проверить обход»: {serverId, done, total}
 	mainSwitch    bool   // основное подключение переключается без перезапуска ядра (режим Clash)
@@ -197,15 +204,23 @@ type Backend struct {
 	autoRetries, tunRetries, tunSlot int
 	tunBroken, killArmed, subBusy    bool
 	geoBusy, wdBusy                  bool
+	voiceTried                       time.Time
 	wdFails                          int
 	autoBad                          map[string]time.Time
 	lastResolved                     map[string][]string
 	reconnect, watchdog              *time.Timer
 	exitCache                        M
-	autoNames                        []string // протоколы в группе автовыбора
-	upd                              updater  // обновления с GitHub
-	hot                              *hotSel  // что лежит в селекторах работающего ядра (смена сервера без переподключения)
+	autoNames                        []string          // протоколы в группе автовыбора
+	upd                              updater           // обновления с GitHub
+	hot                              *hotSel           // что лежит в селекторах работающего ядра (смена сервера без переподключения)
+	live                             *prepared         // конфигурация работающего ядра (к ней откатываемся)
+	liveSelected                     string            // какой сервер был выбран, когда она применилась
+	selNow                           map[string]string // селекторы, переключённые через API после запуска
+	modeNow                          string            // режим Clash, переключённый через API после запуска
+	hotGen                           atomic.Int64      // растёт при каждом переключении через API ядра
 	quitting                         atomic.Bool
+	guardLast                        *guardJob    // под mu
+	guardFree                        atomic.Bool  // «Пустить без VPN» нажата: до следующего отключения программы не блокируются
 	gameMode                         atomic.Bool  // запущена игра: окно скрыто, фоновые проверки на паузе
 	autoRun                          atomic.Int64 // растёт, когда пользователь вмешался (отключил, подключил сам): отменяет повторы автоподключения
 	directFails                      directFails  // таймауты напрямую, свёрнутые в одну строку журнала (под mu)
@@ -217,7 +232,7 @@ type Backend struct {
 
 func New(dataDir, runtimeDir, rootDir string, emit func(string, any)) *Backend {
 	b := &Backend{DataDir: dataDir, RuntimeDir: runtimeDir, RootDir: rootDir, Emit: emit,
-		status: M{"state": "off"}, pings: M{}, pingAt: M{}, health: M{}, reserved: map[int]bool{}, autoBad: map[string]time.Time{}, tempSem: make(chan struct{}, 3)}
+		status: M{"state": "off"}, pings: M{}, pingAt: M{}, pingHow: M{}, health: M{}, reserved: map[int]bool{}, autoBad: map[string]time.Time{}, tempSem: make(chan struct{}, 3)}
 	b.core = &Core{Dir: runtimeDir, RootDir: rootDir, OnLog: b.onCoreLog, OnExit: b.onCoreExit}
 	b.kill = &KillSwitch{Log: b.Log, Programs: func() []string { exe, _ := os.Executable(); return []string{b.core.Bin(), exe} },
 		GetSaved: func() L { b.mu.Lock(); defer b.mu.Unlock(); return Arr(b.state["killSaved"]) },
@@ -233,6 +248,7 @@ func New(dataDir, runtimeDir, rootDir string, emit func(string, any)) *Backend {
 		}}
 	b.stats = &Stats{getInfo: b.statsInfo, emit: emit}
 	b.zapret = newZapret(b)
+	b.tg = newTgWS(b)
 	UniAvailable = b.core.Installed() // один раз, пока окно ещё не подключено
 	return b
 }
@@ -279,6 +295,11 @@ func (b *Backend) Init() {
 		set["ping"] = normalizePing(p)
 		set["defaultsV"] = 3
 	}
+	if was, now := Obj(set["serviceSets"]), normalizeSets(Obj(set["serviceSets"])); !jsonEqual(was, now) {
+		set["serviceSets"] = now
+		b.Log("Реклама и трекеры: вместо сервера VPN включена блокировка (фильтру сервер не нужен).")
+	}
+	set["setExtras"], _ = normalizeSetExtras(Obj(set["setExtras"]))
 	st["settings"] = set
 	st["zapret"] = normalizeZapret(Obj(saved["zapret"]))
 	st["proxyOwned"] = Truthy(saved["proxyOwned"])
@@ -291,14 +312,11 @@ func (b *Backend) Init() {
 	if b.dropDuplicateSubs() > 0 {
 		b.save()
 	}
+	b.healRefs() // отпечатки серверов для маршрутов: и для настроек прежних версий тоже
 	b.admin = isAdmin()
 	set["autostart"] = isAutostart()
 	set["bootStart"] = isBootStart()
-	if Truthy(st["proxyOwned"]) {
-		_ = clearSystemProxy()
-		st["proxyOwned"] = false
-		b.save()
-	}
+	b.dropProxy() // прошлый запуск завершился аварийно и оставил наш прокси: возвращаем то, что было до него
 	if st["killSaved"] != nil {
 		_ = b.kill.Release(true)
 		b.Log("Аварийное отключение: снята блокировка, оставшаяся после прошлого запуска.")
@@ -377,16 +395,18 @@ func (b *Backend) setStatus(state string, extra M) {
 	// 3–4 раза подряд, и главный экран «моргал».
 	b.Emit("status", st)
 	// защита от утечек: пока VPN не держит подключение, выбранные программы блокирует брандмауэр
+	if state == "on" { // и без смены состояния: подключение могло перейти с TUN на системный прокси
+		b.guardSync()
+	}
 	if prev != state {
 		switch state {
-		case "on":
-			b.guardFirewall(false)
 		case "connecting":
-			if prev == "on" { // переподключение: пока ядро перезапускается, программы из «Защиты от утечек» без сети
-				b.guardFirewall(true)
+			if prev == "on" { // переподключение: ядро остановят сразу после этого, поэтому блокировка должна уже стоять
+				b.guardFree.Store(false)
+				waitGuard(b.guardFirewall(true))
 			}
 		case "off", "error":
-			b.guardFirewall(true)
+			b.guardSync()
 			// обновление скачано и ждёт, пока VPN отключат (автоустановка)
 			b.upd.mu.Lock()
 			pending := b.upd.ready != "" && !b.upd.started
@@ -519,12 +539,13 @@ func (b *Backend) PublicState() M {
 		"servers": srv, "subscriptions": subs, "serviceSetCatalog": RuleSetCatalog(), "telegramProxies": tgs,
 		"hwid": s["hwid"], "geoUpdatedAt": s["geoUpdatedAt"], "selectedServerId": s["selectedServerId"], "profile": s["profile"],
 		"profilePresets": PresetInfo(), "profiles": profs, "apps": apps, "protocols": ToL(uniqStr(protos)), "settings": set,
-		"status": b.status, "admin": b.admin, "tunReady": tunReady, "pings": b.pings, "pingAt": b.pingAt, "health": b.health,
+		"status": b.status, "admin": b.admin, "tunReady": tunReady, "pings": b.pings, "pingAt": b.pingAt, "pingHow": b.pingHow, "health": b.health,
 		"pinging": nilIfEmpty(b.pingRun), "lanAddresses": ToL(lanAddresses()), "ports": nilIfEmpty(b.ports), "platform": osName,
 		"shell": "go", "cores": M{"xray": false, "singbox": false, "awg": false, "uni": b.core.Installed()},
 		"update": b.updatePublic(), "version": Version, "providerRules": b.providersPublicLocked(), "warp": warp, "zapret": b.zapretPublic(), "unblock": normalizeUnblock(s["unblock"]), "ubBusy": b.ubBusy,
 		"killSwitch": M{"active": b.kill.Active(), "reason": b.kill.Reason(), "supported": isWindows},
 		"guardFw":    Truthy(b.state["guardFw"]),
+		"lostRoutes": b.lostTargets(),
 		"traffic":    b.stats.Last(),
 	}
 	// копия: окно сериализует её уже без замка, а проверки серверов в это время пишут в живые таблицы
@@ -561,12 +582,16 @@ func (b *Backend) zapretPublic() M {
 	cfg["runtime"] = Merge(b.zapret.Status(), M{"tail": b.zapret.Tail(40)})
 	b.zapret.mu.Lock()
 	cfg["bundle"] = CopyM(b.zapret.bundle)
+	live := b.zapret.live // tick заменяет её целиком, а не правит
 	b.zapret.mu.Unlock()
 	info := L{}
 	for _, p := range zapretPresets {
-		info = append(info, M{"id": p.id, "name": p.name, "hint": p.hint, "exes": ToL(p.exes), "domains": len(p.domains), "ips": len(p.ips)})
+		info = append(info, M{"id": p.id, "name": p.name, "hint": p.hint, "exes": ToL(p.exes), "domains": len(p.domains), "ips": len(p.ips),
+			"live": Truthy(cfg["enabled"]) && slices.ContainsFunc(p.exes, func(e string) bool { return live[strings.ToLower(e)] })})
 	}
 	cfg["presetInfo"] = info
+	cfg["antiCheat"] = M{"on": b.gamesDirect(), "services": ToL(AntiCheatServices()), "games": ToL(AntiCheatGames())}
+	cfg["tgState"] = b.tgPublic(Obj(b.state["zapret"]))
 	if key, label := networkKeyCached(); key != "" {
 		cfg["netNow"] = M{"key": key, "label": label}
 	}
@@ -595,11 +620,15 @@ func (b *Backend) SetZapret(patch M) error {
 	delete(clean, "learned")
 	next := normalizeZapret(Merge(CopyM(old), clean, M{"presets": Merge(CopyM(old["presets"]), Obj(clean["presets"]))}))
 	next["learned"] = old["learned"]
+	needed := b.tgNeedsCore()
 	b.state["zapret"] = next
+	needs := b.tgNeedsCore()
 	on := Str(b.status["state"]) == "on"
+	past := M{"gamesDirect": b.gamesDirect()}
 	b.mu.Unlock()
 	b.save()
 	z := b.zapret
+	picked := func(cfg M) string { return zAppsSig(Merge(cfg, past)) } // без программ, которые Zapret не трогает
 	if Str(next["dir"]) != Str(old["dir"]) {
 		z.Info()
 	}
@@ -632,17 +661,23 @@ func (b *Backend) SetZapret(patch M) error {
 	if Truthy(next["enabled"]) && Truthy(next["auto"]) {
 		key, _ := networkKey()
 		switch {
-		case zAppsSig(old) != zAppsSig(next) && zAppsSig(next) != "":
+		case picked(old) != picked(next) && picked(next) != "":
 			z.autoPickSoon("изменился список приложений")
 		case (!Truthy(old["enabled"]) || !Truthy(old["auto"])) && PS(next, "nets", key, "strategy") == "":
 			z.autoPickSoon("стратегия для этой сети ещё не подобрана")
 		}
 	}
 	sig := func(c M) string {
-		return fmt.Sprint(Truthy(c["enabled"]) && Truthy(c["bypassVpn"]), jsonStr(c["presets"]), jsonStr(c["custom"]), jsonStr(c["domains"]), jsonStr(c["ips"]))
+		return fmt.Sprint(Truthy(c["enabled"]) && Truthy(c["bypassVpn"]), Truthy(c["tgws"]), jsonStr(c["presets"]), jsonStr(c["custom"]), jsonStr(c["domains"]), jsonStr(c["ips"]))
 	}
 	if on && sig(old) != sig(next) {
 		b.scheduleReconnect(600*time.Millisecond, "изменился список Zapret «мимо VPN»")
+	}
+	if b.tg != nil {
+		b.tg.allowCF(Truthy(next["tgwsCf"]))
+	}
+	if needs != needed {
+		go b.safe(func() { b.tgCore(needs) })
 	}
 	b.pushState()
 	return nil
@@ -674,8 +709,8 @@ func (b *Backend) ZapretToggle(on any) error {
 }
 
 func (b *Backend) ZapretAutoPick() (M, error) {
-	if s := b.statusState(); (s == "on" && !b.mainOffNow()) || s == "connecting" {
-		return nil, errors.New("Отключите VPN на время подбора: иначе проверка идёт через туннель и результат неверный.")
+	if b.statusState() == "connecting" {
+		return nil, errors.New("Подождите, пока закончится подключение VPN.")
 	}
 	res, err := b.zapret.AutoPick()
 	if err != nil {
@@ -734,6 +769,17 @@ func (b *Backend) SetSettings(patch M) error {
 	b.mu.Lock()
 	old := b.settings()
 	b.mu.Unlock()
+	if g := Obj(patch["guard"]); g != nil && g["domains"] != nil {
+		var errs []error
+		for _, d := range StrList(g["domains"]) {
+			if _, err := guardEntry(d); err != nil && strings.TrimSpace(d) != "" {
+				errs = append(errs, err)
+			}
+		}
+		if err := JoinErrs(errs); err != nil {
+			return err
+		}
+	}
 	if v, ok := patch["autostart"]; ok && Truthy(v) != Truthy(old["autostart"]) {
 		exe, _ := os.Executable()
 		if err := setAutostart(Truthy(v), exe); err != nil {
@@ -750,6 +796,7 @@ func (b *Backend) SetSettings(patch M) error {
 		}
 	}
 	b.mu.Lock()
+	old = b.settings() // пока включали автозапуск, настройки могли измениться: берём текущие, чтобы ничего не потерять
 	next := Merge(CopyM(old), patch)
 	if t := Obj(patch["theme"]); t != nil {
 		next["theme"] = Merge(CopyM(Obj(old["theme"])), t)
@@ -762,20 +809,23 @@ func (b *Backend) SetSettings(patch M) error {
 	}
 	if g := Obj(patch["guard"]); g != nil {
 		next["guard"] = normalizeGuard(Merge(CopyM(Obj(old["guard"])), g))
-		defer func() { // отключено — сразу применить к брандмауэру
-			if st := b.statusState(); st != "on" && st != "connecting" {
-				b.guardFirewall(true)
-			}
-		}()
+		defer b.guardSync() // сразу применить к брандмауэру
 	}
 	if p := Obj(patch["ping"]); p != nil {
 		next["ping"] = normalizePing(Merge(CopyM(Obj(old["ping"])), p))
+	}
+	if v, ok := patch["setExtras"]; ok {
+		next["setExtras"], _ = normalizeSetExtras(Obj(v))
+	}
+	if v, ok := patch["serviceSets"]; ok {
+		next["serviceSets"] = normalizeSets(Obj(v))
 	}
 	if sb := Obj(patch["subs"]); sb != nil {
 		next["subs"] = Merge(Obj(defaultSettings()["subs"]), Obj(old["subs"]), sb)
 	}
 	b.state["settings"] = next
-	on := Str(b.status["state"]) == "on"
+	b.healRefsLocked()
+	on, connecting := Str(b.status["state"]) == "on", Str(b.status["state"]) == "connecting"
 	b.mu.Unlock()
 	if v, ok := patch["autoHealth"]; ok && Truthy(v) {
 		go b.runHealth()
@@ -807,16 +857,27 @@ func (b *Backend) SetSettings(patch M) error {
 			case Truthy(v) && (st == "off" || st == "error"):
 				b.Log("Ядро наготове: запускаю его без VPN, кнопка будет включать VPN мгновенно.")
 				_ = b.SetMain(false)
-			case !Truthy(v) && st == "on" && b.mainOffNow() && routes == 0:
+			case !Truthy(v) && st == "on" && b.mainOffNow() && routes == 0 && !b.keepRoutes():
 				b.Disconnect()
 			}
 		}()
 	}
 	b.saveAndPush()
+	if (old["antiCheatDirect"] != false) != (next["antiCheatDirect"] != false) && b.zapret.running() {
+		b.zapret.refreshLists(nil) // winws сам подхватывает изменённые списки
+	}
 	var changed []string
-	for _, k := range []string{"mode", "tun", "systemProxy", "ipType", "tlsFingerprint", "serviceSets", "remoteDirect", "launcherDirect", "blockQuic", "sniffQuic", "logLevel", "core", "lan", "tunEngine", "routesOff", "autoProto", "autoProtoMode", "routesKeep", "guard", "svc", "autoPick"} {
+	for _, k := range []string{"mode", "tun", "systemProxy", "ipType", "tlsFingerprint", "serviceSets", "setExtras", "remoteDirect", "launcherDirect", "antiCheatDirect", "blockQuic", "sniffQuic", "logLevel", "core", "lan", "tunEngine", "routesOff", "autoProto", "autoProtoMode", "routesKeep", "guard", "svc", "autoPick"} {
 		if v, ok := patch[k]; ok && !jsonEqual(v, old[k]) {
 			changed = append(changed, k)
+		}
+	}
+	// системный прокси — настройка Windows, ядро и туннель от неё не зависят
+	if on && slices.Contains(changed, "systemProxy") {
+		if err := b.setSystemProxyNow(Truthy(next["systemProxy"])); err == nil {
+			changed = slices.DeleteFunc(changed, func(k string) bool { return k == "systemProxy" })
+		} else if !errors.Is(err, errNoSwitch) {
+			b.Log("Системный прокси: " + err.Error())
 		}
 	}
 	// автовыбор протокола и канал сервисов — переключением селекторов, без переподключения
@@ -833,20 +894,49 @@ func (b *Backend) SetSettings(patch M) error {
 			b.Log("Канал сервисов переключён без переподключения.")
 		}
 	}
+	// другой сервер у набора — тоже переключением: VPN и остальные маршруты продолжают работать
+	if on && slices.Contains(changed, "serviceSets") {
+		if diff, ok := changedTargets("set:", Obj(old["serviceSets"]), Obj(next["serviceSets"])); ok && b.hotTargets(diff) {
+			changed = slices.DeleteFunc(changed, func(k string) bool { return k == "serviceSets" })
+			if len(diff) > 0 {
+				b.Log("Маршрут набора переключён без переподключения.")
+			}
+		}
+	}
 	if on && slices.Contains(changed, "routesOff") && b.switchRoutes(StrList(old["routesOff"]), StrList(next["routesOff"])) {
 		changed = slices.DeleteFunc(changed, func(k string) bool { return k == "routesOff" })
 		b.pushState()
 	}
-	// guard — не переподключаемся: firewall правила применяются через guardFirewall(),
-	// а в ядро изменения уходят при следующем старте/переподключении.
-	if on && slices.Contains(changed, "guard") {
+	// защита от утечек: наборы и сайты закрывает ядро, поэтому новый список должен попасть в его конфиг сразу, иначе
+	// защита включена только на вид. Ждём чуть дольше: обычно отмечают несколько кнопок подряд
+	if slices.Contains(changed, "guard") {
 		changed = slices.DeleteFunc(changed, func(k string) bool { return k == "guard" })
-		b.Log("Настройки защиты от утечек обновлены (без переподключения).")
+		in := func(s M) string { return jsonStr(guardInput(Obj(s["guard"]), Obj(s["setExtras"]))) }
+		if (on || connecting) && len(changed) == 0 && in(old) != in(next) {
+			b.scheduleReconnect(1500*time.Millisecond, "изменилась защита от утечек")
+		}
 	}
-	if on && len(changed) > 0 {
+	if (on || connecting) && len(changed) > 0 { // во время подключения — тоже: иначе изменение ждало бы следующего запуска
 		b.scheduleReconnect(400*time.Millisecond, "изменились настройки ("+strings.Join(changed, ", ")+")")
 	}
 	return nil
+}
+
+// normalizeSets — для рекламы и трекеров есть только «блокировать» и «напрямую»: фильтру сервер VPN не нужен.
+// Незнакомые наборы (из более новой версии) сохраняются как есть.
+func normalizeSets(sets M) M {
+	out := M{}
+	for id, v := range sets {
+		t := Str(v)
+		if t == "" {
+			continue
+		}
+		if Str(RuleSets[id]["group"]) == "safety" && t != "direct" {
+			t = "block"
+		}
+		out[id] = t
+	}
+	return out
 }
 
 func jsonEqual(a, b any) bool {
@@ -922,7 +1012,7 @@ func (b *Backend) UpdateProfile(patch M) {
 		out := L{}
 		for _, x := range objs(sb) {
 			m := lines(x["match"])
-			if len(m) > 0 && Str(x["server"]) != "" {
+			if len(m) > 0 && Str(x["server"]) != "" { // server — id сервера или группы либо действие: proxy, direct, block
 				out = append(out, M{"match": m, "server": x["server"]})
 			}
 		}
@@ -947,13 +1037,55 @@ func (b *Backend) SetApps(apps L) {
 		if Str(a["server"]) != "" && mode != "direct" {
 			e["server"] = Str(a["server"])
 		}
+		if p := strings.TrimSpace(Str(a["path"])); p != "" { // путь, который человек указал сам: автопоиск его не меняет
+			e["path"] = p
+		}
 		out = append(out, e)
 	}
 	b.mu.Lock()
+	old := objs(b.state["apps"])
 	b.state["apps"] = out
+	b.healRefsLocked()
 	b.mu.Unlock()
 	b.saveAndPush()
+	if diff, ok := changedApps(old, objs(out)); ok && (len(diff) == 0 || b.hotTargets(diff)) {
+		if len(diff) > 0 && b.statusState() == "on" {
+			b.Log("Сервер программы переключён без переподключения.")
+		}
+		return
+	}
 	b.reconnectIfOn(800, "изменились правила программ")
+}
+
+// changedApps — у каких программ «через VPN» сменился только сервер (это переключается без перезапуска ядра).
+func changedApps(old, next []M) (map[string]string, bool) {
+	flat := func(list []M) M {
+		out := M{}
+		for _, a := range list {
+			out[strings.ToLower(Str(a["exe"]))] = a
+		}
+		return out
+	}
+	o, n := flat(old), flat(next)
+	if len(o) != len(n) {
+		return nil, false
+	}
+	diff := map[string]string{}
+	for exe, v := range n {
+		x, y := Obj(o[exe]), Obj(v)
+		if x == nil || Str(x["mode"]) != Str(y["mode"]) {
+			return nil, false
+		}
+		was, now := Str(x["server"]), Str(y["server"])
+		if was == now {
+			continue
+		}
+		if Str(y["mode"]) != "vpn" || strings.HasPrefix(now, "proto:") {
+			return nil, false
+		}
+		diff["app:"+exe] = OrS(now, "vpn")
+	}
+	return diff, true
 }
 
 // ScanApps — запущенные программы: { exe, known, path } (путь нужен для значка).
@@ -1093,7 +1225,7 @@ func (b *Backend) ExportSettings(o M) M {
 	delete(set, "autostart")
 	delete(set, "bootStart")
 	out := M{"kind": backupKind, "version": 1, "app": "UniConnect", "exportedAt": time.Now().UTC().Format(time.RFC3339),
-		"settings": set, "profile": s["profile"], "profiles": s["profiles"], "apps": s["apps"]}
+		"settings": set, "profile": s["profile"], "profiles": s["profiles"], "apps": s["apps"], "serverRefs": s["serverRefs"]}
 	if zc := CopyM(s["zapret"]); len(zc) > 0 {
 		delete(zc, "enabled")
 		delete(zc, "learned")
@@ -1124,6 +1256,9 @@ func (b *Backend) ImportSettings(input any, o M) (M, error) {
 		done = append(done, "настройки и оформление")
 	}
 	b.mu.Lock()
+	if r := Obj(bk["serverRefs"]); len(r) > 0 { // отпечатки серверов: на другом компьютере у них могут быть другие id
+		b.state["serverRefs"] = Merge(r, Obj(b.state["serverRefs"]))
+	}
 	if p := Obj(bk["profile"]); p != nil {
 		if np, err := NormalizeProfile(p); err == nil {
 			b.state["profile"] = np
@@ -1203,6 +1338,7 @@ func (b *Backend) ImportSettings(input any, o M) (M, error) {
 		}
 		b.fixSelection()
 		b.mu.Unlock()
+		b.healRefs() // серверы могли прийти с другими id: наборы и программы находят их по отпечатку
 		if subs > 0 || srv > 0 {
 			d := fmt.Sprintf("серверы: +%d", srv)
 			if subs > 0 {
@@ -1306,12 +1442,16 @@ func (b *Backend) OpenDataFolder() { openPath(b.DataDir) }
 // ResetAll — отключиться, убрать всё, что меняли в системе, и стереть настройки (ядро и журнал остаются).
 func (b *Backend) ResetAll(o M) bool {
 	b.stopReconnect()
+	b.mu.Lock()
+	b.settings()["guard"] = normalizeGuard(nil) // иначе отключение поставит блокировку программ, а снять её будет некому
+	b.mu.Unlock()
 	b.op.Lock()
 	b.disconnectLocked()
 	b.op.Unlock()
+	waitGuard(b.guardFirewall(false))
 	_ = b.kill.Release(true)
 	b.zapret.Shutdown()
-	_ = clearSystemProxy()
+	b.tg.close()
 	if isAutostart() {
 		exe, _ := os.Executable()
 		if err := setAutostart(false, exe); err != nil {
@@ -1338,7 +1478,7 @@ func (b *Backend) ResetAll(o M) bool {
 	b.mu.Unlock()
 	_ = saveJSON(b.file(), M{"apiSecret": secret})
 	b.mu.Lock()
-	b.pings, b.pingAt, b.health, b.autoBad, b.tunBroken, b.killArmed = M{}, M{}, M{}, map[string]time.Time{}, false, false
+	b.pings, b.pingAt, b.pingHow, b.health, b.autoBad, b.tunBroken, b.killArmed = M{}, M{}, M{}, M{}, map[string]time.Time{}, false, false
 	b.mu.Unlock()
 	b.stopTimers()
 	b.Init()
@@ -1349,6 +1489,7 @@ func (b *Backend) ResetAll(o M) bool {
 
 func (b *Backend) Shutdown() {
 	b.quitting.Store(true)
+	waitGuard(b.guardFirewall(true)) // до остановки ядра: после выхода из программы ставить блокировку уже некому
 	b.stopReconnect()
 	b.stopTimers()
 	b.stats.Stop()
@@ -1356,6 +1497,7 @@ func (b *Backend) Shutdown() {
 	b.op.Lock()
 	b.disconnectLocked()
 	b.op.Unlock()
+	b.tg.close()
 	_ = b.kill.Release(true)
 }
 

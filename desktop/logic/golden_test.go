@@ -252,7 +252,19 @@ func TestMisc(t *testing.T) {
 	incy := `{"Name":"INCY","GlobalProxy":"false","RouteOrder":"direct-proxy-block","DirectSites":["geosite:RU"],"ProxyIp":["GEOIP:US"],"RemoteDNSType":"DoH","remoteDnsAddresses":{"DoH":"https://8.8.8.8/dns-query"},"DomesticDNSType":"DoU","DomesticDNSIP":"77.88.8.8","DnsHosts":{"a.com":"1.1.1.1"}}`
 	ip, err := ImportIncyRouting("incy://routing/add/" + b64enc(incy))
 	check(t, "incy", ok(m["incy"]), ip, err)
-	check(t, "catalog", ok(m["catalog"]), RuleSetCatalog(), nil)
+	check(t, "catalog", ok(catalogNames(m["catalog"])), catalogNames(RuleSetCatalog()), nil)
+}
+
+// catalogNames — группы и названия наборов: они у версий общие. Состав в rulesets.json полнее, чем в app/src/rulesets.js
+// (версия на Electron больше не выпускается), его проверяют TestAllSets, TestSetsDoNotSteal и TestSetsWorkOffline.
+func catalogNames(groups any) L {
+	var out L
+	for _, g := range Arr(groups) {
+		for _, it := range Arr(Obj(g)["items"]) {
+			out = append(out, M{"group": Obj(g)["id"], "id": Obj(it)["id"], "name": Obj(it)["name"]})
+		}
+	}
+	return out
 }
 
 func b64enc(s string) string {

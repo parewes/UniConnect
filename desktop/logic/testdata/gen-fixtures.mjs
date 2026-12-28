@@ -188,7 +188,7 @@ const variants = [
   { name: 'base', settings: {} },
   { name: 'global-proxyonly', settings: { mode: 'global', tun: { enabled: false } } },
   { name: 'v4-api-probe', settings: { ipType: 'ipv4', api: { port: 9090, secret: 's', ui: 'ui' }, probe: { port: 10900 }, logLevel: 'debug', sniffing: { quic: true } } },
-  { name: 'zapret-remote', settings: { forceDirect: { domains: ['youtube.com', 'full:x.com'], ips: ['1.2.3.4', 'bad'] }, remoteDirect: true, bypassMesh: false, ipType: 'prefer6', excludeAddresses: ['9.9.9.9/32'] } },
+  { name: 'zapret-remote', settings: { forceDirect: { domains: ['youtube.com', 'full:x.com'], ips: ['1.2.3.4', '5.6.7.0/24'] }, remoteDirect: true, bypassMesh: false, ipType: 'prefer6', excludeAddresses: ['9.9.9.9/32'] } },
   { name: 'none', settings: { tun: { enabled: false }, systemProxy: { enabled: false } } },
 ];
 const profileFor = (pid, extra) => ({ ...makePreset(pid), ...extra });

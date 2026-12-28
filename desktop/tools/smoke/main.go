@@ -34,6 +34,10 @@ const (
 )
 
 func main() {
+	if len(os.Args) == 4 && os.Args[1] == "fetch" { // копия этой проверки под именем другой программы, см. checkAntiCheat
+		fetch(os.Args[2], os.Args[3])
+		return
+	}
 	dir := flag.String("dir", "", "папка с UniConnect и bin/uniconnect-core")
 	flag.Parse()
 	if err := run(*dir); err != nil {
@@ -253,7 +257,66 @@ func run(dir string) error {
 	}); err != nil {
 		return fail("сайт через VPN не открылся", fmt.Errorf("%v\nтестовый сервер:\n%s", err, serverLog.tail(8)))
 	}
+	if err := checkAntiCheat(tmp, proxy.String(), true); err != nil {
+		return fail("игры с античитом", err)
+	}
+	if _, err := call("setSettings", map[string]any{"antiCheatDirect": false}); err != nil {
+		return fail("настройка не сохранилась", err)
+	}
+	if err := checkAntiCheat(tmp, proxy.String(), false); err != nil {
+		return fail("игры с античитом при выключенной настройке", err)
+	}
 	return nil
+}
+
+// checkAntiCheat — игры с античитом идут мимо VPN, а обычная программа через него. Программы — копии этой проверки: ядро
+// узнаёт их по имени файла. Через тестовый сервер приходит его ответ, мимо него — настоящий example.com (нужен интернет).
+func checkAntiCheat(tmp, proxy string, past bool) error {
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(self)
+	if err != nil {
+		return err
+	}
+	for _, x := range []struct {
+		name   string
+		direct bool
+	}{{"ordinary.exe", false}, {"vgc.exe", past}, {"VALORANT-Win64-Shipping.exe", past}, {"EasyAntiCheat_EOS.exe", past}} {
+		file := filepath.Join(tmp, x.name)
+		if err := os.WriteFile(file, data, 0o755); err != nil {
+			return err
+		}
+		want := map[bool]string{true: "Example Domain", false: answer}[x.direct]
+		if err := wait(40*time.Second, func() error {
+			out, err := exec.Command(file, "fetch", proxy, "http://example.com/").CombinedOutput()
+			if err != nil || !strings.Contains(string(out), want) {
+				return fmt.Errorf("%s: нет «%s», а есть %.200q %v", x.name, want, out, err)
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+		fmt.Printf("OK %s: %s\n", x.name, map[bool]string{true: "мимо VPN", false: "через VPN"}[x.direct])
+	}
+	return nil
+}
+
+func fetch(proxy, link string) {
+	u, err := url.Parse(proxy)
+	if err == nil {
+		c := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(u), DisableKeepAlives: true}}
+		var res *http.Response
+		if res, err = c.Get(link); err == nil {
+			defer res.Body.Close()
+			_, err = io.Copy(os.Stdout, io.LimitReader(res.Body, 4096))
+		}
+	}
+	if err != nil {
+		fmt.Println(err)
+		os.Exit(1)
+	}
 }
 func wait(limit time.Duration, try func() error) error {
 	deadline := time.Now().Add(limit)

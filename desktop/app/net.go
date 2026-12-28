@@ -43,12 +43,15 @@ func isPortFree(port int) bool {
 	return true
 }
 
-func freePort(start int, taken map[int]bool) (int, error) {
+func freePort(start int, taken map[int]bool) (int, error) { return freePortOr(start, taken, nil) }
+
+// freePortOr — свободный порт; own — порты нашего работающего ядра, к запуску нового они освободятся.
+func freePortOr(start int, taken, own map[int]bool) (int, error) {
 	for p := start; p < start+200; p++ {
 		if taken[p] {
 			continue
 		}
-		if isPortFree(p) {
+		if own[p] || isPortFree(p) {
 			return p, nil
 		}
 	}

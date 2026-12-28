@@ -41,20 +41,47 @@ func (b *Backend) groupMembers(g M) []M {
 }
 
 func serverRef(x M) M {
-	return M{"key": serverKey(x), "name": x["name"], "protocol": x["protocol"], "subId": x["subId"]}
+	return M{"key": serverKey(x), "triple": serverTriple(x), "name": x["name"], "protocol": x["protocol"], "subId": x["subId"]}
 }
 
 // под mu
+// Сначала полный отпечаток, потом адрес с портом (имя провайдеры меняют постоянно), потом имя (сменился адрес).
+// Своя подписка важнее чужой; если подходит несколько разных серверов, ни один не берём: угадывать страну нельзя.
 func (b *Backend) findByRef(r M) M {
 	list := b.servers()
-	for _, x := range list {
-		if serverKey(x) == Str(r["key"]) && !isAutoGroup(x) {
-			return x
+	if Truthy(r["group"]) {
+		for _, x := range list {
+			if isAutoGroup(x) && Str(x["name"]) == Str(r["name"]) {
+				return x
+			}
 		}
+		return nil
 	}
-	for _, x := range list {
-		if Str(x["name"]) == Str(r["name"]) && Str(x["protocol"]) == Str(r["protocol"]) && !isAutoGroup(x) {
-			return x
+	for _, fits := range []func(M) bool{
+		func(x M) bool { return serverKey(x) == Str(r["key"]) },
+		func(x M) bool { return Str(r["triple"]) != "" && serverTriple(x) == Str(r["triple"]) },
+		func(x M) bool {
+			return Str(x["name"]) == Str(r["name"]) && Str(x["protocol"]) == Str(r["protocol"])
+		},
+	} {
+		var own, all []M
+		for _, x := range list {
+			if isAutoGroup(x) || !fits(x) {
+				continue
+			}
+			all = append(all, x)
+			if Str(x["subId"]) == Str(r["subId"]) {
+				own = append(own, x)
+			}
+		}
+		if len(own) == 1 {
+			return own[0]
+		}
+		if len(own) == 0 && len(all) == 1 {
+			return all[0]
+		}
+		if len(own) > 1 && serverKey(own[0]) == serverKey(own[1]) { // полные повторы: любой из них — тот же сервер
+			return own[0]
 		}
 	}
 	return nil

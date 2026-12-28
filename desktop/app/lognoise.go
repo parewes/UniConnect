@@ -47,10 +47,14 @@ func (d *directFails) add(line string) bool {
 	return true
 }
 
-func (d directFails) summary() string {
+// summary — tgws: Telegram уже идёт через WebSocket, и VPN для него советовать незачем.
+func (d directFails) summary(tgws bool) string {
 	s := fmt.Sprintf("Напрямую не ответили соединения: %d. Это неработающие серверы из подписок или адреса, закрытые провайдером; на VPN это не влияет.", d.count)
-	if d.telegram > 0 {
-		s += fmt.Sprintf(" Из них к Telegram: %d — он идёт напрямую, а напрямую не открывается. Включите для Telegram маршрут через VPN.", d.telegram)
+	switch {
+	case d.telegram > 0 && tgws:
+		s += fmt.Sprintf(" Из них к Telegram: %d — это сайт, звонки и обновления; сама переписка идёт через WebSocket.", d.telegram)
+	case d.telegram > 0:
+		s += fmt.Sprintf(" Из них к Telegram: %d — он идёт напрямую, а напрямую не открывается. Включите в Zapret сервис Telegram или дайте Telegram маршрут через VPN.", d.telegram)
 	}
 	return s
 }
@@ -69,8 +73,9 @@ func (b *Backend) countDirectFail(line string) bool {
 			b.mu.Lock()
 			d := b.directFails
 			b.directFails = directFails{}
+			tgws := b.live != nil && b.live.tg != nil
 			b.mu.Unlock()
-			b.Log(d.summary())
+			b.Log(d.summary(tgws))
 		})
 	}
 	return hidden

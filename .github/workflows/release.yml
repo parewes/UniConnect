@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Приложить к релизу (тег, например v2.0.0). Пусто — только артефакт сборки'
+        description: 'Приложить к релизу (тег, например v2.1.0). Пусто — только артефакт сборки'
         required: false
         default: ''
       core_ref:
@@ -59,4 +59,27 @@ jobs:
           # x64-установщик первым: старые версии программы берут первый подходящий файл
           gh release upload "${{ inputs.tag }}" uniconnect-windows-setup.exe --clobber --repo "$GITHUB_REPOSITORY"
           gh release upload "${{ inputs.tag }}" uniconnect-windows-arm64-setup.exe UniConnect-*.zip UniConnect-*.tar.gz SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
+
+  macos-dmg:
+    needs: build
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: desktop/dist/release
+      - name: Package Apple Silicon app as DMG
+        run: bash packaging/macos/build-dmg.sh desktop/dist/release/UniConnect-2.1.0-macos-arm64.tar.gz desktop/dist/release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: UniConnect-2.1.0-macos-arm64-dmg
+          path: |
+            desktop/dist/release/UniConnect-2.1.0-macos-arm64.dmg
+            desktop/dist/release/UniConnect-2.1.0-macos-arm64.dmg.sha256
+      - name: Attach DMG to release
+        if: inputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ inputs.tag }}" desktop/dist/release/UniConnect-2.1.0-macos-arm64.dmg desktop/dist/release/UniConnect-2.1.0-macos-arm64.dmg.sha256 --clobber --repo "$GITHUB_REPOSITORY"
 

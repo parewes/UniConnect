@@ -25,17 +25,26 @@ const call = async (method, ...args) => {
   return r?.ok;
 };
 
+// Всплывающие сообщения: показывать, свёрнутыми в одну строку, только ошибки или никакие (Настройки → Уведомления).
+// Скрытое сообщение не пропадает: оно остаётся в журнале.
+const TOAST_MODES = [['all', 'Показывать'], ['mini', 'Свёрнутые'], ['errors', 'Только ошибки'], ['off', 'Не показывать']];
 const toast = (text, err = false) => {
+  const mode = S?.settings?.toasts ?? 'all';
+  if (mode === 'off' || (mode === 'errors' && !err)) { logs.push(`[${new Date().toLocaleTimeString('ru-RU')}] ${err ? 'Ошибка' : 'Сообщение'}: ${text}`); scheduleLog(); return; }
   const box = document.getElementById('toasts');
   if ([...box.children].some((t) => t.dataset.text === text)) return; // одинаковые сообщения не копим
   while (box.children.length >= 3) box.children[0].remove();
   const ok = !err && /готово|сохранен|скопирован|добавлен|подключено|включ|обновлен|загружен/i.test(text);
   const dur = err ? 7000 : 3800;
-  const t = h('div', { class: 'toast' + (err ? ' err' : ok ? ' ok' : ''), style: `--dur:${dur}ms`, 'data-text': text },
-    h('span', { class: 't-ico' }, icon(err ? 'info' : ok ? 'check' : 'sparkles', 15)), h('div', { class: 'grow' }, text));
-  t.onclick = () => { t.classList.add('out'); setTimeout(() => t.remove(), 350); };
+  const close = () => { t.classList.add('out'); setTimeout(() => t.remove(), 350); };
+  const t = h('div', { class: 'toast' + (err ? ' err' : ok ? ' ok' : '') + (mode === 'mini' ? ' mini' : ''), style: `--dur:${dur}ms`, 'data-text': text },
+    h('span', { class: 't-ico' }, icon(err ? 'info' : ok ? 'check' : 'sparkles', 15)), h('div', { class: 'grow t-text' }, text),
+    h('button', { class: 't-x', title: 'Закрыть', onclick: (e) => { e.stopPropagation(); close(); } }, '×'));
+  let timer = setTimeout(close, dur);
+  t.onmouseenter = () => { clearTimeout(timer); t.classList.add('hold'); }; // пока читают — не исчезает
+  t.onmouseleave = () => { t.classList.remove('hold'); clearTimeout(timer); timer = setTimeout(close, 1800); };
+  t.onclick = () => { if (t.classList.contains('mini')) t.classList.remove('mini'); else close(); };
   box.append(t);
-  setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 350); }, dur);
 };
 
 let offline = false; // потеряна связь с локальным сервером приложения
@@ -130,14 +139,14 @@ const nameNodes = (name) => {
 };
 const plainName = (n) => String(n ?? '').trim(); // флаги остаются эмодзи: их рисует шрифт флагов
 const ENGINE_LABEL = { xray: 'Xray', singbox: 'sing-box', awg: 'AmneziaWG', uni: 'UniConnect Core' };
-const srvTags = (s) => [
+const srvTags = (s) => (s.autoGroup ? [h('span', { class: 'tag hi' }, 'АВТО'), h('span', { class: 'tag' }, `${s.autoGroup.members.length} ${plural(s.autoGroup.members.length, 'сервер', 'сервера', 'серверов')}`)] : [
   h('span', { class: 'tag hi' }, s.protocol.toUpperCase()),
   h('span', { class: 'tag' }, s.network.toUpperCase()),
   h('span', { class: 'tag' }, s.security.toUpperCase()),
   s.warp && h('span', { class: 'tag hi' }, 'WARP'),
   s.via && h('span', { class: 'tag' }, '⇄ мост'),
   s.engines?.length === 1 && h('span', { class: 'tag' }, ENGINE_LABEL[s.engines[0]]),
-];
+]);
 
 /* ================= боковая панель ================= */
 const NAV = [['home', 'shield', 'Главная'], ['panel', 'chart', 'Панель: трафик и серверы'], ['servers', 'servers', 'Серверы'], ['apps', 'apps', 'Приложения'], ['zapret', 'bolt', 'Zapret'], ['routing', 'routing', 'Маршрутизация'], ['bridges', 'chain', 'Мосты и WARP'], ['logs', 'logs', 'Логи']];
@@ -321,7 +330,7 @@ function toggleSide() {
 
 /* ---- простой и расширенный режимы ---- */
 const simpleUI = () => S?.settings?.uiMode === 'simple';
-const SIMPLE_NAV = ['home', 'servers', 'apps', 'zapret'];
+const SIMPLE_NAV = ['home', 'servers', 'apps', 'zapret', 'routing'];
 const setUiMode = (v) => { patchSettings({ uiMode: v }); toast(v === 'simple' ? 'Простой режим: выберите страну и подключайтесь' : 'Расширенный режим: все разделы и настройки'); };
 const uiModeSeg = () => Seg([['simple', 'Простой'], ['advanced', 'Расширенный']], simpleUI() ? 'simple' : 'advanced', setUiMode);
 
@@ -357,13 +366,13 @@ function appRouteIcon(exe, brand, name) {
   if (src) return h('div', { class: 'set-ico' }, h('img', { class: 'exeico', src, alt: '' }));
   return h('div', { class: 'set-ico letter' }, String(name).charAt(0).toUpperCase());
 }
-const appTarget = (a) => (a.server ? (String(a.server).startsWith('proto:') ? a.server.slice(6).toUpperCase() : setTargetName(a.server)) : setTargetName('proxy'));
+const appTarget = (a) => (a.server ? (String(a.server).startsWith('proto:') ? a.server.slice(6).toUpperCase() : setTargetName(a.server, 'app:' + a.exe.toLowerCase())) : setTargetName('proxy'));
 function routeItems() {
   const cat = Object.fromEntries((S.serviceSetCatalog ?? []).flatMap((g) => g.items.map((i) => [i.id, i])));
   const out = [];
   for (const [id, t] of Object.entries(S.settings.serviceSets ?? {})) {
     if (!t || t === 'direct' || t === 'block' || !cat[id]) continue;
-    out.push({ keys: ['set:' + id], name: cat[id].name, target: setTargetName(t), ico: setIcon(cat[id]) });
+    out.push({ keys: ['set:' + id], name: cat[id].name, target: setTargetName(t, 'set:' + id), ico: setIcon(cat[id]) });
   }
   const vpnApps = (S.apps ?? []).filter((a) => a.mode === 'proxy' || a.mode === 'vpn');
   if (vpnApps.length && typeof loadCatalog === 'function' && !catalogAsked && !CAT.installed) { catalogAsked = true; loadCatalog(); } // значки exe
@@ -483,16 +492,28 @@ const sigBars = (ms, dots = false) => {
 
 // Доступность сервера: самый свежий результат (ручная проверка или фоновая)
 const availOf = (x) => {
+  if (x.autoGroup) return groupAvail(x);
   const p = S.pingAt?.[x.id] ?? 0, hl = S.health?.[x.id];
   if (!p && !hl) return { cls: 'unk', ms: undefined, text: 'ещё не проверялся' };
-  const ms = p >= (hl?.at ?? 0) ? S.pings[x.id] : hl.ms;
-  return ms == null ? { cls: 'down', ms: null, text: 'недоступен' } : { cls: 'up', ms, text: `${ms} мс` };
+  const manual = p >= (hl?.at ?? 0);
+  const ms = manual ? S.pings[x.id] : hl.ms;
+  const how = manual ? S.pingHow?.[x.id] : null; // чем измерено: без этого цифры разных способов не сравнить
+  const by = how ? how.method : 'фоновая проверка';
+  return ms == null ? { cls: 'down', ms: null, text: `${by}: нет ответа${how ? ` за ${how.timeout / 1000} с` : ''}` } : { cls: 'up', ms, text: `${by}: ${ms} мс` };
 };
-const msText = (a) => (a.ms === undefined ? '' : a.ms === null ? 'нет' : `${a.ms} мс`);
+// у группы «Авто» нет своего отклика: показываем лучший из измеренных участников и прямо это пишем
+function groupAvail(g) {
+  const list = g.autoGroup.members.map((id) => S.servers.find((s) => s.id === id)).filter((s) => s && !s.autoGroup).map((s) => ({ s, a: availOf(s) }));
+  const up = list.filter((r) => r.a.cls === 'up').sort((p, q) => p.a.ms - q.a.ms);
+  if (up.length) return { cls: 'up', ms: up[0].a.ms, group: true, text: `Самый быстрый участник: ${plainName(up[0].s.name)}, ${up[0].a.ms} мс. Отвечают ${up.length} из ${list.length}` };
+  if (list.length && list.every((r) => r.a.cls === 'down')) return { cls: 'down', ms: null, group: true, text: 'Ни один сервер группы не отвечает' };
+  return { cls: 'unk', ms: undefined, group: true, text: 'Серверы группы ещё не проверялись' };
+}
+const msText = (a) => (a.ms === undefined ? '' : a.ms === null ? 'нет' : `${a.group ? 'от ' : ''}${a.ms} мс`);
 // как показывать пинг: цифры, шкала, оба, точки (настраивается в «Настройки пинга»)
 const spinner = (cls = '') => h('i', { class: 'ring ' + cls, 'aria-label': 'проверяю' });
 // ячейка пинга одной ширины: кружок, цифры и пустое место занимают одинаково, и строка не прыгает
-const pingCells = (a, id) => [h('span', { class: 'pingbox' }, pingParts(a, id))];
+const pingCells = (a, id) => [h('span', { class: 'pingbox', 'data-ping': id, title: a.text }, pingParts(a, id))];
 const pingParts = (a, id) => {
   if (id && S.pinging?.pending?.includes(id)) return [spinner()]; // как в INCY: на месте пинга крутится кружок, пока сервер проверяется
   if (a.ms === undefined) return [];
@@ -507,11 +528,65 @@ const pingParts = (a, id) => {
 const runPing = safe(async (scope) => {
   if (S.pinging) { toast('Проверка уже идёт'); return; }
   const r = scope === 'all' ? await call('pingAll') : await call('pingSubscription', scope);
-  if (scope.startsWith?.('id:')) { const ms = S.pings?.[scope.slice(3)]; toast(r.ok ? `Реальный отклик через сервер: ${ms} мс` : 'Сервер не отвечает', !r.ok); return; }
+  if (r.cancelled) { toast(`Проверка остановлена: проверено ${r.done} из ${r.total}`); return; }
+  const one = scope.startsWith?.('id:') && S.servers.find((x) => x.id === scope.slice(3));
+  if (one && !one.autoGroup) { const id = one.id, ms = S.pings?.[id]; toast(r.ok ? `${S.pingHow?.[id]?.method ?? 'Отклик'}: ${ms} мс` : 'Сервер не отвечает', !r.ok); return; }
   toast(`Доступно ${r.ok} из ${r.total}`, r.ok === 0);
 });
+const stopPing = safe(() => call('pingCancel'));
+// кнопка проверки: пока проверка идёт, она же её останавливает и показывает ход
+const pingRunText = () => (S.pinging ? `Остановить · ${S.pinging.done}/${S.pinging.total}` : '');
+const pingBtn = (scope, label, cls = 'btn') => {
+  const p = S.pinging, mine = !!p && (scope === 'all' || p.scope === scope);
+  return h('button', { class: cls + ' pingbtn', 'data-prun': mine, disabled: !!p && !mine, title: mine ? 'Остановить проверку: уже полученные значения останутся' : null, onclick: () => (S.pinging ? stopPing() : runPing(scope)) }, mine ? pingRunText() : label);
+};
+const pingPct = () => (S.pinging ? Math.round((S.pinging.done / Math.max(1, S.pinging.total)) * 100) : 0);
+// Результат проверки меняет только свою строку: перерисовывать всю страницу на каждый сервер — это мерцание и сбитая прокрутка
+function patchPing(id) {
+  for (const s of S.servers) {
+    if (s.id !== id && !s.autoGroup?.members.includes(id)) continue;
+    const a = availOf(s), key = CSS.escape(s.id);
+    for (const el of document.querySelectorAll(`[data-ping="${key}"]`)) { el.title = a.text; el.replaceChildren(...pingParts(a, s.id)); }
+    for (const el of document.querySelectorAll(`[data-dot="${key}"]`)) { setCls(el, 'dot ' + a.cls); el.title = a.text; }
+  }
+}
+function patchPingRun() {
+  for (const el of document.querySelectorAll('[data-prun]')) el.textContent = pingRunText();
+  for (const el of document.querySelectorAll('[data-prunbar]')) el.style.width = pingPct() + '%';
+}
+
+/* ---- подписки: обновление видно у самой подписки, список серверов при этом не трогается ---- */
+const subBusy = new Set();
+const refreshSubs = safe(async (subs) => {
+  const todo = subs.filter((x) => !subBusy.has(x.id));
+  if (!todo.length) return;
+  todo.forEach((x) => subBusy.add(x.id)); render();
+  let ok = 0, last = null, fail = null;
+  for (const x of todo) {
+    try { last = await call('refreshSubscription', x.id); ok++; } catch (e) { fail = `${x.name}: ${e.message}`; }
+    subBusy.delete(x.id); render();
+  }
+  if (fail) toast(`${fail}. Прежние серверы остались`, true);
+  else toast(todo.length > 1 ? 'Подписки обновлены' : `Обновлено: ${last.count} ${plural(last.count, 'сервер', 'сервера', 'серверов')}${last.kept ? `, из них ${last.kept} оставлены из прежнего списка` : ''}`);
+});
+const subError = (sub) => sub?.error && h('div', { class: 'sub sub-err', title: sub.error.text }, `Не обновилась ${new Date(sub.error.at).toLocaleString('ru-RU')}: ${sub.error.text}. Работает прежний список`);
+// К какой подписке относится сервер, добавленный в программе: группа «Авто» из её серверов или WARP за её сервером
+// стоят рядом с ней (сверху), а не теряются в «Добавлены вручную»
+function subOf(x, depth = 0) {
+  if (x.subId) return S.subscriptions.some((s) => s.id === x.subId) ? x.subId : '';
+  if (depth > 5) return '';
+  const by = (id) => { const y = S.servers.find((s) => s.id === id); return y ? subOf(y, depth + 1) : ''; };
+  if (x.autoGroup) { const ids = new Set(x.autoGroup.members.map(by)); return ids.size === 1 ? [...ids][0] : ''; }
+  return x.via ? by(x.via) : '';
+}
+function serverGroups() {
+  const at = new Map(S.servers.map((x) => [x.id, subOf(x)]));
+  return [...S.subscriptions.map((sub) => ({ sub, list: [...S.servers.filter((x) => !x.subId && at.get(x.id) === sub.id), ...S.servers.filter((x) => x.subId === sub.id)] })),
+    { sub: null, list: S.servers.filter((x) => !at.get(x.id)) }];
+}
 // точечная проверка одного сервера: настоящий запрос через него, а не просто «порт открыт»
-const pingOneBtn = (x) => (x.autoGroup ? null : h('button', { class: 'ibtn', title: 'Проверить отклик этого сервера', disabled: !!S.pinging, onclick: (e) => { e.stopPropagation(); runPing('id:' + x.id); } }, icon('gauge', 16)));
+const pingOneBtn = (x) => h('button', { class: 'ibtn', title: x.autoGroup ? 'Проверить каждый сервер этой группы' : 'Проверить отклик этого сервера', disabled: !!S.pinging, onclick: (e) => { e.stopPropagation(); runPing('id:' + x.id); } }, icon('gauge', 16));
+const realServers = (list = S.servers) => list.filter((x) => !x.autoGroup); // группа «Авто» — не отдельный сервер, в счётчики не входит
 const LOCK_HINT = 'Серверы подписки не удаляются по одному. Можно удалить только подписку целиком.';
 
 const plural = (n, one, few, many) => { const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many; };
@@ -519,7 +594,7 @@ const plural = (n, one, few, many) => { const a = n % 10, b = n % 100; return a 
 function serverLine(x, i = 0) {
   const a = availOf(x);
   return h('div', { class: 'srv' + (x.id === S.selectedServerId ? ' sel' : '') + (x.supported ? '' : ' off'), style: `--i:${Math.min(i, 14)}`, onclick: safe(() => call('selectServer', x.id)) },
-    h('i', { class: 'dot ' + a.cls, title: a.text }),
+    h('i', { class: 'dot ' + a.cls, 'data-dot': x.id, title: a.text }),
     h('div', { class: 'grow' },
       h('div', { class: 'title ellipsis' }, nameNodes(x.name)),
       h('div', { class: 'meta' },
@@ -558,10 +633,10 @@ function subCard(sub, list) {
     h('div', { class: 'subhead', onclick: () => { toggleCollapsed(id); draw(); } },
       h('span', { class: 'chev' + (closed ? ' shut' : '') }, icon('chevron', 18)),
       h('div', { class: 'grow' }, h('div', { class: 'title ellipsis' }, sub ? sub.name : 'Добавлены вручную'),
-        sub?.updatedAt && h('div', { class: 'meta' }, ago(sub.updatedAt))),
-      h('span', { class: 'count' }, list.length),
-      sub && tool('refresh', 'Обновить подписку', safe(async () => { const r = await call('refreshSubscription', sub.id); toast(`Обновлено: ${r.count} серверов`); })),
-      tool('gauge', S.pinging ? `Проверяю ${S.pinging.done}/${S.pinging.total}` : 'Проверить всю подписку', () => runPing(id), !!S.pinging && (S.pinging.scope === id || S.pinging.scope === 'all')),
+        sub?.updatedAt > 0 && h('div', { class: 'meta' }, ago(sub.updatedAt)), subError(sub)),
+      h('span', { class: 'count' }, sub ? list.filter((x) => x.subId === sub.id).length : realServers(list).length),
+      sub && tool('refresh', 'Обновить подписку', () => refreshSubs([sub]), subBusy.has(sub.id)),
+      tool('gauge', S.pinging ? 'Остановить проверку' : 'Проверить всю подписку', () => (S.pinging ? stopPing() : runPing(id)), !!S.pinging && (S.pinging.scope === id || S.pinging.scope === 'all')),
       sub && h('div', { class: 'menu-wrap' },
         tool('dots', 'Ещё', () => { openMenu = openMenu === id ? null : id; draw(); }),
         openMenu === id && h('div', { class: 'menu' },
@@ -578,7 +653,7 @@ const logCls = (l) => (/error|fatal|fail|ошибк|не удалось|неож
 let availOrder = []; // порядок строк «Серверы сейчас»: пока идёт проверка, они не переставляются
 function availPanel() {
   const rows = S.servers.map((x) => ({ x, a: availOf(x) }));
-  const up = rows.filter((r) => r.a.cls === 'up').length, down = rows.filter((r) => r.a.cls === 'down').length;
+  const up = rows.filter((r) => !r.a.group && r.a.cls === 'up').length, down = rows.filter((r) => !r.a.group && r.a.cls === 'down').length;
   const at = new Map(availOrder.map((id, i) => [id, i]));
   if (S.pinging && at.size) rows.sort((p, q) => (at.get(p.x.id) ?? 1e9) - (at.get(q.x.id) ?? 1e9));
   else rows.sort((p, q) => ({ up: 0, unk: 1, down: 2 }[p.a.cls] - { up: 0, unk: 1, down: 2 }[q.a.cls]) || ((p.a.ms ?? 1e9) - (q.a.ms ?? 1e9)));
@@ -611,13 +686,13 @@ function availPanel() {
   return h('div', { class: 'panel' },
     h('div', { class: 'panel-head' },
       h('div', { class: 'grow' }, h('div', { class: 'title' }, 'Серверы и автоподключение'), h('div', { class: 'meta' }, `работают ${up} · не отвечают ${down} · в автоподключении ${eff.length} из ${allIds.length}`)),
-      h('button', { class: 'btn small', disabled: !!pg, onclick: () => runPing('all') }, pg ? `${pg.done}/${pg.total}` : 'Проверить')),
+      pingBtn('all', 'Проверить', 'btn small')),
     h('div', { class: 'flex auto-row' },
       h('span', { class: 'meta' }, 'Автоподключение:'), Seg(AUTO_MODES, au.mode, (v) => call('setSettings', { auto: { mode: v } })),
       h('span', { class: 'grow' }), h('label', { class: 'flex auto-start', title: 'Подключаться при запуске программы' }, h('span', { class: 'meta' }, 'при запуске'), Switch(!!S.settings.autoConnect, (v) => patchSettings({ autoConnect: v })))),
-    pg && h('div', { class: 'bar scan' }, h('i', { style: `width:${Math.round((pg.done / pg.total) * 100)}%` })),
+    pg && h('div', { class: 'bar scan' }, h('i', { 'data-prunbar': true, style: `width:${pingPct()}%` })),
     h('div', { class: 'avail' }, rows.slice(0, 12).map(({ x, a }) => h('div', { class: 'arow', onclick: safe(() => call('selectServer', x.id)) },
-      h('i', { class: 'dot ' + a.cls }), h('span', { class: 'ellipsis grow' + (x.id === S.selectedServerId ? ' cur' : '') }, nameNodes(x.name)), ...pingCells(a, x.id), !x.warp && star(x.id)))),
+      h('i', { class: 'dot ' + a.cls, 'data-dot': x.id, title: a.text }), h('span', { class: 'ellipsis grow' + (x.id === S.selectedServerId ? ' cur' : '') }, nameNodes(x.name)), ...pingCells(a, x.id), !x.warp && star(x.id)))),
     rows.length > 12 && h('button', { class: 'link', style: 'margin-top:6px', onclick: () => go('servers') }, `ещё ${rows.length - 12} — на вкладке «Серверы»`));
 }
 
@@ -723,37 +798,66 @@ const setCls = (el, c) => { if (el.className !== c) el.className = c; };
 const STATE_TEXT = { off: 'Нажмите, чтобы подключиться', connecting: 'Подключаюсь…', on: 'Подключено', error: 'Не удалось подключиться' };
 
 /* ===== Вид главной: раскладка и блоки (хранится только в этом окне) ===== */
-const HOME_BLOCKS = { stats: 'Сводка (доступно, отклик, режим)', ip: 'Мой IP и сервер', avail: 'Серверы и автоподключение', bridges: 'Мосты', log: 'Живой лог' };
+const HOME_BLOCKS = { stats: 'Сводка (доступно, отклик, режим)', ip: 'IP подключения (под названием сервера)', avail: 'Серверы и автоподключение', bridges: 'Мосты', log: 'Живой лог' };
 // флаг страны из кода (PL → 🇵🇱)
 const flagOf = (cc) => (/^[A-Z]{2}$/.test(cc ?? '') ? String.fromCodePoint(...[...cc].map((c) => 0x1f1e6 + c.charCodeAt(0) - 65)) : '🌍');
 let exitIp = null, exitAsked = '';
 function askExitIp() {
   const st = S.status;
-  const key = st.state === 'on' ? `${st.since}|${S.selectedServerId}` : '';
-  if (key && exitAsked !== key) { exitAsked = key; exitIp = null; call('exitInfo').then((r) => { exitIp = r; if (HM) { HM.sig.ip = null; refreshHome(); } }, () => {}); }
+  // адрес меняют не только сервер, но и мост, WARP и участник группы «Авто»: старый IP после переключения не показываем
+  const srv = S.servers.find((x) => x.id === S.selectedServerId);
+  const key = st.state === 'on' && !st.mainOff ? [st.since, S.selectedServerId, srv?.via, S.warp?.on && S.warp.mode, (srv?.autoGroup || S.settings.autoPick) && S.traffic?.autoNow].join('|') : '';
+  if (!key || exitAsked === key) return;
+  exitAsked = key; exitIp = null;
+  // ответ мог прийти, когда уже выбран другой сервер: чужой адрес не показываем
+  const done = (r) => { if (exitAsked !== key) return; exitIp = r || false; if (HM) { HM.sig.ip = null; refreshHome(); } };
+  call('exitInfo', key).then(done, () => done(false));
 }
 // «[EU] мобильный» → «🇪🇺 мобильный»: код страны в скобках становится флагом
 const prettyName = (n) => plainName(String(n ?? '').replace(/^\s*[\[(]([A-Za-z]{2})[\])]\s*/, (m, cc) => flagOf(cc.toUpperCase()) + ' '));
-// «Мой IP» в правом углу главной: такая же пилюля, как скорость
-function ipPill() {
+// IP подключения — под названием активного подключения. Строка занимает своё место всегда, поэтому экран не прыгает.
+function ipLine() {
   askExitIp();
-  const st = S.status, on = st.state === 'on';
-  const srv = S.servers.find((x) => x.id === S.selectedServerId);
-  const proto = srv ? (srv.autoGroup ? 'АВТО' : srv.group ? 'АВТО' : String(srv.protocol).toUpperCase()) : '';
-  return h('div', { class: 'ip-pill' + (on ? ' on' : ''), title: on ? 'Так вас видят сайты через VPN' : 'Подключитесь, чтобы узнать адрес, который видят сайты' },
-    h('span', { class: 'ip-flag' }, on && exitIp ? flagOf(exitIp.country) : '🌐'),
-    h('div', { class: 'ip-txt' },
-      h('b', {}, on ? (exitIp ? exitIp.ip : 'узнаю…') : 'Мой IP'),
-      h('small', { class: 'ellipsis' }, srv ? `${prettyName(srv.name)} · ${proto}` : on ? '' : 'не подключено')));
-}
-function ipPanel() {
   const st = S.status;
-  askExitIp();
-  const srv = S.servers.find((x) => x.id === S.selectedServerId);
-  return h('div', { class: 'panel' },
-    h('div', { class: 'panel-head' }, h('div', { class: 'grow' }, h('div', { class: 'title' }, 'Мой IP'), h('div', { class: 'meta' }, st.state === 'on' ? 'так вас видят сайты через VPN' : 'подключитесь, чтобы узнать'))),
-    st.state === 'on' && h('div', { class: 'ipline' }, exitIp ? [h('span', { class: 'ipflag' }, flagOf(exitIp.country)), h('b', {}, exitIp.ip), h('span', { class: 'meta' }, ` ${exitIp.country}`)] : h('span', { class: 'meta' }, 'узнаю…')),
-    srv && h('div', { class: 'meta', style: 'margin-top:6px' }, `Сервер: ${prettyName(srv.name)} · ${String(srv.protocol).toUpperCase()}${srv.endpoint ? ` · ${srv.endpoint}` : ''}`));
+  if (st.state !== 'on' || st.mainOff) return h('span', { class: 'ip-line' }, ' ');
+  if (exitIp) return h('span', { class: 'ip-line on', title: 'Так вас видят сайты через VPN' }, h('span', {}, flagOf(exitIp.country)), h('b', {}, exitIp.ip));
+  if (exitIp === false) return h('button', { class: 'link ip-line', title: 'Нажмите, чтобы спросить ещё раз', onclick: () => { exitAsked = ''; HM.sig.ip = null; refreshHome(); } }, 'IP узнать не удалось · повторить');
+  return h('span', { class: 'ip-line' }, 'узнаю IP…');
+}
+
+// Честное состояние защиты: зелёное — только когда туннель забирает весь трафик и сервер ответил на проверку
+function protection() {
+  const st = S.status;
+  if (S.killSwitch?.active) return ['unk', 'Интернет заблокирован', 'Сработало аварийное отключение: мимо VPN ничего не уходит, пока он не подключится снова'];
+  if (st.state === 'connecting') return ['unk', 'Защита: неизвестно', 'Подключение ещё не закончено'];
+  if (st.state !== 'on') return ['off', 'Не защищено', 'VPN выключен: сайты видят ваш настоящий адрес'];
+  if (st.mainOff) return ['off', 'Не защищено', 'VPN выключен кнопкой: через него идут только сервисы и программы из маршрутов'];
+  const c = lastCheck && lastCheck.id === S.selectedServerId && lastCheck.since === st.since ? lastCheck : null;
+  if (c?.err) return ['unk', 'Защита: неизвестно', 'Подключение включено, но сервер не ответил на проверку'];
+  if (!st.tun) return st.sysProxy
+    ? ['part', 'Защищено частично', 'Без TUN через VPN идут только программы, которые используют прокси Windows (в основном браузеры). Игры, голос, WebRTC и DNS остальных программ идут напрямую']
+    : ['off', 'Не защищено', 'Включён только локальный прокси: через VPN идут лишь программы, которые вы сами на него настроили'];
+  if (c?.ms == null) return ['unk', 'Защита: проверяю', 'Жду ответа сервера'];
+  const rules = S.settings.mode !== 'global';
+  if (rules && !S.profile?.globalProxy) return ['part', 'Защищено частично', 'По профилю через VPN идёт только выбранное правилами, всё остальное — напрямую, с вашим настоящим адресом'];
+  const all = ['xray', 'awg'].includes(st.engine) ? 'Трафик проходит через туннель' : 'Весь трафик проходит через адаптер UniConnect, включая DNS, WebRTC и IPv6';
+  return ['on', rules ? 'Защищено по правилам' : 'Защищено', `${all}. Напрямую идёт только то, что разрешают ваши правила и настройки. Сервер ответил в ${new Date(c.at).toLocaleTimeString('ru-RU')}`];
+}
+const protChip = () => { const [cls, text, hint] = protection(); return h('span', { class: 'prot ' + cls, title: hint }, h('i'), text); };
+
+// Путь подключения: через что проходит трафик от компьютера до сайта
+function pathCard() {
+  const st = S.status, x = S.servers.find((s) => s.id === S.selectedServerId);
+  const on = st.state === 'on' && !st.mainOff, w = S.warp ?? {};
+  const via = x?.via && S.servers.find((s) => s.id === x.via);
+  const now = x?.autoGroup && on && S.traffic?.autoNow ? S.traffic.autoNow : '';
+  const nodes = w.on && w.mode === 'solo' ? ['Cloudflare WARP'] : [via && plainName(via.name), x ? plainName(x.name) + (now ? ` → ${plainName(now)}` : '') : 'сервер не выбран', w.on && 'Cloudflare WARP'].filter(Boolean);
+  const how = !on ? 'VPN выключен: трафик идёт напрямую. Так он пойдёт после включения' : st.tun ? 'Весь трафик через TUN' : st.sysProxy ? 'Через прокси Windows' : 'Через локальный прокси';
+  return h('div', { class: 'card pathcard' + (on ? ' on' : '') },
+    h('div', { class: 'flex', style: 'justify-content:space-between;gap:10px' }, h('h2', { style: 'margin:0' }, 'Путь подключения'),
+      h('button', { class: 'link', onclick: () => { routeView = 'sets'; go('routing'); } }, 'Маршруты')),
+    h('div', { class: 'pathline' }, ['Компьютер', ...nodes, 'Интернет'].flatMap((n, i) => [i > 0 && h('i', {}, '→'), h('span', { class: i > 0 && i <= nodes.length ? 'mid' : '' }, n)])),
+    h('div', { class: 'meta' }, `${how} · ${S.settings.mode === 'global' ? 'режим «Глобально»' : `профиль «${S.profile?.name ?? ''}»`}`));
 }
 // последний замер «Проверить соединение»: остаётся на главной, пока подключены к тому же серверу
 let lastCheck = null; // { ms, at, id, since, err }
@@ -825,10 +929,8 @@ function pageHome() {
     h('i', { class: 'pfx' }, h('b'), h('b'), h('b'), h('b'), h('b'), h('b'), h('b'), h('b')), HM.power);
   HM.stateEl = h('div', { class: 'sub state-text off' });
   const L = homeLayout();
-  const ipCorner = L.mode !== 'compact' && !L.hidden.includes('ip');
-  // верхняя строка: скорость по центру, «Мой IP» справа в той же строке — не наезжают друг на друга
-  const heroTop = ipCorner ? h('div', { class: 'hero-top' }, h('span'), HM.speedRow, box('ip', 'ip-corner')) : HM.speedRow;
-  const hero = h('div', { class: 'hero' }, heroTop, HM.orb, box('srv', 'srvname ellipsis'), HM.stateEl, h('div', { class: 'flex center hero-meta' }, HM.ping, HM.mem, HM.auto),
+  const showIp = !L.hidden.includes('ip');
+  const hero = h('div', { class: 'hero' }, HM.speedRow, HM.orb, box('srv', 'srvname ellipsis'), showIp && box('ip', 'ip-under'), HM.stateEl, h('div', { class: 'flex center hero-meta' }, box('prot'), HM.ping, HM.mem, HM.auto),
     h('div', { class: 'flex center hero-acts' },
       h('button', { class: 'hbtn', onclick: checkNow }, icon('gauge', 16), 'Проверить соединение'),
       HM.pick = h('button', { class: 'hbtn toggle' + (S.settings.autoPick ? ' on' : ''), title: 'Авто-выбор: ядро само держит самый быстрый сервер из списка автоподключения и уходит с упавшего. Включается и выключается мгновенно, как TUN',
@@ -838,8 +940,8 @@ function pageHome() {
     h('button', { class: 'btn big', onclick: () => go('servers') }, icon('plus', 18), ' Добавить'),
     h('button', { class: 'btn big', onclick: pasteAdd }, icon('clip', 18), ' Вставить'),
     h('button', { class: 'btn big sq', title: 'Все серверы', onclick: () => go('servers') }, icon('servers', 18)));
-  // в простом режиме справа только сводка и «Мой IP»: страну выбирают карточкой под кнопкой
-  const side = L.order.filter((k) => !L.hidden.includes(k) && !(ipCorner && k === 'ip') && !(simpleUI() && ['avail', 'bridges', 'log'].includes(k)));
+  // в простом режиме справа только сводка: страну выбирают карточкой под кнопкой
+  const side = L.order.filter((k) => !L.hidden.includes(k) && k !== 'ip' && !(simpleUI() && ['avail', 'bridges', 'log'].includes(k)));
   const sideBox = (k) => box(k, k === 'stats' ? 'stats home-sec' : 'home-sec');
   const top = [box('offline'), box('modes', 'modes')];
   const below = [box('banners'), simpleUI() && box('countries'), box('routes'), box('diag')];
@@ -849,8 +951,8 @@ function pageHome() {
     HM.bar = h('button', { class: 'cbar-power off', title: 'Подключить / отключить', onclick: safe(() => call('toggle')) }, h('i'));
     HM.barState = h('div', { class: 'sub' });
     root = h('div', { class: 'home-compact' },
-      h('div', { class: 'home-main' }, ...top, actions, ...below, box('sub')),
-      h('div', { class: 'cbar' }, HM.bar, h('div', { class: 'grow ellipsis' }, box('srv', 'srvname ellipsis'), HM.barState), HM.speedRow));
+      h('div', { class: 'home-main' }, ...top, box('path'), ...below, actions, box('sub')),
+      h('div', { class: 'cbar' }, HM.bar, h('div', { class: 'grow ellipsis' }, box('srv', 'srvname ellipsis'), h('div', { class: 'flex cbar-meta' }, HM.barState, showIp && box('ip', 'ip-under'))), box('prot'), HM.speedRow));
   } else if (L.mode === 'one') {
     // одна колонка: кнопка по центру, сводка под ней, ниже подписка и остальные блоки
     const rest = side.filter((k) => k !== 'stats');
@@ -858,9 +960,11 @@ function pageHome() {
     root = h('div', { class: 'home-one' }, ...top, hero, side.includes('stats') && sideBox('stats'), ...below,
       h('div', { class: 'home-cols' + (rest.length ? '' : ' solo') }, h('div', { class: 'home-col' }, actions, box('sub')), rest.length > 0 && h('div', { class: 'home-col' }, ...rest.map(sideBox))));
   } else {
+    // две колонки: слева включение, предупреждения и маршруты, справа сводка, подписка и остальные панели
+    const rest = side.filter((k) => k !== 'stats');
     root = h('div', { class: 'home-grid' },
-      h('div', { class: 'home-main' }, ...top, hero, ...below, actions, box('sub')),
-      h('div', { class: 'home-side' }, ...side.map((k) => box(k, k === 'stats' ? 'stats' : ''))));
+      h('div', { class: 'home-main' }, ...top, hero, ...below),
+      h('div', { class: 'home-side' }, side.includes('stats') && box('stats', 'stats'), actions, box('sub'), ...rest.map(sideBox)));
   }
   refreshHome();
   return [root];
@@ -911,6 +1015,7 @@ function homeTraffic() {
   HM.mem.title = tr('Память, которую занимает ядро VPN');
 }
 
+let warnOpen = false; const warnHidden = new Set();
 function refreshHome() {
   if (!HM) return; // главная сейчас не открыта
   if (!!HM.el.countries !== simpleUI()) { redrawHome(); return; } // режим поменяли — главную строим заново
@@ -922,20 +1027,23 @@ function refreshHome() {
   const look = routesOnly ? 'off' : st.state;
   setCls(HM.orb, 'orb ' + look); setCls(HM.power, 'power ' + look + (themeImg('powerImg') ? ' custom' : ''));
   if (HM.bar) {
-    setCls(HM.bar, 'cbar-power ' + st.state);
-    if (HM.barState.textContent !== STATE_TEXT[st.state]) HM.barState.textContent = STATE_TEXT[st.state];
+    setCls(HM.bar, 'cbar-power ' + look);
   }
-  const stText = routesOnly ? (st.routes ? `VPN выключен · сервисы со своим VPN работают (${st.routes})` : 'VPN выключен · включится мгновенно') : STATE_TEXT[st.state];
+  const stText = routesOnly ? (st.routes ? `VPN выключен · сервисы со своим VPN работают (${st.routes})` : 'VPN выключен · включится мгновенно')
+    : st.applying ? 'Подключено · готовлю изменения…' : st.swap ? 'Применяю изменения…' : STATE_TEXT[st.state];
+  if (HM.barState && HM.barState.textContent !== stText) HM.barState.textContent = stText;
   HM.power.title = routesOnly ? 'Нажмите, чтобы включить VPN' : STATE_TEXT[st.state];
   setCls(HM.stateEl, 'sub state-text ' + look + (routesOnly ? ' routes' : ''));
   if (HM.stateEl.textContent !== stText) HM.stateEl.textContent = stText;
-  HM.timer.textContent = st.state === 'on' && !routesOnly ? fmtTime(Date.now() - st.since) : '00:00:00';
+  HM.timer.textContent = (st.state === 'on' || st.swap) && st.since && !routesOnly ? fmtTime(Date.now() - st.since) : '00:00:00';
   homeTraffic();
   paintPing();
+  sec('prot', protection().join('|'), protChip);
+  sec('path', JSON.stringify([st.state, st.mainOff, st.tun, st.sysProxy, S.selectedServerId, server?.name, server?.via, S.warp?.on, S.warp?.mode, s.mode, S.profile?.name, simpleUI(), server?.autoGroup && S.traffic?.autoNow]), pathCard);
   sec('srv', server?.name ?? '', () => (server ? nameNodes(server.name) : h('span', { class: 'muted' }, 'Сервер не выбран')));
 
   sec('offline', String(offline), () => offline && h('div', { class: 'banner err' }, OFFLINE_TEXT));
-  sec('routes', JSON.stringify([st.state, st.mainOff, S.settings.serviceSets, S.settings.routesOff, (S.apps ?? []).map((a) => [a.exe, a.mode, a.server]), S.servers.length, typeof CAT !== 'undefined' ? Object.keys(CAT.icons ?? {}).length : 0]), routesCard);
+  sec('routes', JSON.stringify([st.state, st.mainOff, S.settings.serviceSets, S.settings.routesOff, (S.apps ?? []).map((a) => [a.exe, a.mode, a.server]), S.servers.length, S.lostRoutes, svcId(), typeof CAT !== 'undefined' ? Object.keys(CAT.icons ?? {}).length : 0]), routesCard);
   sec('countries', JSON.stringify([S.servers.map((x) => { const a = availOf(x); return [x.id, x.name, a.cls, a.ms, x.supported]; }), S.selectedServerId]), countriesCard);
   sec('modes', JSON.stringify([simpleUI(), s.tun, s.systemProxy, s.lan, s.mode, S.warp?.on, warpToggling, S.zapret?.enabled, S.zapret?.runtime?.running]), () => simpleUI() ? [] : [
     Chip('TUN', s.tun, () => patchSettings({ tun: !s.tun })),
@@ -948,7 +1056,7 @@ function refreshHome() {
   sec('diag', diag === 'run' ? 'run' : JSON.stringify(diag), diagCard);
 
   // уведомления стоят ПОД кнопкой: так при подключении кнопка не прыгает вниз-вверх
-  sec('banners', JSON.stringify([S.killSwitch?.active, S.killSwitch?.reason, core && [core.xray, core.singbox, core.awg], progress?.text, S.admin, S.tunReady, tunGranting, win && s.tun, st.state === 'error' ? st.error : '', st.warnings, server && [server.id, server.engines, server.hybrid], S.warp?.on && S.warp.mode, S.update?.available && [S.update.latest, S.update.busy, S.update.ready, Math.round((S.update.progress ?? 0) * 20)], S.guardFw]), () => {
+  sec('banners', JSON.stringify([S.killSwitch?.active, S.killSwitch?.reason, core && [core.xray, core.singbox, core.awg], progress?.text, S.admin, S.tunReady, tunGranting, win && s.tun, st.state === 'error' ? st.error : '', st.warnings, st.notApplied, S.lostRoutes, server && [server.id, server.engines, server.hybrid], S.warp?.on && S.warp.mode, S.update?.available && [S.update.latest, S.update.busy, S.update.ready, Math.round((S.update.progress ?? 0) * 20)], S.guardFw && st.state]), () => {
     const kids = [];
     const u = S.update ?? {};
     let dismissed = ''; try { dismissed = localStorage.getItem('updDismiss') ?? ''; } catch { /* ignore */ }
@@ -962,10 +1070,11 @@ function refreshHome() {
       }) }, u.ready ? 'Установить' : 'Обновить'),
       h('button', { class: 'btn small', onclick: () => { page = 'settings'; enter = true; draw(); } }, 'Что нового'),
       h('button', { class: 'chip-x', title: 'Скрыть до следующей версии', onclick: () => { try { localStorage.setItem('updDismiss', u.latest); } catch { /* ignore */ } HM.sig.banners = null; refreshHome(); } }, '×')));
-    if (S.guardFw && st.state !== 'on' && st.state !== 'connecting') kids.push(h('div', { class: 'banner warn' },
+    if (S.guardFw && st.state !== 'connecting') kids.push(h('div', { class: 'banner warn' },
       h('span', { class: 'sec-ico' }, icon('lock', 20)),
       h('div', { class: 'grow' }, h('div', { class: 'title' }, 'Защита от утечек включена'),
-        h('div', { class: 'sub' }, `Программы из списка (${(S.settings.guard?.apps ?? []).length}) не выходят в интернет без VPN. Подключитесь — и они заработают.`)),
+        h('div', { class: 'sub' }, st.state === 'on' ? 'TUN выключен, поэтому программы из списка могут работать только через системный прокси. Напрямую их не пускает брандмауэр Windows.'
+          : `Программы из списка (${(S.settings.guard?.apps ?? []).length}) не выходят в интернет без VPN. Подключитесь — и они заработают.`)),
       h('button', { class: 'btn small', onclick: safe(async () => { await call('guardRelease'); toast('Программы пущены без VPN до следующего отключения'); }) }, 'Пустить без VPN')));
     if (S.killSwitch?.active) kids.push(h('div', { class: 'banner bad' },
       h('div', { class: 'title' }, 'Интернет заблокирован аварийным отключением'),
@@ -985,6 +1094,16 @@ function refreshHome() {
         h('button', { class: 'btn small', onclick: () => runDiag() }, 'Диагностика'),
         h('button', { class: 'btn small', onclick: () => go('logs') }, 'Открыть логи'))));
     }
+    if (st.notApplied) kids.push(h('div', { class: 'banner warn' },
+      h('div', { class: 'title' }, 'Изменения не применены'),
+      h('div', { class: 'sub' }, `${String(st.notApplied).replace(/\.?$/, '.')} Продолжает работать прежнее подключение.`),
+      h('div', { class: 'flex', style: 'margin-top:8px' }, h('button', { class: 'btn small primary', onclick: safe(() => call('connect')) }, 'Повторить'), h('button', { class: 'btn small', onclick: () => go('logs') }, 'Открыть логи'))));
+    const lost = Object.keys(S.lostRoutes ?? {});
+    if (lost.length) kids.push(h('div', { class: 'banner warn' },
+      h('div', { class: 'title' }, `Нет выбранного сервера: ${lost.map(lostRouteName).join(', ')}`),
+      h('div', { class: 'sub' }, 'Сервер пропал из подписки или удалён. Ваш выбор сохранён: если сервер вернётся, он подхватится сам. Пока эти маршруты идут через общий VPN.'),
+      h('div', { class: 'flex', style: 'margin-top:8px' }, h('button', { class: 'btn small primary', onclick: () => { const k = lost[0]; if (k.startsWith('app:')) go('apps'); else { routeView = k.startsWith('bind:') ? 'expert' : 'sets'; go('routing'); } } }, 'Выбрать другой сервер'),
+        S.subscriptions.length > 0 && h('button', { class: 'btn small', onclick: () => refreshSubs(S.subscriptions) }, 'Обновить подписки'))));
     if (core && !core.uni && !core.xray && !core.singbox) kids.push(coreBanner('Ядра не установлены', 'Один раз скачайте ядра Xray и sing-box (с официальных сайтов), wintun.dll и гео-базы.', 'all'));
     else if (core && server?.engines?.length && !server.engines.some(have)) {
       if (server.engines[0] === 'awg') {
@@ -1001,26 +1120,33 @@ function refreshHome() {
         ? 'Чтобы весь трафик шёл через VPN, ядрам нужно один раз разрешить создавать сетевой адаптер. macOS спросит пароль администратора. Пока работает системный прокси.'
         : 'Чтобы весь трафик шёл через VPN, ядрам нужно один раз разрешить создавать сетевой адаптер (cap_net_admin). Система спросит пароль. Пока работает системный прокси.'),
       h('div', { class: 'flex', style: 'margin-top:10px' }, h('button', { class: 'btn primary', disabled: tunGranting, onclick: grantTun }, tunGranting ? 'Жду пароль…' : 'Разрешить TUN'))));
-    for (const w of (st.warnings ?? []).filter((x) => !/^Ядро:/.test(x))) kids.push(h('div', { class: 'banner warn small' }, w));
+    // предупреждения свёрнуты в одну строку, чтобы не занимать экран; закрытое не возвращается до следующего подключения
+    const warns = (st.warnings ?? []).filter((x) => !/^Ядро:/.test(x) && !(lost.length && /Выбор сохранён/.test(x)) && !warnHidden.has(`${st.since}|${x}`));
+    const again = () => { HM.sig.banners = null; refreshHome(); };
+    if (warns.length) kids.push(h('div', { class: 'banner warn small warnbox' },
+      h('button', { class: 'warnhead', onclick: () => { warnOpen = !warnOpen; again(); } },
+        h('span', { class: 'grow ellipsis' }, warnOpen || warns.length > 1 ? `Предупреждения: ${warns.length}` : warns[0]), h('span', { class: 'setarrow ' + (warnOpen ? 'up' : 'down') }, icon('chevron', 14))),
+      h('button', { class: 'chip-x', title: 'Скрыть до следующего подключения', onclick: () => { warns.forEach((x) => warnHidden.add(`${st.since}|${x}`)); again(); } }, '×'),
+      warnOpen && h('div', { class: 'warnlist' }, warns.map((w) => h('div', {}, w)))));
     return kids;
   });
 
-  const groups = [...S.subscriptions.map((sub) => ({ sub, list: S.servers.filter((x) => x.subId === sub.id) })), { sub: null, list: S.servers.filter((x) => !x.subId) }].filter((g) => g.list.length);
+  const groups = serverGroups().filter((g) => g.list.length);
   const cur = groups.find((g) => g.list.some((x) => x.id === S.selectedServerId)) ?? groups[0];
-  sec('sub', JSON.stringify([cur?.sub?.id, cur?.sub?.updatedAt, cur?.sub?.userinfo, cur?.list.map((x) => { const a = availOf(x); return [x.id, x.name, x.locked, x.supported, x.via, a.cls, a.ms]; }), S.selectedServerId, [...collapsed], openMenu, S.pinging && [S.pinging.scope, S.pinging.pending], groups.length, s.ping?.display]), () => cur
+  sec('sub', JSON.stringify([cur?.sub?.id, cur?.sub?.updatedAt, cur?.sub?.error, cur?.sub && subBusy.has(cur.sub.id), cur?.sub?.userinfo, cur?.list.map((x) => { const a = availOf(x); return [x.id, x.name, x.locked, x.supported, x.via, a.cls, a.ms]; }), S.selectedServerId, [...collapsed], openMenu, S.pinging && S.pinging.scope, groups.length, s.ping?.display]), () => cur
     ? [h('div', { class: 'label' }, 'ТЕКУЩАЯ ПОДПИСКА'), subCard(cur.sub, cur.list), groups.length > 1 && h('div', { class: 'sub', style: 'text-align:center;margin-top:10px' }, `Ещё подписок: ${groups.length - 1}, на вкладке «Серверы»`)]
     : h('div', { class: 'sub', style: 'text-align:center;margin-top:18px' }, 'Серверов пока нет. Нажмите «Вставить», скопировав ссылку подписки, ссылки vless:// или конфиг WireGuard / AmneziaWG'));
 
   const cur2 = server ? availOf(server) : null;
-  const upN = S.servers.filter((x) => availOf(x).cls === 'up').length;
+  const all = realServers(), upN = all.filter((x) => availOf(x).cls === 'up').length;
   const realMs = lastCheck && st.state === 'on' && lastCheck.id === S.selectedServerId && lastCheck.since === st.since && lastCheck.ms != null ? lastCheck.ms : null;
-  sec('stats', JSON.stringify([realMs, upN, S.servers.length, cur2?.ms, st.state, st.tun, st.engine, s.lan, S.lanAddresses?.[0]]), () => [
-    h('div', { class: 'stat' }, h('div', { class: 'meta' }, 'Доступно'), h('div', { class: 'big' }, `${upN}`, h('small', {}, ` / ${S.servers.length}`))),
-    h('div', { class: 'stat', title: realMs != null ? 'Пинг через VPN (последняя проверка соединения)' : 'Пинг до сервера' }, h('div', { class: 'meta' }, realMs != null ? 'Пинг через VPN' : 'Отклик'), h('div', { class: 'big' }, realMs ?? (cur2 && cur2.ms != null ? `${cur2.ms}` : '—'), h('small', {}, ' мс'))),
+  sec('stats', JSON.stringify([realMs, upN, all.length, cur2?.ms, cur2?.text, st.state, st.tun, st.engine, s.lan, S.lanAddresses?.[0]]), () => [
+    h('div', { class: 'stat' }, h('div', { class: 'meta' }, 'Доступно'), h('div', { class: 'big' }, `${upN}`, h('small', {}, ` / ${all.length}`))),
+    h('div', { class: 'stat', title: realMs != null ? 'Пинг через VPN (последняя проверка соединения)' : cur2?.text ?? 'Пинг до сервера' }, h('div', { class: 'meta' }, realMs != null ? 'Пинг через VPN' : cur2?.group ? 'Лучший в группе' : 'Отклик'), h('div', { class: 'big' }, realMs ?? (cur2 && cur2.ms != null ? `${cur2.ms}` : '—'), h('small', {}, ' мс'))),
     h('div', { class: 'stat' }, h('div', { class: 'meta' }, 'Режим'), h('div', { class: 'big sm' }, st.state === 'on' ? (st.engine === 'awg' ? 'AWG' : st.tun ? 'TUN' : 'Прокси') : '—'), s.lan && S.lanAddresses?.[0] && h('div', { class: 'meta' }, `LAN ${S.lanAddresses[0]}`))]);
 
-  sec('ip', JSON.stringify([st.state, st.since, S.selectedServerId, exitIp, S.servers.find((x) => x.id === S.selectedServerId)?.name]), () => (HM.el.ip?.classList.contains('ip-corner') ? ipPill() : ipPanel()));
-  sec('avail', JSON.stringify([S.servers.map((x) => { const a = availOf(x); return [x.id, x.name, a.cls, a.ms]; }), S.selectedServerId, S.pinging, s.ping?.display]), availPanel);
+  sec('ip', JSON.stringify([st.state, st.since, st.mainOff, S.selectedServerId, exitIp]), ipLine);
+  sec('avail', JSON.stringify([S.servers.map((x) => { const a = availOf(x); return [x.id, x.name, a.cls, a.ms]; }), S.selectedServerId, S.pinging?.scope, s.ping?.display]), availPanel);
   const brSig = [S.servers.map((x) => [x.id, x.name, x.via, availOf(x).cls, availOf(x).ms]), bridgeDraft, S.selectedServerId];
   sec('bridges', JSON.stringify(brSig), bridgePanel);
   sec('log', `${logs.length}|${logs[logs.length - 1] ?? ''}`, logPanel);
@@ -1068,8 +1194,20 @@ function pageSettingsPing() {
     OPT_SECTION('ТАЙМ-АУТ',
       stepper('Тайм-аут пинга', 'Максимальное время ожидания ответа', p.timeout, `${p.timeout / 1000}s`, () => set({ timeout: Math.max(1000, p.timeout - 1000) }), () => set({ timeout: Math.min(15000, p.timeout + 1000) })),
       stepper('Замеров на сервер', 'Берётся лучший результат', p.attempts, String(p.attempts), () => set({ attempts: Math.max(1, p.attempts - 1) }), () => set({ attempts: Math.min(5, p.attempts + 1) }))),
-    h('div', { class: 'flex', style: 'margin-top:18px' }, h('button', { class: 'btn primary', disabled: !!S.pinging, onclick: () => runPing('all') }, S.pinging ? `Проверяю ${S.pinging.done}/${S.pinging.total}` : 'Проверить все серверы сейчас')),
+    h('div', { class: 'flex', style: 'margin-top:18px' }, pingBtn('all', 'Проверить все серверы сейчас', 'btn primary')),
+    pingResults(),
   ];
+}
+// результаты по каждому серверу отдельно: значение, способ и исход. Группы «Авто» сюда не входят: у них нет своего отклика
+function pingResults() {
+  const rows = S.servers.filter((x) => !x.autoGroup && (S.pingAt?.[x.id] || S.pinging?.pending?.includes(x.id)));
+  if (!rows.length) return h('div', { class: 'sub', style: 'margin-top:12px' }, 'Здесь появится отклик каждого сервера в миллисекундах.');
+  return OPT_SECTION('РЕЗУЛЬТАТЫ', S.pinging && h('div', { class: 'bar scan' }, h('i', { 'data-prunbar': true, style: `width:${pingPct()}%` })),
+    h('div', { class: 'srvlist' }, rows.map((x) => {
+      const a = availOf(x);
+      return h('div', { class: 'arow' }, h('i', { class: 'dot ' + a.cls, 'data-dot': x.id, title: a.text }),
+        h('span', { class: 'ellipsis grow' }, nameNodes(x.name)), h('span', { class: 'meta' }, S.pingHow?.[x.id]?.method ?? ''), ...pingCells(a, x.id));
+    })));
 }
 // краткая карточка со ссылкой на страницу настроек пинга
 function pingSettings() {
@@ -1099,7 +1237,7 @@ function pageServers() {
   const srvRow = (x, i) => {
     const a = availOf(x);
     return h('div', { class: 'srv' + (x.id === S.selectedServerId ? ' sel' : '') + (x.supported ? '' : ' off'), style: `--i:${Math.min(i, 14)}`, onclick: safe(() => call('selectServer', x.id)) },
-      h('i', { class: 'dot ' + a.cls, title: a.text }),
+      h('i', { class: 'dot ' + a.cls, 'data-dot': x.id, title: a.text }),
       h('div', { class: 'grow' }, h('div', { class: 'title ellipsis' }, nameNodes(x.name)),
         h('div', { class: 'flex', style: 'margin-top:4px' }, srvTags(x), !x.supported && h('span', { class: 'tag' }, 'не поддерживается'))),
       ...pingCells(a, x.id),
@@ -1110,26 +1248,27 @@ function pageServers() {
         : h('button', { class: 'btn small danger', title: 'Удалить', onclick: (e) => { e.stopPropagation(); safe(() => call('removeServer', x.id))(); } }, '✕'));
   };
 
-  const groups = [...S.subscriptions.map((sub) => ({ sub, list: S.servers.filter((x) => x.subId === sub.id) })), { sub: null, list: S.servers.filter((x) => !x.subId) }];
+  const groups = serverGroups();
   const groupEls = groups.map(({ sub, list }) => {
     const shown = list.filter(match);
     if (!list.length) return null;
     const ui = sub?.userinfo;
     const used = ui ? (ui.upload ?? 0) + (ui.download ?? 0) : null;
     const gid = sub?.id ?? 'manual';
-    const up = list.filter((x) => availOf(x).cls === 'up').length;
+    const own = sub ? list.filter((x) => x.subId === gid) : realServers(list); // свои группы и мосты рядом с подпиской в её счёт не идут
+    const up = own.filter((x) => availOf(x).cls === 'up').length;
     const shut = collapsed.has(gid) && !q && protoFilter === 'all'; // при поиске и фильтре подписка раскрыта, чтобы результат был виден
     return h('div', { class: 'card' },
       h('div', { class: 'flex' },
         h('button', { class: 'ibtn round', title: shut ? 'Показать серверы подписки' : 'Скрыть серверы подписки', onclick: () => { toggleCollapsed(gid); draw(); } },
           h('span', { class: 'chev' + (shut ? ' shut' : '') }, icon('chevron', 18))),
         h('div', { class: 'grow', style: 'cursor:pointer', onclick: () => { toggleCollapsed(gid); draw(); } }, h('div', { class: 'title' }, sub ? sub.name : 'Добавлены вручную'),
-          h('div', { class: 'sub' }, `${list.length} серверов · работают ${up}` + (sub?.updatedAt ? ` · обновлено ${new Date(sub.updatedAt).toLocaleString('ru-RU')}` : ''))),
-        h('button', { class: 'btn small pingbtn', disabled: !!S.pinging, onclick: () => runPing(gid) }, S.pinging?.scope === gid ? `${S.pinging.done}/${S.pinging.total}` : 'Проверить всех'),
-        sub && h('button', { class: 'btn small', onclick: safe(async () => { const r = await call('refreshSubscription', sub.id); toast(`Обновлено: ${r.count} серверов`); }) }, 'Обновить'),
+          h('div', { class: 'sub' }, `${own.length} ${plural(own.length, 'сервер', 'сервера', 'серверов')} · работают ${up}` + (sub?.updatedAt ? ` · обновлено ${new Date(sub.updatedAt).toLocaleString('ru-RU')}` : '')), subError(sub)),
+        pingBtn(gid, 'Проверить всех', 'btn small'),
+        sub && h('button', { class: 'btn small subbtn', disabled: subBusy.has(sub.id), onclick: () => refreshSubs([sub]) }, subBusy.has(sub.id) ? [spinner('sm'), ' Обновляю'] : 'Обновить'),
         sub && h('button', { class: 'btn small danger', onclick: safe(async () => { if (await ask(`Удалить подписку «${sub.name}» целиком вместе со всеми её серверами?`)) await call('removeSubscription', sub.id); }) }, 'Удалить подписку')),
       // полоса проверки занимает своё место всегда: появляясь, она сдвигала весь список вниз
-      h('div', { class: 'bar scan' + (S.pinging?.scope === gid ? '' : ' idle') }, h('i', { style: `width:${S.pinging?.scope === gid ? Math.round((S.pinging.done / S.pinging.total) * 100) : 0}%` })),
+      h('div', { class: 'bar scan' + (S.pinging?.scope === gid ? '' : ' idle') }, h('i', { 'data-prunbar': S.pinging?.scope === gid, style: `width:${S.pinging?.scope === gid ? pingPct() : 0}%` })),
       ui && h('div', {},
         h('div', { class: 'bar' }, h('i', { style: `width:${ui.total ? Math.min(100, (used / ui.total) * 100) : 0}%` })),
         h('div', { class: 'sub' }, `${fmtBytes(used)} / ${ui.total ? fmtBytes(ui.total) : '∞'}` + (ui.expire ? ` · до ${new Date(ui.expire * 1000).toLocaleDateString('ru-RU')}` : ' · без срока'))),
@@ -1146,8 +1285,8 @@ function pageServers() {
         h('button', { class: 'btn', onclick: paste }, 'Вставить из буфера'),
         h('div', { class: 'grow' }),
         h('button', { class: 'btn', title: 'Если провайдер блокирует сервер', onclick: () => openUnblock() }, icon('unlock', 16), ' Разблокировать'),
-        h('button', { class: 'btn pingbtn', disabled: !!S.pinging, onclick: () => runPing('all') }, S.pinging ? `Проверяю ${S.pinging.done}/${S.pinging.total}` : 'Проверить все'),
-        h('button', { class: 'btn', onclick: safe(async () => { const r = await call('refreshAllSubscriptions'); toast(r.some((x) => x.error) ? r.find((x) => x.error).error : 'Подписки обновлены', r.some((x) => x.error)); }) }, 'Обновить подписки'))),
+        pingBtn('all', 'Проверить все'),
+        S.subscriptions.length > 0 && h('button', { class: 'btn', disabled: subBusy.size > 0, onclick: () => refreshSubs(S.subscriptions) }, subBusy.size ? 'Обновляю подписки…' : 'Обновить подписки'))),
     pingSettings(),
     h('div', { class: 'flex', style: 'margin-bottom:14px' },
       h('input', { type: 'text', placeholder: 'Поиск серверов…', value: search, oninput: (e) => { search = e.target.value; clearTimeout(pageServers.t); pageServers.t = setTimeout(draw, 250); }, style: 'max-width:280px' }),
@@ -1159,51 +1298,66 @@ function pageServers() {
 
 /* ================= Приложения ================= */
 const APP_MODES = [['default', 'По правилам'], ['vpn', 'VPN (TUN)'], ['proxy', 'Прокси', 'proxy'], ['direct', 'Напрямую', 'direct']];
+const keepApp = ({ exe, mode, server, path }) => ({ exe, mode, server, path });
 function pageApps() {
   const saved = new Map(S.apps.map((a) => [exeKey(a.exe), a]));
   const setApp = safe(async (exe, patch) => {
     const cur = S.apps.find((a) => exeKey(a.exe) === exeKey(exe)) ?? { exe, mode: 'default' };
     const merged = { ...cur, ...patch };
-    const next = S.apps.filter((a) => exeKey(a.exe) !== exeKey(exe)).map(({ exe, mode, server }) => ({ exe, mode, server }));
-    if (merged.mode !== 'default') next.push({ exe, mode: merged.mode, server: merged.mode === 'direct' ? undefined : merged.server || undefined });
+    const next = S.apps.filter((a) => exeKey(a.exe) !== exeKey(exe)).map(keepApp);
+    if (merged.mode !== 'default') next.push({ exe, path: merged.path, mode: merged.mode, server: merged.mode === 'direct' ? undefined : merged.server || undefined });
     await call('setApps', next);
   });
+  // автопоиск нашёл не тот файл (запускалка вместо самой игры): человек показывает нужный, и выбор остаётся за ним
+  const fixPath = (r) => {
+    const cur = saved.get(exeKey(r.exe));
+    return cur && h('button', { class: 'link', title: `Правило действует на все процессы с именем ${r.exe}. Если программа найдена неверно, укажите её файл сами`, onclick: safe(async () => {
+      const got = (await call('pickFiles', { title: `Какой файл запускает «${r.title ?? r.exe}»`, multi: false }))?.[0];
+      if (!got) return;
+      const keys = new Set([exeKey(r.exe), exeKey(got.exe)]);
+      await call('setApps', [...S.apps.filter((a) => !keys.has(exeKey(a.exe))).map(keepApp), { ...keepApp(cur), exe: got.exe, path: got.path }]);
+      toast(`Правило теперь для ${got.exe}`);
+    }) }, 'Другой файл…');
+  };
   const setMode = (exe, mode) => setApp(exe, { mode });
   const serverPick = (r) => {
     const cur = saved.get(exeKey(r.exe));
     if (!cur || !['vpn', 'proxy'].includes(cur.mode)) return null;
-    return h('select', { class: 'appsrv', title: 'Через какой сервер пускать эту программу', onchange: (e) => setApp(r.exe, { server: e.target.value }) },
-      h('option', { value: '' }, 'Сервер: как у основного'),
-      h('optgroup', { label: 'По протоколу (берётся самый быстрый)' }, (S.protocols ?? []).map((p) => h('option', { value: 'proto:' + p, selected: cur.server === 'proto:' + p }, p.toUpperCase()))),
-      h('optgroup', { label: 'Конкретный сервер' }, S.servers.map((x) => h('option', { value: x.id, selected: cur.server === x.id }, plainName(x.name)))));
+    return h('select', { class: 'appsrv', title: 'Через какой сервер пускать эту программу', onchange: (e) => setApp(r.exe, { server: e.target.value }) }, serverOptions(cur.server ?? '', 'app:' + String(cur.exe).toLowerCase()));
   };
   // свой сервер для всей папки (Valorant + Riot, Discord…): ставится всем её процессам
-  const serverOptions = (cur) => [
+  const serverOptions = (cur, key) => [
     h('option', { value: '' }, 'Сервер: как у основного'),
     h('optgroup', { label: 'По протоколу (берётся самый быстрый)' }, (S.protocols ?? []).map((p) => h('option', { value: 'proto:' + p, selected: cur === 'proto:' + p }, p.toUpperCase()))),
-    h('optgroup', { label: 'Конкретный сервер' }, S.servers.map((x) => h('option', { value: x.id, selected: cur === x.id }, plainName(x.name))))];
+    targetOptions(cur, key)];
   const folderServerPick = (f, sel) => {
     const mode = folderState(f, sel, (x) => x?.mode ?? 'default');
     if (!['vpn', 'proxy'].includes(mode)) return null;
     const cur = folderState(f, sel, (x) => x?.server ?? '');
     return h('select', { class: 'appsrv', title: 'Через какой сервер пускать всю папку', onchange: safe(async (e) => {
       const keys = new Set(f.exes.map(exeKey));
-      const next = S.apps.map(({ exe, mode: m, server }) => (keys.has(exeKey(exe)) ? { exe, mode: m, server: e.target.value || undefined } : { exe, mode: m, server }));
+      const next = S.apps.map((a) => (keys.has(exeKey(a.exe)) ? { ...keepApp(a), server: e.target.value || undefined } : keepApp(a)));
       await call('setApps', next);
       toast(e.target.value ? `${f.name}: свой сервер` : `${f.name}: сервер как у основного`);
-    }) }, serverOptions(typeof cur === 'string' ? cur : ''));
+    }) }, serverOptions(typeof cur === 'string' ? cur : '', 'app:' + f.exes[0].toLowerCase()));
   };
   const setFolderMode = safe(async (f, mode) => {
     const keys = new Set(f.exes.map(exeKey));
-    const next = S.apps.filter((a) => !keys.has(exeKey(a.exe))).map(({ exe, mode, server }) => ({ exe, mode, server }));
-    if (mode !== 'default') for (const exe of f.exes) next.push({ exe, mode });
+    const next = S.apps.filter((a) => !keys.has(exeKey(a.exe))).map(keepApp);
+    // свой сервер и путь процессов папки при смене режима не теряются
+    if (mode !== 'default') for (const exe of f.exes) { const was = saved.get(exeKey(exe)); next.push({ exe, mode, path: was?.path, server: mode === 'direct' ? undefined : was?.server }); }
     await call('setApps', next);
     toast(mode === 'default' ? `${f.name}: по правилам` : `${f.name}: ${APP_MODES.find((m) => m[0] === mode)[1]} для ${f.exes.length} процессов`);
   });
   // программа отмечена во вкладке Zapret: пока режим не задан, она идёт мимо VPN и её обрабатывает Zapret
-  const zapSet = new Set((S.zapret?.custom ?? []).map((c) => exeKey(c.exe)));
+  const zap = S.zapret?.enabled && S.zapret.bypassVpn ? S.zapret : null;
+  const zapSet = new Set([...(zap?.custom ?? []).filter((c) => c.enabled !== false).map((c) => c.exe),
+    ...(zap?.presetInfo ?? []).filter((p) => zap.presets?.[p.id]).flatMap((p) => p.exes)].map(exeKey));
   const zapTag = (exes, sel) => {
-    const n = exes.filter((e) => zapSet.has(exeKey(e))).length;
+    // игра с античитом: пока режим не выбран, она идёт напрямую, и Zapret её не трогает, даже если она отмечена в нём
+    const free = !sel || sel !== true && (!sel.mode || sel.mode === 'default');
+    if (free && exes.some((e) => antiCheatOf(e))) return h('span', { class: 'tag hi', title: 'Идёт мимо VPN и мимо Zapret, чтобы античит не выкинул из матча. Общая настройка: «Игры с античитом напрямую». Чтобы пустить через VPN, выберите режим справа' }, 'Античит: напрямую');
+    const n = exes.filter((e) => zapSet.has(exeKey(e)) && !antiCheatOf(e)).length;
     if (!n) return null;
     const own = sel && sel !== true ? sel.mode && sel.mode !== 'default' : !!sel;
     return h('span', { class: 'tag zap' + (own ? '' : ' hi'), title: own
@@ -1213,15 +1367,16 @@ function pageApps() {
   };
   // добавленные файлы и вручную введённые программы по умолчанию идут через VPN; режим меняется в строке
   const addApps = async (rows) => {
-    const next = S.apps.map(({ exe, mode, server }) => ({ exe, mode, server }));
+    const next = S.apps.map(keepApp);
     const have = new Set(next.map((a) => exeKey(a.exe)));
-    for (const r of rows) if (!have.has(exeKey(r.exe))) { have.add(exeKey(r.exe)); next.push({ exe: r.exe, mode: 'vpn' }); }
+    for (const r of rows) if (!have.has(exeKey(r.exe))) { have.add(exeKey(r.exe)); next.push({ exe: r.exe, mode: 'vpn', path: r.path || undefined }); }
     await call('setApps', next);
   };
 
   return [h('h1', {}, 'Приложения'),
     h('div', { class: 'banner warn' }, h('div', { class: 'title' }, 'Как это работает'),
-      h('div', { class: 'sub' }, 'Для каждой программы или игры можно выбрать, как она ходит в сеть. VPN (TUN): весь трафик, включая UDP, идёт через VPN. Прокси: только через системный прокси, всё остальное идёт напрямую. Напрямую: мимо VPN полностью. По правилам: решает профиль маршрутизации. Игры автоматически не трогаются, режим выбираете вы. Для «VPN» и «Прокси» можно выбрать отдельный сервер или протокол: например, игру пустить через WireGuard, а браузер через VLESS. Обход блокировок Discord и YouTube без VPN настраивается на вкладке Zapret.')),
+      h('div', { class: 'sub' }, 'Для каждой программы или игры можно выбрать, как она ходит в сеть. VPN (TUN): весь трафик, включая UDP, идёт через VPN. Прокси: только через системный прокси, всё остальное идёт напрямую. Напрямую: мимо VPN полностью. По правилам: решает профиль маршрутизации. Игры автоматически не трогаются, режим выбираете вы. Для «VPN» и «Прокси» можно выбрать отдельный сервер или протокол: например, игру пустить через WireGuard, а браузер через VLESS. Обход блокировок Discord и YouTube без VPN настраивается на вкладке Zapret.'),
+      S.settings.antiCheatDirect !== false && h('div', { class: 'sub', style: 'margin-top:6px' }, 'Исключение: игры с античитом (Valorant, Fortnite, FACEIT и другие) идут напрямую, пока для них не выбран другой режим. Это меняется в настройках: «Игры с античитом напрямую».')),
     appPicker({
       id: 'apps', title: 'Программы и игры',
       subtitle: 'Установленные программы и игры, запущенные процессы. Режим выбирается в строке; «Настроенные» показывает только те, для которых он задан.',
@@ -1229,11 +1384,11 @@ function pageApps() {
       selected: () => new Map(S.apps.map((a) => [exeKey(a.exe), a])),
       onAdd: addApps,
       onClear: () => call('setApps', []),
-      exportData: () => S.apps.map(({ exe, mode, server }) => ({ exe, mode, server })),
+      exportData: () => S.apps.map(keepApp),
       control: (r, sel) => h('div', { class: 'flex appctl' }, zapTag([r.exe], sel), Seg(APP_MODES, sel?.mode ?? 'default', (m) => setMode(r.exe, m), 'app:' + exeKey(r.exe))),
       folderControl: (f, sel) => h('div', { class: 'flex appctl' }, zapTag(f.exes, folderState(f, sel, (x) => x?.mode ?? 'default') === 'default' ? null : true), Seg(APP_MODES, folderState(f, sel, (x) => x?.mode ?? 'default'), (m) => setFolderMode(f, m), 'folder:' + f.id)),
       // выбор сервера — во второй строке под названием: рядом с режимами он выталкивал название из строки
-      extra: (r) => serverPick(r),
+      extra: (r) => { const kids = [serverPick(r), fixPath(r)].filter(Boolean); return kids.length ? h('div', { class: 'flex appextra' }, kids) : null; },
       folderExtra: (f, sel) => folderServerPick(f, sel),
     })];
 }
@@ -1324,8 +1479,24 @@ const svcName = () => {
   const x = S.servers.find((y) => y.id === id);
   return x ? plainName(x.name) : 'как основное';
 };
-const setTargetName = (t) => (t === 'proxy' ? (svcId() && svcId() !== 'main' ? `Через «${svcName()}»` : 'Через VPN')
-  : SET_TARGETS.find((x) => x[0] === t)?.[1] ?? plainName(S.servers.find((x) => x.id === t)?.name ?? 'сервер'));
+// key — чей это маршрут («set:youtube»): если выбранного сервера сейчас нет, по нему известно, какой именно пропал
+const setTargetName = (t, key) => (t === 'proxy' ? (svcId() && svcId() !== 'main' ? `Через «${svcName()}»` : 'Через VPN')
+  : SET_TARGETS.find((x) => x[0] === t)?.[1] ?? (S.servers.some((x) => x.id === t) ? plainName(S.servers.find((x) => x.id === t).name) : `⚠ «${plainName(S.lostRoutes?.[key] ?? 'сервер')}» нет, пока общий VPN`));
+const lostRouteName = (key) => {
+  const [kind, id] = [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)];
+  if (kind === 'set') return (S.serviceSetCatalog ?? []).flatMap((g) => g.items).find((i) => i.id === id)?.name ?? id;
+  if (kind === 'bind') return S.profile?.serverBindings?.[id]?.match?.[0] ?? 'свои домены';
+  return (S.apps ?? []).find((a) => a.exe.toLowerCase() === id)?.exe ?? id;
+};
+// серверы и группы для выбора цели; пропавший сервер остаётся в списке, чтобы было видно, что выбрано
+function targetOptions(cur, key) {
+  const opt = (x) => h('option', { value: x.id, selected: x.id === cur }, plainName(x.name));
+  const groups = S.servers.filter((x) => x.autoGroup), plain = S.servers.filter((x) => !x.autoGroup && (x.supported !== false || x.id === cur));
+  const action = !cur || SET_TARGETS.some(([v]) => v === cur) || String(cur).startsWith('proto:');
+  return [!action && !S.servers.some((x) => x.id === cur) && h('option', { value: cur, selected: true }, `⚠ ${plainName(S.lostRoutes?.[key] ?? 'сервер')} — сейчас нет в списке`),
+    groups.length > 0 && h('optgroup', { label: 'Свои группы «Авто»' }, groups.map(opt)),
+    plain.length > 0 && h('optgroup', { label: 'Через конкретный сервер' }, plain.map(opt))];
+}
 const routeOff = (key) => [key].flat().every((k) => (S.settings.routesOff ?? []).includes(k));
 const toggleRoute = safe(async (keys, on) => {
   const off = new Set(S.settings.routesOff ?? []);
@@ -1340,6 +1511,28 @@ function setCoverHint(it) {
   const sites = `Сайты: ${geo.length ? 'geosite ' + geo.join(', ') + ' и ' : ''}${Math.max(0, (it.count ?? 0) - geo.length)} доменов/адресов`;
   return it.apps?.length ? `${sites}\nПрограммы на ПК: ${it.apps.join(', ')}` : sites;
 }
+
+/* ---- свои домены, шаблоны CDN и программы набора ---- */
+let setEdit = null; // { id, domains, apps } — черновик до «Сохранить»
+const extrasOf = (id) => S.settings.setExtras?.[id] ?? {};
+const extrasCount = (id) => (extrasOf(id).domains?.length ?? 0) + (extrasOf(id).apps?.length ?? 0);
+const openSetEdit = (id) => { setEdit = setEdit?.id === id ? null : { id, domains: (extrasOf(id).domains ?? []).join('\n'), apps: (extrasOf(id).apps ?? []).join('\n') }; draw(); };
+function setEditor(it, active) {
+  const split = (t) => t.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+  const save = safe(async () => {
+    await call('setSetExtras', it.id, { domains: split(setEdit.domains), apps: split(setEdit.apps) });
+    setEdit = null; toast(`${it.name}: сохранено`); draw();
+  });
+  return h('div', { class: 'set-edit stack' },
+    h('div', { class: 'title' }, `Добавить в набор «${it.name}»`),
+    h('div', { class: 'sub' }, 'Домены и CDN, по одному на строку. example.com — сайт со всеми поддоменами; img*.example.com — узлы CDN по шаблону; example.{com,ru,kz} — один сервис в нескольких зонах; full:api.example.com — только этот адрес; 203.0.113.0/24 — подсеть. Целую зону (.com, .ru) и общую CDN (cloudfront.net) добавить нельзя: через них ходят чужие сайты.'),
+    h('textarea', { rows: 5, placeholder: 'cdn.example.com', value: setEdit.domains, oninput: (e) => { setEdit.domains = e.target.value; } }),
+    h('div', { class: 'sub' }, 'Программы набора: имя файла, по одному на строку.'),
+    h('textarea', { rows: 2, placeholder: 'player.exe', value: setEdit.apps, oninput: (e) => { setEdit.apps = e.target.value; } }),
+    !active && h('div', { class: 'sub' }, 'Набор сейчас выключен: добавленное заработает, когда вы его включите.'),
+    h('div', { class: 'flex' }, h('button', { class: 'btn small primary', onclick: save }, 'Сохранить'), h('button', { class: 'btn small', onclick: () => { setEdit = null; draw(); } }, 'Отмена')));
+}
+const setEditBtn = (it) => h('button', { class: 'set-more', title: 'Свои домены, CDN и программы этого набора', onclick: () => openSetEdit(it.id) }, extrasCount(it.id) ? `своих: ${extrasCount(it.id)}` : '+ свои домены');
 
 function serviceSetsView() {
   const chosen = S.settings.serviceSets ?? {};
@@ -1362,20 +1555,20 @@ function serviceSetsView() {
       const on = !pPaused;
       return h('div', { title: `Работает вместе с «${parent.name}». Выберите свой вариант, чтобы ${it.name} шёл иначе.`, class: 'set-tile inherited' + (on ? ' on t-' + (['direct', 'proxy', 'block'].includes(pt) ? pt : 'server') : ' paused') },
         setIcon(it), h('div', { class: 'grow' }, h('div', { class: 'title ellipsis', title: it.name }, it.name),
-          h('div', { class: 'meta ellipsis' }, `${targetName(pt)}${pPaused ? ' · выключен' : ''} · от «${parent.name}»`)),
+          h('div', { class: 'meta ellipsis' }, `${targetName(pt, 'set:' + parent.id)}${pPaused ? ' · выключен' : ''} · от «${parent.name}»`)),
         h('span', { title: 'Свой маршрут: этот сервис пойдёт отдельно от общего набора' }, Switch(on, safe(async (v) => { if (!v) await setOne(it.id, 'direct'); else await toggleRoute('set:' + parent.id, true); }))),
         h('select', { class: 'set-pick', onchange: (e) => setOne(it.id, e.target.value) },
           h('option', { value: '', selected: true }, `Как «${parent.name}»`),
-          SET_TARGETS.filter(([v]) => v).map(([v, l]) => h('option', { value: v }, l)),
-          S.servers.length && h('optgroup', { label: 'Через конкретный сервер' }, S.servers.map((x) => h('option', { value: x.id }, plainName(x.name))))));
+          SET_TARGETS.filter(([v]) => v).map(([v, l]) => h('option', { value: v }, l)), targetOptions('')));
     }
+    // фильтру рекламы сервер VPN не нужен: он либо блокирует, либо пропускает
+    const filter = g?.id === 'safety';
     const sel = h('select', { class: 'set-pick', onchange: (e) => setOne(it.id, e.target.value) },
-      SET_TARGETS.map(([v, l]) => h('option', { value: v, selected: cur === v }, l)),
-      S.servers.length && h('optgroup', { label: 'Через конкретный сервер' }, S.servers.map((x) => h('option', { value: x.id, selected: cur === x.id }, plainName(x.name)))));
+      SET_TARGETS.filter(([v]) => !filter || v !== 'proxy').map(([v, l]) => h('option', { value: v, selected: cur === v }, l)), !filter && targetOptions(cur, 'set:' + it.id));
     const paused = !!cur && routeOff('set:' + it.id);
     const works = !!cur && !paused;
     return h('div', { title: setCoverHint(it), class: 'set-tile' + (cur ? ' on t-' + (['direct', 'proxy', 'block'].includes(cur) ? cur : 'server') : '') + (paused ? ' paused' : '') },
-      setIcon(it), h('div', { class: 'grow' }, h('div', { class: 'title ellipsis', title: it.name }, it.name), h('div', { class: 'meta ellipsis' }, (cur ? targetName(cur) + (paused ? ' · выключен' : '') : 'решает профиль') + ' · ' + setCover(it))),
+      setIcon(it), h('div', { class: 'grow' }, h('div', { class: 'title ellipsis', title: it.name }, it.name), h('div', { class: 'meta ellipsis' + (S.lostRoutes?.['set:' + it.id] ? ' lost' : '') }, (cur ? targetName(cur, 'set:' + it.id) + (paused ? ' · выключен' : '') : 'решает профиль') + ' · ' + setCover(it)), setEditBtn(it)),
       // выключенный набор помнит, куда его слали
       h('span', { title: works ? 'Набор работает. Выключите — сервис пойдёт как в профиле' : paused ? 'Набор выключен: сервис идёт как в профиле' : it.id === 'ads' ? 'Включить блокировку' : 'Включить набор' },
         Switch(works, (v) => flip(it.id, v))), sel);
@@ -1383,10 +1576,12 @@ function serviceSetsView() {
   const total = Object.keys(chosen).length;
   const n = Object.keys(chosen).filter((id) => !routeOff('set:' + id)).length;
   return [
-    h('div', { class: 'banner info small' },'Каждый набор — это и сайты сервиса (geosite и домены, работает в любом браузере), и его программа на ПК, если она есть (весь её трафик, даже голос и игры). Выберите, куда отправлять трафик: напрямую, через VPN, через конкретный сервер (например, Claude через Польшу) или блокировать. Наборы важнее профиля, но правила программ на вкладке «Приложения» ещё важнее. Игры отдельно настраиваются там же папками.'),
+    h('div', { class: 'banner info small' },'Каждый набор — это и сайты сервиса (geosite и домены, работает в любом браузере), и его программа на ПК, если она есть (весь её трафик, даже голос и игры). Выберите, куда отправлять трафик: напрямую, через VPN, через конкретный сервер (например, Claude через Польшу) или блокировать. Порядок такой: программы из «Приложений» → свои домены и адреса → сервисы, выбранные в Zapret → наборы → правила профиля и провайдеров → всё остальное. DNS каждого набора идёт тем же путём, что и сам набор.'),
     h('div', { class: 'flex', style: 'margin:10px 0' }, h('div', { class: 'grow meta' }, n ? `Включено наборов: ${n}` : 'Пока ничего не выбрано — всё решает профиль'),
       total > 0 && h('button', { class: 'btn small', onclick: safe(async () => { await patchSettings({ serviceSets: {} }); toast('Наборы сброшены'); }) }, 'Сбросить все')),
-    ...(S.serviceSetCatalog ?? []).map((g) => h('div', { class: 'card' }, h('h2', {}, g.name), h('div', { class: 'set-grid' }, g.items.map((it) => tile(it, g))))),
+    ...(S.serviceSetCatalog ?? []).map((g) => h('div', { class: 'card' }, h('h2', {}, g.name),
+      g.id === 'safety' && h('div', { class: 'sub', style: 'margin-bottom:8px' }, 'Блокируются рекламные и следящие домены: баннеры, счётчики, реклама в приложениях. Реклама внутри самих роликов (YouTube, Twitch) идёт с тех же адресов, что и видео, поэтому так не отделяется.'),
+      h('div', { class: 'set-grid' }, g.items.flatMap((it) => [tile(it, g), setEdit?.id === it.id && setEditor(it, !!chosen[it.id])])))),
   ];
 }
 
@@ -1547,6 +1742,7 @@ function pageRouting() {
     toast('Списки сохранены');
   });
   const saveBind = safe(async () => {
+    if (bind.some((b) => b.match.trim() && !b.server)) { toast('Выберите, куда пускать каждый список доменов', true); return; }
     await call('updateProfile', { serverBindings: bind.map((b) => ({ match: b.match.split(/[,\n]/).map((x) => x.trim()).filter(Boolean), server: b.server })) });
     bindingsDraft = null; toast('Привязки сохранены');
   });
@@ -1574,12 +1770,12 @@ function pageRouting() {
       ['direct', 'proxy', 'block'].map(listBox),
       h('div', { class: 'sub' }, 'Исключённые маршруты (всегда мимо туннеля)'), excl,
       h('div', { class: 'flex' }, h('button', { class: 'btn primary', onclick: saveLists }, 'Сохранить списки'))),
-    h('div', { class: 'card stack' }, h('h2', {}, 'Сервер на домены'),
-      h('div', { class: 'sub' }, 'Например: geosite:openai, domain:example.com → выбранный сервер.'),
+    h('div', { class: 'card stack' }, h('h2', {}, 'Свои домены и адреса'),
+      h('div', { class: 'sub' }, 'Куда пускать конкретные сайты и подсети: через сервер или группу, через VPN, напрямую или блокировать. Например: geosite:openai, example.com, 203.0.113.0/24. Важнее наборов и профиля, уступает только программам из «Приложений».'),
       bind.map((b, i) => h('div', { class: 'flex' },
         withSuggest(h('input', { type: 'text', value: b.match, placeholder: 'geosite:openai, domain:site.com', oninput: (e) => { b.match = e.target.value; } }), (v) => { b.match = v; }),
         h('select', { style: 'width:240px', onchange: (e) => { b.server = e.target.value; } },
-          h('option', { value: '' }, 'Выберите сервер…'), S.servers.filter((x) => x.supported).map((x) => h('option', { value: x.id, selected: x.id === b.server }, x.name))),
+          h('option', { value: '' }, 'Куда пускать…'), SET_TARGETS.filter(([v]) => v).map(([v, l]) => h('option', { value: v, selected: v === b.server }, l)), targetOptions(b.server, 'bind:' + i)),
         h('button', { class: 'btn small danger', onclick: () => { bind.splice(i, 1); draw(); } }, '✕'))),
       h('div', { class: 'flex' }, h('button', { class: 'btn', onclick: () => { bind.push({ match: '', server: '' }); draw(); } }, 'Добавить правило'),
         h('button', { class: 'btn primary', onclick: saveBind }, 'Сохранить')))];
@@ -1668,7 +1864,7 @@ function autoCard() {
       h('div', { class: 'grow' }),
       h('button', { class: 'btn small', onclick: () => setAuto({ ids: [] }) }, 'Все'),
       h('button', { class: 'btn small', disabled: !S.selectedServerId, onclick: () => setAuto({ ids: [S.selectedServerId] }) }, 'Только текущий'),
-      h('button', { class: 'btn small', disabled: !!S.pinging || !S.servers.length, onclick: () => runPing('all') }, S.pinging ? `${S.pinging.done}/${S.pinging.total}` : 'Проверить отклик'),
+      S.servers.length > 0 && pingBtn('all', 'Проверить отклик', 'btn small'),
       h('button', { class: 'btn small primary', disabled: !pool.length, onclick: autoNow }, 'Подключить сейчас')),
     h('div', { class: 'autolist' }, rows.map((x) => {
       const on = effSet.has(x.id), av = availOf(x), i = eff.indexOf(x.id);
@@ -1765,6 +1961,9 @@ function pageSettings() {
         Switch(s.gameMode !== false, (v) => patchSettings({ gameMode: v }))),
       Row('Сворачивать в трей', 'Кнопка «свернуть» убирает окно с панели задач в трей', Switch(!!s.trayOnMinimize, (v) => patchSettings({ trayOnMinimize: v })))),
     updateCard(),
+    h('div', { class: 'card' }, h('h2', {}, 'Уведомления'),
+      Row('Всплывающие сообщения', { all: 'Показываются в углу и сами исчезают; наведите мышь, чтобы успеть прочитать', mini: 'Одна строка в углу; нажмите, чтобы раскрыть', errors: 'Видны только ошибки, остальное пишется в «Логи»', off: 'Ничего не всплывает, все сообщения пишутся в «Логи»' }[s.toasts ?? 'all'],
+        Seg(TOAST_MODES, s.toasts ?? 'all', (v) => patchSettings({ toasts: v })))),
     ...SECTION('ОФОРМЛЕНИЕ', 'palette', 'Оформление', `${themeName} · язык, иконка, цвета · главный экран: ${modeName}`, 'set-look'),
     ...SECTION('СОЕДИНЕНИЕ', 'wifi', 'Соединение', 'Автоподключение, аварийное отключение, сеть и LAN, проверка серверов, ядра, веб-панель', 'set-conn'),
     h('div', { class: 'label setsec' }, 'ПРОГРАММА'),
@@ -1778,12 +1977,32 @@ function pageSettings() {
 
 /* «Оформление» — в look.js */
 
-// Защита от утечек: выбранные программы, наборы и сайты не идут напрямую, если VPN выключен или упал
+// Защита от утечек: выбранные программы, наборы и сайты не идут напрямую
 let guardDomainsDraft = null;
+// какие наборы предлагаются кнопками: нейросети целиком и эти сервисы
+const GUARD_SETS = ['roblox', 'tiktok', 'signal', 'google', 'github', 'apple'];
+// защита важнее, чем «Напрямую» и Zapret: если программа отмечена и там и там, об этом сказано в карточке
+function guardClash(g) {
+  const cat = (S.serviceSetCatalog ?? []).flatMap((x) => x.items);
+  const mine = new Set([...g.apps.map((a) => a.exe), ...cat.filter((i) => g.sets.includes(i.id)).flatMap((i) => i.apps ?? [])].map(exeKey));
+  const z = S.zapret?.enabled && S.zapret.bypassVpn ? S.zapret : null;
+  const zap = [...(z?.presetInfo ?? []).filter((p) => z.presets?.[p.id] && (g.sets.includes(p.id) || p.exes.some((e) => mine.has(exeKey(e))))),
+    ...(z?.custom ?? []).filter((c) => c.enabled !== false && mine.has(exeKey(c.exe)))].map((x) => x.name);
+  const direct = S.apps.filter((a) => a.mode === 'direct' && mine.has(exeKey(a.exe))).map((a) => a.exe);
+  return [zap.length > 0 && `Zapret не действует, пока включена защита: ${[...new Set(zap)].join(', ')}`,
+    direct.length > 0 && `Режим «Напрямую» не действует, пока включена защита: ${direct.join(', ')}`].filter(Boolean);
+}
 function guardCard() {
   const g = S.settings.guard ?? { on: false, apps: [], sets: [], domains: [] };
-  const set = (patch) => call('setSettings', { guard: patch });
-  const items = (S.serviceSetCatalog ?? []).flatMap((x) => x.items);
+  const set = safe((patch) => call('setSettings', { guard: patch }));
+  // включённый раньше набор остаётся виден, иначе его нечем было бы выключить
+  const items = (S.serviceSetCatalog ?? []).flatMap((x) => x.items.filter((i) => x.id === 'ai' || GUARD_SETS.includes(i.id) || g.sets.includes(i.id)));
+  const st = S.status.state, win = S.platform === 'win32';
+  const notes = !g.on ? [] : [
+    !g.apps.length && !g.sets.length && !g.domains.length && 'Защита включена, но ничего не выбрано: добавьте программу, набор или сайт.',
+    win && !S.admin && g.apps.length > 0 && 'Нет прав администратора: брандмауэр Windows не изменить, программы не закрыты.',
+    (g.sets.length > 0 || g.domains.length > 0) && ['off', 'error'].includes(st) && 'Ядро сейчас не запущено: наборы и сайты не закрыты. Подключите VPN.',
+    ...guardClash(g)].filter(Boolean);
   const addApps = safe(async () => {
     const rows = await call('pickFiles', { title: 'Какие программы не пускать без VPN', multi: true });
     if (!rows?.length) return;
@@ -1793,15 +2012,16 @@ function guardCard() {
   const domText = guardDomainsDraft ?? g.domains.join('\n');
   return h('div', { class: 'card stack guard-card' + (g.on ? ' on' : '') },
     h('div', { class: 'sec-head' }, h('span', { class: 'sec-ico' }, icon('lock', 20)),
-      h('div', { class: 'grow' }, h('h2', {}, 'Защита от утечек'), h('div', { class: 'sub' }, 'Выбранные программы, наборы и сайты никогда не идут напрямую: если VPN выключен кнопкой, отвалился или UniConnect закрыт — они просто не работают, а не светят ваш настоящий адрес')),
+      h('div', { class: 'grow' }, h('h2', {}, 'Защита от утечек'), h('div', { class: 'sub' }, 'Выбранное никогда не идёт напрямую. VPN включён — идёт через него, выключен или отвалился — просто не работает и не светит ваш настоящий адрес')),
       Switch(!!g.on, (v) => set({ on: v }))),
-    S.guardFw && h('div', { class: 'banner warn' }, h('div', { class: 'grow' }, 'Сейчас VPN не подключён, поэтому программы из списка заблокированы брандмауэром Windows.'),
+    notes.map((n) => h('div', { class: 'banner warn small' }, n)),
+    S.guardFw && h('div', { class: 'banner warn' }, h('div', { class: 'grow' }, st === 'on' ? 'TUN выключен, поэтому программы из списка могут работать только через системный прокси. Напрямую их не пускает брандмауэр Windows.' : 'Сейчас VPN не подключён, поэтому программы из списка заблокированы брандмауэром Windows.'),
       h('button', { class: 'btn small', onclick: safe(async () => { await call('guardRelease'); toast('Программы пущены без VPN до следующего отключения'); }) }, 'Пустить без VPN')),
     h('div', { class: 'label' }, 'Программы'),
     h('div', { class: 'guard-list' },
       g.apps.map((a) => h('span', { class: 'chip on', title: a.path || a.exe }, a.name || a.exe, h('button', { class: 'chip-x', title: 'Убрать', onclick: () => set({ apps: g.apps.filter((x) => x.exe !== a.exe) }) }, '×'))),
       h('button', { class: 'chip', onclick: addApps }, icon('plus', 14), ' Добавить программу…')),
-    h('div', { class: 'sub' }, 'Программы блокирует брандмауэр Windows по пути к файлу — даже когда UniConnect закрыт или упал. Блокировка снимается сама при подключении.'),
+    h('div', { class: 'sub' }, 'Пока VPN не подключён, программы закрывает брандмауэр Windows, даже если UniConnect закрыт. При подключении с TUN блокировка снимается сама.'),
     h('div', { class: 'label' }, 'Наборы (сайты и программы сервиса)'),
     h('div', { class: 'guard-list' }, items.map((it) => {
       const on = g.sets.includes(it.id);
@@ -1810,8 +2030,11 @@ function guardCard() {
     h('div', { class: 'label' }, 'Сайты и домены'),
     h('textarea', { rows: 3, placeholder: 'По одному на строку: example.com, geosite:telegram…', value: domText,
       oninput: (e) => { guardDomainsDraft = e.target.value; },
-      onchange: (e) => { guardDomainsDraft = null; set({ domains: e.target.value.split(/[\s,;]+/).filter(Boolean) }); } }),
-    h('div', { class: 'sub' }, 'Наборы и сайты блокирует само ядро, пока UniConnect запущен (VPN выключен кнопкой или сервер отвалился). DNS для них тоже не отвечает.'));
+      onchange: safe(async (e) => { // ошибка в строке: текст остаётся, чтобы его можно было поправить
+        await call('setSettings', { guard: { domains: e.target.value.split(/[\s,;]+(?![^{}]*\})/).filter(Boolean) } });
+        guardDomainsDraft = null;
+      }) }),
+    h('div', { class: 'sub' }, 'Наборы и сайты закрывает ядро UniConnect: и когда VPN выключен кнопкой, и когда сервер отвалился. После «Выключить всё» и при закрытом UniConnect они не закрыты, поэтому важную программу сервиса добавьте ещё и в «Программы».'));
 }
 
 function pageSettingsConn() {
@@ -1852,6 +2075,7 @@ function pageSettingsConn() {
       Row('Порт HTTP', null, h('input', { type: 'text', style: 'width:100px', value: String(s.httpPort), onchange: (e) => patchSettings({ httpPort: Number(e.target.value) || 10809 }) })),
       Row('Только локальный прокси', 'Без TUN и без системного прокси Windows: работают только порты SOCKS и HTTP на этом компьютере. Программы (Telegram, браузер с расширением) настраиваются на них сами', Switch(!s.tun && !s.systemProxy, (v) => patchSettings(v ? { tun: false, systemProxy: false } : { tun: true, systemProxy: true }))),
       Row('Лаунчеры игр напрямую', 'Epic Games, Steam, Battle.net, EA, Ubisoft, GOG, Riot и их сайты загрузки идут мимо VPN: игры качаются на полной скорости провайдера и с ближайшего к вам сервера. Отдельный лаунчер можно пустить через VPN на вкладке «Приложения»', Switch(s.launcherDirect !== false, (v) => patchSettings({ launcherDirect: v }))),
+      Row('Игры с античитом напрямую', 'Valorant и другие игры Riot, Fortnite, Apex, Rust, Rainbow Six, Tarkov, PUBG, DayZ, FACEIT и CS2 идут мимо VPN и мимо Zapret: античит может выкинуть из матча, если его соединения меняют или задерживают. Если провайдер блокирует саму игру, выключите. Отдельную игру можно пустить через VPN на вкладке «Приложения»', Switch(s.antiCheatDirect !== false, (v) => patchSettings({ antiCheatDirect: v }))),
       Row('Удалённый доступ напрямую', 'SSH (22), RDP (3389), VNC (5900), AnyDesk, TeamViewer, RustDesk, Parsec, Sunshine идут мимо VPN: без лагов и задержек. Отдельную программу можно пустить через VPN на вкладке «Приложения»', Switch(s.remoteDirect !== false, (v) => patchSettings({ remoteDirect: v }))),
       Row('Не трогать Tailscale, Radmin и рассылки', 'Трафик Tailscale, Radmin VPN, Hamachi и мультикаст всегда идёт мимо VPN, чтобы они не ломались', Switch(s.bypassMesh, (v) => patchSettings({ bypassMesh: v }))),
       Row('Путь к amneziawg.exe', core?.awg ? 'AmneziaWG for Windows найден' : 'Нужен только для серверов AmneziaWG. Оставьте пустым, если установлен по умолчанию', h('input', { type: 'text', style: 'width:260px', placeholder: 'C:\\Program Files\\AmneziaWG\\amneziawg.exe', value: s.awgPath ?? '', onchange: (e) => patchSettings({ awgPath: e.target.value.trim() }) })),
@@ -1884,7 +2108,7 @@ function homeLayoutCard() {
   const L = homeLayout();
   const move = (i, d) => { const o = [...L.order]; [o[i], o[i + d]] = [o[i + d], o[i]]; setHomeLayout({ order: o }); };
   return h('div', { class: 'card' }, h('h2', {}, 'Главный экран'),
-    Row('Раскладка', L.mode === 'compact' ? 'Компактная: подписка на весь экран, включение полоской снизу' : L.mode === 'one' ? 'Одна колонка: большая кнопка по центру, всё ниже' : 'Две колонки: кнопка слева, сводка и панели справа',
+    Row('Раскладка', L.mode === 'compact' ? 'Компактная: подписка на весь экран, включение полоской снизу' : L.mode === 'one' ? 'Одна колонка: большая кнопка по центру, всё ниже' : 'Две колонки: кнопка и маршруты слева, подписка и панели справа',
       Seg([['one', 'Одна колонка'], ['split', 'Две колонки'], ['compact', 'Компактная']], L.mode, (v) => { setHomeLayout({ mode: v }); toast('Вид главной изменён'); })),
     L.mode !== 'compact' && h('div', { class: 'sub', style: 'margin:6px 0' }, 'Блоки главной: перетаскивайте мышкой за ⠿, чтобы поменять порядок, переключателем — показывать или нет'),
     L.mode !== 'compact' && L.order.map((k, i) => h('div', { class: 'row drag-row', draggable: 'true',
@@ -1924,7 +2148,7 @@ const UA_PRESETS = [
 function uaRow(s) {
   const cur = s.userAgent || (S.shell === 'go' ? 'auto' : 'v2rayN/7.0');
   const known = UA_PRESETS.some(([v]) => v === cur);
-  return Row('User-Agent для подписок', cur === 'auto' ? 'Авто: подписка запрашивается сразу как v2rayN, Happ и Clash, берётся вариант, где больше серверов (AmneziaWG и редкие протоколы не теряются)' : 'Панель подписки отдаёт формат под «приложение» из этого поля. UniConnect понимает все форматы, а формат Clash дополнительно запрашивает сам. Если панель отдаёт не все серверы — выберите «Авто»',
+  return Row('User-Agent для подписок', cur === 'auto' ? 'Авто: подписка запрашивается сразу как v2rayN, Happ и Clash, списки объединяются без повторов (AmneziaWG и редкие протоколы не теряются)' : 'Панель подписки отдаёт формат под «приложение» из этого поля. UniConnect понимает все форматы, а формат Clash дополнительно запрашивает сам. Если панель отдаёт не все серверы — выберите «Авто»',
     h('div', { class: 'flex' },
       h('select', { style: 'width:280px', onchange: (e) => { if (e.target.value !== 'custom') patchSettings({ userAgent: e.target.value }); else { uaCustom = true; draw(); } } },
         UA_PRESETS.map(([v, l]) => h('option', { value: v, selected: v === cur && !uaCustom }, l)),
@@ -2254,7 +2478,7 @@ function draw() {
 document.addEventListener('click', (e) => { if (openMenu && !e.target.closest?.('.menu-wrap')) { openMenu = null; draw(); } });
 
 setInterval(() => {
-  if (timerEl && S?.status.state === 'on') timerEl.textContent = fmtTime(Date.now() - S.status.since);
+  if (timerEl && S?.status.state === 'on' && !S.status.mainOff) timerEl.textContent = fmtTime(Date.now() - S.status.since);
   // главная тоже показывает скорость: держим сбор статистики включённым, пока она открыта
   if (typeof page !== 'undefined' && page === 'home' && S?.status.state === 'on' && Date.now() - PN.watchAt > 8000) pnWatch();
 }, 1000);
@@ -2288,12 +2512,20 @@ window.api.onEvent((name, payload) => {
     }
   }
   else if (name === 'update') { if (S) { const was = S.update?.available; S.update = payload; if (page === 'settings' || page === 'home' || (payload?.available && !was)) render(); } }
-  else if (name === 'ping') { if (S) { S.pings[payload.id] = payload.ms; (S.pingAt ??= {})[payload.id] = payload.at ?? Date.now(); if (page === 'servers' || page === 'home') render(); } }
+  else if (name === 'ping') {
+    if (S) {
+      S.pings[payload.id] = payload.ms; (S.pingAt ??= {})[payload.id] = payload.at ?? Date.now(); (S.pingHow ??= {})[payload.id] = payload.how;
+      if (S.pinging?.pending) S.pinging.pending = S.pinging.pending.filter((id) => id !== payload.id);
+      patchPing(payload.id);
+    }
+  }
   else if (name === 'notice') {
     toast(`${payload.title}: ${payload.text}`);
     try { if (document.hidden && typeof Notification !== 'undefined') new Notification(payload.title, { body: payload.text }); } catch { /* уведомления недоступны */ }
   }
-  else if (name === 'pingState') { if (S) { S.pinging = payload; render(); } }
+  else if (name === 'pingState') { // начало и конец проверки меняют кнопки, а ход — только цифры и полосу
+    if (S) { const was = S.pinging; S.pinging = payload; if (was && payload && was.scope === payload.scope) patchPingRun(); else render(); }
+  }
   else if (name === 'health') { if (S) { S.health = payload; if (page === 'home' || page === 'servers') render(); } }
   else if (name === 'progress') { progress = payload; if (page === 'home' || page === 'settings') render(); }
   else if (name === 'traffic') { if (S) { S.traffic = payload; pnOnTraffic(payload); } }

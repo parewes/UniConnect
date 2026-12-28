@@ -127,6 +127,8 @@ func outboundLabel(tag string, names map[string]string) string {
 		return "Блок"
 	case "proxy":
 		return "VPN"
+	case Tags["tgws"]:
+		return "Напрямую · WebSocket"
 	}
 	if m := reSrvTag.FindStringSubmatch(tag); m != nil {
 		if n, ok := names[m[1]]; ok {

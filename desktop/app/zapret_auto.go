@@ -32,6 +32,9 @@ func zNets(v any) M {
 	for k, raw := range Obj(v) {
 		if m := Obj(raw); m != nil && Str(m["strategy"]) != "" {
 			out[k] = M{"strategy": m["strategy"], "label": m["label"], "at": m["at"], "apps": m["apps"]}
+			if Truthy(m["free"]) {
+				Obj(out[k])["free"] = true
+			}
 		}
 	}
 	return out
@@ -186,12 +189,18 @@ func zCandidates(cfg M, list []M, netKey string) []string {
 		ids = append(ids, Str(s["id"]))
 	}
 	wins := Obj(cfg["wins"])
-	pos := map[string]int{}
+	pos, variant := map[string]int{}, map[string]int{}
 	for i, id := range ids {
-		pos[id] = i
+		pos[id], variant[id] = i, Int(list[i]["variant"])
 	}
+	// после проверенных — по одной стратегии каждого вида, потом их варианты: разные приёмы пробуются раньше похожих
 	rest := append([]string{}, ids...)
-	sort.SliceStable(rest, func(i, j int) bool { return Int(wins[rest[i]]) > Int(wins[rest[j]]) })
+	sort.SliceStable(rest, func(i, j int) bool {
+		if a, b := Int(wins[rest[i]]), Int(wins[rest[j]]); a != b {
+			return a > b
+		}
+		return variant[rest[i]] < variant[rest[j]]
+	})
 	var out []string
 	seen := map[string]bool{}
 	for _, id := range append([]string{PS(cfg, "nets", netKey, "strategy"), Str(cfg["strategy"])}, rest...) {
@@ -203,7 +212,8 @@ func zCandidates(cfg M, list []M, netKey string) []string {
 	return out
 }
 
-func (z *Zapret) remember(netKey, label, id string, apps string) {
+// remember запоминает стратегию для сети. free — всё открывалось и без Zapret: стратегия не проверена, удачей не считается.
+func (z *Zapret) remember(netKey, label, id string, apps string, free bool) {
 	b := z.b
 	b.mu.Lock()
 	c := Obj(b.state["zapret"])
@@ -211,10 +221,14 @@ func (z *Zapret) remember(netKey, label, id string, apps string) {
 		nets := zNets(c["nets"])
 		nets[netKey] = M{"strategy": id, "label": label, "at": time.Now().UnixMilli(), "apps": apps}
 		c["nets"] = nets
-		w := zWins(c["wins"])
-		w[id] = Int(w[id]) + 1
-		c["wins"] = w
-		c["strategy"] = id
+		if !free {
+			w := zWins(c["wins"])
+			w[id] = Int(w[id]) + 1
+			c["wins"] = w
+			c["strategy"] = id
+		} else {
+			Obj(nets[netKey])["free"] = true
+		}
 	}
 	b.mu.Unlock()
 	b.save()
@@ -235,6 +249,9 @@ func (z *Zapret) quickPick(full bool) (M, error) {
 		return nil, errors.New("В сборке нет файлов general*.bat.")
 	}
 	cfg := z.cfg()
+	if err := z.b.probeBlocked(cfg); err != nil {
+		return nil, err
+	}
 	targets := zAppTargets(cfg)
 	if len(targets) == 0 {
 		targets = zLoadTargets(dir)
@@ -260,7 +277,7 @@ func (z *Zapret) quickPick(full bool) (M, error) {
 		st := probeFast(targets)
 		results = append(results, zResult(cur, st))
 		if st.all() && cur != "" {
-			z.remember(netKey, netLabel, cur, zAppsSig(cfg))
+			z.remember(netKey, netLabel, cur, zAppsSig(cfg), false)
 			z.b.Log(fmt.Sprintf("Zapret: стратегия «%s» подходит для выбранных приложений (%d из %d, голос/видео %s, %.1f с).", cur, st.ok, st.total, zCatText(st), time.Since(t0).Seconds()))
 			return M{"best": zBest(cur, st), "baseline": baseline.ok, "total": total, "results": results}, nil
 		}
@@ -285,7 +302,7 @@ func (z *Zapret) quickPick(full bool) (M, error) {
 	if baseline.all() {
 		restore()
 		cur := OrS(Str(z.Status()["strategy"]), z.autoStrategy(cfg))
-		z.remember(netKey, netLabel, cur, zAppsSig(cfg))
+		z.remember(netKey, netLabel, cur, zAppsSig(cfg), true)
 		z.b.Log(fmt.Sprintf("Zapret: в сети «%s» выбранные приложения открываются и без него — подбор не нужен.", netLabel))
 		return M{"skipped": true, "baseline": baseline.ok, "total": total, "results": results}, nil
 	}
@@ -339,9 +356,24 @@ func (z *Zapret) quickPick(full bool) (M, error) {
 	if Str(z.Status()["strategy"]) != id || !z.running() {
 		_ = z.Start(id, nil)
 	}
-	z.remember(netKey, netLabel, id, zAppsSig(cfg))
+	z.remember(netKey, netLabel, id, zAppsSig(cfg), false)
 	z.b.Log(fmt.Sprintf("Zapret: подобрана стратегия «%s» для %s — открывается %d из %d (голос/видео %s, %.1f с).", id, netLabel, bestSt.ok, total, zCatText(bestSt), time.Since(t0).Seconds()))
 	return out, nil
+}
+
+// probeBlocked — можно ли сейчас проверять стратегии. При включённом VPN (TUN) проверка честная, только если адреса
+// выбранных сервисов уже идут мимо туннеля; иначе она прошла бы через VPN и «подошла» бы любая стратегия.
+func (b *Backend) probeBlocked(cfg M) error {
+	if !b.tunActive() || b.mainOffNow() {
+		return nil
+	}
+	b.mu.Lock()
+	applied := len(b.zd[1]) > 0
+	b.mu.Unlock()
+	if Truthy(cfg["bypassVpn"]) && applied {
+		return nil
+	}
+	return errors.New("Проверка пошла бы через VPN и дала бы неверный результат. Включите Zapret с настройкой «Мимо VPN» или отключите VPN на время подбора.")
 }
 
 // zBest / zResult — единый формат результата подбора для интерфейса и журнала.
@@ -379,6 +411,20 @@ func (z *Zapret) autoPickSoon(why string) {
 		if !Truthy(cfg["enabled"]) || !Truthy(cfg["auto"]) || !isWindows {
 			return
 		}
+		if z.b.inGame() { // подбор останавливает Zapret и минуту-две меняет стратегии: посреди матча это вылет
+			z.mu.Lock()
+			first := !z.waitsGame
+			z.waitsGame = true
+			z.autoTimer = time.AfterFunc(20*time.Second, func() { z.autoPickSoon(why) })
+			z.mu.Unlock()
+			if first {
+				z.b.Log("Zapret: " + why + ". Идёт игра, поэтому стратегию проверю, когда она закроется.")
+			}
+			return
+		}
+		z.mu.Lock()
+		z.waitsGame = false
+		z.mu.Unlock()
 		for i := 0; i < 40 && z.b.statusState() == "connecting"; i++ { // подключение подхватывает новый список «мимо VPN»
 			time.Sleep(500 * time.Millisecond)
 		}
@@ -406,6 +452,9 @@ func (z *Zapret) checkNetwork(cfg M) {
 	z.netAt = time.Now()
 	prev := z.netKey
 	z.mu.Unlock()
+	if z.b.inGame() { // стратегия во время игры не меняется; проверим через минуту
+		return
+	}
 	key, label := networkKey()
 	z.mu.Lock()
 	z.netKey = key

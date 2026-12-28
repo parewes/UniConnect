@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -94,6 +93,14 @@ func applyFingerprint(servers []M, mode, browserFp string) []M {
 
 // ---------- подключение ----------
 
+func copyList(list []M) []M {
+	out := make([]M, len(list))
+	for i, x := range list {
+		out[i] = CopyM(x)
+	}
+	return out
+}
+
 type effective struct {
 	server  M
 	servers []M
@@ -105,15 +112,26 @@ type effective struct {
 
 // под mu: выходной сервер с учётом кнопки WARP
 func (b *Backend) effective() (*effective, error) {
-	list := withoutGroups(b.servers())
+	// копии: конфиг собирается без замка, а подписки и окно в это время могут менять серверы
+	list := copyList(withoutGroups(b.servers()))
+	ids := byID(list)
 	sel := b.serverByID(Str(b.state["selectedServerId"]))
 	if sel == nil {
 		return nil, errors.New("Сначала добавьте и выберите сервер на вкладке «Серверы».")
 	}
+	if c := ids[Str(sel["id"])]; c != nil {
+		sel = c
+	} else {
+		sel = CopyM(sel)
+	}
 	var grp M
 	var members []M
 	if isAutoGroup(sel) {
-		members = b.groupMembers(sel)
+		for _, m := range b.groupMembers(sel) {
+			if c := ids[Str(m["id"])]; c != nil {
+				members = append(members, c)
+			}
+		}
 		if len(members) == 0 {
 			return nil, errors.New("В группе «" + Str(sel["name"]) + "» не осталось серверов. Откройте «Мосты и WARP» и добавьте их заново.")
 		}
@@ -243,7 +261,8 @@ func (b *Backend) setMainOff(v bool) {
 func (b *Backend) keepRoutes() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.settings()["routesKeep"] != false && b.routeCount() > 0 || Truthy(b.settings()["warmCore"])
+	set := b.settings()
+	return set["routesKeep"] != false && b.routeCount() > 0 || Truthy(set["warmCore"]) || guardNeedsCore(Obj(set["guard"]), Obj(set["setExtras"])) || b.tgNeedsCore()
 }
 
 // Toggle — кнопка на главной: выключает основное подключение; если есть свои маршруты для сервисов и программ,
@@ -318,22 +337,7 @@ func (b *Backend) switchMain(on bool) error {
 		return errNoSwitch
 	}
 	mode := map[bool]string{true: "Rule", false: "Routes"}[on]
-	base := fmt.Sprintf("http://127.0.0.1:%d", Int(api["apiPort"]))
-	do := func(method, path, body string) error {
-		req, _ := http.NewRequest(method, base+path, strings.NewReader(body))
-		req.Header.Set("Authorization", "Bearer "+Str(api["secret"]))
-		req.Header.Set("Content-Type", "application/json")
-		res, err := (&http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{Proxy: nil}}).Do(req)
-		if err != nil {
-			return err
-		}
-		res.Body.Close()
-		if res.StatusCode >= 300 {
-			return fmt.Errorf("API ядра: HTTP %d", res.StatusCode)
-		}
-		return nil
-	}
-	if err := do("PATCH", "/configs", `{"mode":"`+mode+`"}`); err != nil {
+	if err := b.clashDo("PATCH", "/configs", `{"mode":"`+mode+`"}`); err != nil {
 		return err
 	}
 	// выключенные ползунком маршруты идут «как всё остальное»: через VPN, когда он включён, иначе напрямую.
@@ -344,7 +348,9 @@ func (b *Backend) switchMain(on bool) error {
 	b.mu.Unlock()
 	for key, v := range sel {
 		if slices.Contains(off, key) {
-			_ = do("PUT", "/proxies/"+url.PathEscape(PS(v, "tag")), `{"name":"`+follow+`"}`)
+			if err := b.clashDo("PUT", "/proxies/"+url.PathEscape(PS(v, "tag")), jsonName(follow)); err != nil {
+				b.Log("Маршрут " + key + " не переключился: " + err.Error())
+			}
 		}
 	}
 	return nil
@@ -354,8 +360,13 @@ func (b *Backend) switchMain(on bool) error {
 // false — какой-то из изменённых маршрутов так не переключить (нужно переподключение).
 func (b *Backend) switchRoutes(oldOff, newOff []string) bool {
 	b.mu.Lock()
-	sel, api, mainOff := CopyM(b.routeSel), CopyM(b.apiInfo), Truthy(b.settings()["mainOff"])
+	set := b.settings()
+	sel, api, mainOff := CopyM(b.routeSel), CopyM(b.apiInfo), Truthy(set["mainOff"])
+	guarded := guardInput(Obj(set["guard"]), Obj(set["setExtras"])) != nil
 	b.mu.Unlock()
+	if guarded { // какие маршруты выключены, записано в правилах защиты от утечек: нужен новый конфиг
+		return false
+	}
 	if sel == nil || api == nil || Int(api["apiPort"]) == 0 {
 		return false
 	}
@@ -369,21 +380,12 @@ func (b *Backend) switchRoutes(oldOff, newOff []string) bool {
 		}
 	}
 	follow := map[bool]string{true: "direct", false: "proxy"}[mainOff]
-	client := &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{Proxy: nil}}
 	for _, k := range changed {
 		target := PS(sel, k, "target")
 		if slices.Contains(newOff, k) {
 			target = follow
 		}
-		req, _ := http.NewRequest("PUT", fmt.Sprintf("http://127.0.0.1:%d/proxies/%s", Int(api["apiPort"]), url.PathEscape(PS(sel, k, "tag"))), strings.NewReader(`{"name":"`+target+`"}`))
-		req.Header.Set("Authorization", "Bearer "+Str(api["secret"]))
-		req.Header.Set("Content-Type", "application/json")
-		res, err := client.Do(req)
-		if err != nil {
-			return false
-		}
-		res.Body.Close()
-		if res.StatusCode >= 300 {
+		if b.clashDo("PUT", "/proxies/"+url.PathEscape(PS(sel, k, "tag")), jsonName(target)) != nil {
 			return false
 		}
 	}
@@ -418,22 +420,54 @@ func (b *Backend) KillSwitchRelease() {
 	b.releaseKill()
 }
 
-func (b *Backend) cleanupNetwork() {
-	b.mu.Lock()
-	owned := Truthy(b.state["proxyOwned"])
-	b.mu.Unlock()
-	if owned {
-		_ = clearSystemProxy()
-		b.mu.Lock()
-		b.state["proxyOwned"] = false
-		b.mu.Unlock()
-		b.save()
-	}
+func (b *Backend) cleanupNetwork() { b.dropProxy() }
+
+// prepared — полностью собранная конфигурация. Пока её не запустили, работающее подключение не меняется.
+type prepared struct {
+	tun        bool
+	slot       int // имя и адрес адаптера TUN
+	data       []byte
+	warnings   []string
+	notes      []string // строки журнала, которые верны только после запуска
+	meta       M
+	secret     string
+	lan        bool
+	zd         [3][]string
+	resolved   map[string][]string
+	mainSwitch bool
+	routeSel   M
+	autoNames  []string
+	hot        *hotSel
+	tg         *tgOpts // Telegram идёт через WebSocket (nil — нет)
 }
 
-func (b *Backend) disconnectLocked() {
+// liveConn — работающее подключение: к нему возвращаемся, если новая конфигурация не запустилась.
+type liveConn struct {
+	prep     *prepared
+	status   M
+	selected string
+	mainOff  bool
+	sel      map[string]string // что переключили через API уже после запуска
+	mode     string
+}
+
+// liveSnapshot — nil, если ядро не работает.
+func (b *Backend) liveSnapshot() *liveConn {
+	if !b.core.Running() {
+		return nil
+	}
 	b.mu.Lock()
-	b.ports, b.apiInfo, b.httpPort = nil, nil, 0
+	defer b.mu.Unlock()
+	if b.live == nil || Str(b.status["state"]) != "on" {
+		return nil
+	}
+	return &liveConn{prep: b.live, status: CopyM(b.status), selected: b.liveSelected, mainOff: Truthy(b.status["mainOff"])}
+}
+
+// stopCoreLocked — остановить ядро и дождаться, пока Windows уберёт адаптер (под op).
+func (b *Backend) stopCoreLocked() {
+	b.mu.Lock()
+	b.ports, b.apiInfo, b.httpPort, b.live = nil, nil, 0, nil
 	if b.watchdog != nil {
 		b.watchdog.Stop()
 	}
@@ -449,6 +483,13 @@ func (b *Backend) disconnectLocked() {
 			}
 		}
 	}
+}
+
+func (b *Backend) disconnectLocked() {
+	if b.statusState() != "off" {
+		waitGuard(b.guardFirewall(true)) // сначала блокировка, потом остановка ядра: без просвета напрямую
+	}
+	b.stopCoreLocked()
 	b.cleanupNetwork()
 	b.setStatus("off", nil)
 }
@@ -487,7 +528,16 @@ func (b *Backend) onCoreExit(code int, tail []string) {
 		}
 		b.Log(fmt.Sprintf("Пробую восстановить подключение автоматически (попытка %d из 2)…", b.autoRetries))
 		b.setStatus("connecting", nil)
-		go b.safe(func() { b.op.Lock(); defer b.op.Unlock(); _ = b.connectLocked(false) })
+		run := b.autoRun.Load()
+		go b.safe(func() {
+			b.op.Lock()
+			defer b.op.Unlock()
+			// пока ждали очереди, подключение уже подняли или пользователь нажал «Отключить»
+			if b.statusState() == "on" || b.autoRun.Load() != run {
+				return
+			}
+			_ = b.connectLocked(false)
+		})
 		return
 	}
 	e := fmt.Sprintf("Ядро UniConnect Core неожиданно остановилось (код %d).", code)
@@ -497,39 +547,148 @@ func (b *Backend) onCoreExit(code int, tail []string) {
 	b.setStatus("error", M{"error": e + "\n\nОткройте «Диагностику» на главной: она покажет, что именно мешает."})
 }
 
-type started struct {
-	tun      bool
-	warnings []string
-	meta     M
-	secret   string
+// launch — запустить собранную конфигурацию (ядро к этому моменту остановлено) и сделать её текущей.
+func (b *Backend) launch(p *prepared) error {
+	cfgPath := filepath.Join(b.core.Dir, "config-uniconnect.json")
+	if err := os.WriteFile(cfgPath, p.data, 0o644); err != nil {
+		return err
+	}
+	b.tunSlot = p.slot
+	if p.tg != nil {
+		o := *p.tg
+		b.mu.Lock()
+		o.cf = Truthy(Path(b.state, "zapret", "tgwsCf")) // выключатель мог измениться уже после сборки конфигурации
+		b.mu.Unlock()
+		b.tg.configure(o)
+	}
+	if err := b.core.Start(cfgPath, Int(p.meta["apiPort"])); err != nil {
+		return err
+	}
+	httpPort, socksPort := Int(p.meta["httpPort"]), Int(p.meta["socksPort"])
+	b.mu.Lock()
+	b.zd, b.lastResolved, b.mainSwitch, b.routeSel, b.autoNames, b.hot, b.live = p.zd, p.resolved, p.mainSwitch, p.routeSel, p.autoNames, p.hot, p
+	b.selNow, b.modeNow, b.exitCache = map[string]string{}, "", nil
+	b.httpPort = httpPort
+	b.apiInfo = M{"kind": "singbox", "apiPort": p.meta["apiPort"], "probePort": p.meta["probePort"], "secret": p.secret}
+	b.ports = M{"socks": socksPort, "http": httpPort, "lan": p.lan}
+	b.mu.Unlock()
+	return nil
 }
 
-func (b *Backend) connectLocked(manual bool) (err error) {
+// rollback — новая конфигурация не запустилась: возвращаем прежнюю вместе с тем, что в ней уже было переключено.
+func (b *Backend) rollback(old *liveConn, cause error) bool {
+	b.core.Stop()
+	b.Log("Новая конфигурация не запустилась, возвращаю прежнюю.")
+	if err := b.launch(old.prep); err != nil {
+		b.Log("Прежняя конфигурация тоже не запустилась: " + strings.SplitN(err.Error(), "\n", 2)[0])
+		b.core.Stop()
+		return false
+	}
+	for tag, name := range old.sel {
+		if err := b.clashDo("PUT", "/proxies/"+url.PathEscape(tag), jsonName(name)); err != nil {
+			b.Log("Прежний выбор «" + tag + "» не восстановлен: " + err.Error())
+		}
+	}
+	if old.mode != "" {
+		_ = b.clashDo("PATCH", "/configs", `{"mode":"`+old.mode+`"}`)
+	}
+	b.mu.Lock()
+	b.settings()["mainOff"] = old.mainOff
+	if b.serverByID(old.selected) != nil { // на экране должен быть тот сервер, через который трафик идёт на самом деле
+		b.state["selectedServerId"] = old.selected
+	}
+	b.liveSelected = old.selected
+	b.mu.Unlock()
+	b.keepOld(old, cause)
+	b.startWatchdog()
+	b.saveAndPush()
+	return true
+}
+
+// keepOld — статус «подключено» с пометкой, почему новые настройки не применились.
+func (b *Backend) keepOld(old *liveConn, cause error) {
+	b.mu.Lock()
+	st := CopyM(b.status)
+	b.mu.Unlock()
+	if Str(st["state"]) != "on" {
+		st = CopyM(old.status)
+	}
+	delete(st, "state")
+	delete(st, "applying")
+	st["notApplied"] = strings.SplitN(cause.Error(), "\n", 2)[0]
+	b.setStatus("on", st)
+}
+
+const proxyOffNote = "работает только локальный прокси"
+
+// localOnlyNote — предупреждение, что без TUN и системного прокси программы через VPN сами не пойдут.
+func localOnlyNote(tunWanted, tun, sysProxy bool) string {
+	switch {
+	case tun || sysProxy:
+		return ""
+	case tunWanted:
+		return "TUN сейчас недоступен, а системный прокси выключен: " + proxyOffNote + ". Включите «Системный прокси» на главной, чтобы трафик пошёл через VPN."
+	}
+	return "TUN и системный прокси выключены: " + proxyOffNote + " (SOCKS и HTTP на 127.0.0.1). Включите один из них на главной, чтобы трафик пошёл через VPN."
+}
+
+func (b *Backend) connectLocked(manual bool) error { return b.connectTry(manual, 0) }
+
+// connectTry — подключение или смена конфигурации. Если VPN уже работает, новая конфигурация сначала собирается и
+// проверяется ядром, и только потом старое ядро останавливается. Полностью без паузы сменить её нельзя: адаптер TUN
+// и порты одни, поэтому на время перезапуска ядра (обычно до секунды) соединения рвутся. Не запустилась новая —
+// возвращается прежняя.
+func (b *Backend) connectTry(manual bool, depth int) (err error) {
 	t0 := time.Now()
-	b.disconnectLocked()
+	old := b.liveSnapshot()
+	gen := b.hotGen.Load()
+	swapped := false   // старое ядро уже остановлено
+	delegated := false // итог уже обработал повторный вызов
+	if old == nil {
+		b.disconnectLocked()
+	}
 	if manual {
 		b.autoRetries, b.tunRetries = 0, 0
 	}
-	b.setStatus("connecting", nil)
+	if old == nil {
+		b.setStatus("connecting", nil)
+	} else {
+		st := CopyM(old.status)
+		delete(st, "state")
+		delete(st, "notApplied")
+		st["applying"] = true
+		b.setStatus("on", st)
+	}
 	defer func() {
-		if err != nil {
-			b.core.Stop()
-			b.cleanupNetwork()
-			b.Log("Ошибка подключения: " + err.Error())
-			b.mu.Lock()
-			ks := Truthy(b.settings()["killSwitch"])
-			b.mu.Unlock()
-			if ks && b.killArmed {
-				if e := b.kill.Engage("VPN не подключился"); e != nil {
-					b.Log("Аварийное отключение не сработало: " + e.Error())
-				}
-			}
-			b.setStatus("error", M{"error": err.Error()})
+		if err == nil || delegated {
+			return
 		}
+		if old != nil && !swapped && b.core.Running() {
+			b.Log("Новые настройки не применены, продолжает работать прежняя конфигурация: " + err.Error())
+			b.keepOld(old, err)
+			return
+		}
+		if old != nil && swapped && b.rollback(old, err) {
+			b.Log("Причина: " + err.Error())
+			return
+		}
+		b.stopCoreLocked()
+		b.cleanupNetwork()
+		b.Log("Ошибка подключения: " + err.Error())
+		b.mu.Lock()
+		ks := Truthy(b.settings()["killSwitch"])
+		b.mu.Unlock()
+		if ks && b.killArmed {
+			if e := b.kill.Engage("VPN не подключился"); e != nil {
+				b.Log("Аварийное отключение не сработало: " + e.Error())
+			}
+		}
+		b.setStatus("error", M{"error": err.Error()})
 	}()
 	if !b.core.Installed() {
 		return errNoCore
 	}
+	b.healRefs()
 	b.mu.Lock()
 	eff, err := b.effective()
 	if err != nil {
@@ -537,6 +696,7 @@ func (b *Backend) connectLocked(manual bool) (err error) {
 		return err
 	}
 	set := CopyM(b.settings())
+	selected := Str(b.state["selectedServerId"])
 	b.mu.Unlock()
 	if _, err := PickCore(eff.server, byID(eff.servers), "auto", map[string]bool{"uni": true}); err != nil {
 		return err
@@ -556,13 +716,6 @@ func (b *Backend) connectLocked(manual bool) (err error) {
 		warnings = append(warnings, "TUN в этой сессии вызвал падение ядра и отключён. Работает системный прокси.")
 	}
 	sysProxy := Truthy(set["systemProxy"])
-	if !tun && !sysProxy {
-		if Truthy(set["tun"]) {
-			warnings = append(warnings, "TUN сейчас недоступен, а системный прокси выключен: работает только локальный прокси. Включите «Системный прокси» на главной, чтобы трафик пошёл через VPN.")
-		} else {
-			warnings = append(warnings, "TUN и системный прокси выключены: работает только локальный прокси (SOCKS и HTTP на 127.0.0.1). Включите один из них на главной, чтобы трафик пошёл через VPN.")
-		}
-	}
 	type step struct {
 		tun, onlyIfBusy bool
 		fallback        string
@@ -576,22 +729,52 @@ func (b *Backend) connectLocked(manual bool) (err error) {
 			plan = append(plan, step{tun: false, fallback: "TUN не запустился, подключаюсь через системный прокси."})
 		}
 	}
-	var st *started
+	var st *prepared
 	var lastErr error
 	for _, s := range plan {
 		if s.onlyIfBusy && !(lastErr != nil && reAdapterBusy.MatchString(lastErr.Error())) {
 			continue
 		}
+		if tun && !s.tun && old != nil && old.prep.tun {
+			continue // TUN только что работал: вернёмся к прежней конфигурации, а не перейдём молча на прокси
+		}
+		slot := b.tunSlot
 		if s.onlyIfBusy {
-			b.tunSlot = (b.tunSlot + 1) % len(tunNames)
+			slot = (b.tunSlot + 1) % len(tunNames)
 			time.Sleep(time.Second)
 		}
 		if s.fallback != "" {
 			b.Log(s.fallback)
 			warnings = append(warnings, s.fallback)
 		}
-		st, lastErr = b.startCore(s.tun, eff, set)
+		var p *prepared
+		p, lastErr = b.prepareCore(s.tun, slot, eff, set)
+		if lastErr != nil && old != nil && !swapped {
+			return lastErr // старое ядро ещё работает: просто остаёмся на нём
+		}
+		if lastErr == nil && old != nil && !swapped {
+			if lastErr = b.checkConfig(p.data); lastErr != nil {
+				return lastErr
+			}
+			// пока собирали конфиг, в работающем ядре что-то переключили (сервер, маршрут): собираем заново
+			if b.hotGen.Load() != gen && depth < 2 {
+				delegated = true
+				return b.connectTry(manual, depth+1)
+			}
+			b.mu.Lock()
+			old.sel, old.mode = b.selNow, b.modeNow
+			old.selected, old.status = OrS(b.liveSelected, old.selected), CopyM(b.status)
+			old.mainOff = Truthy(b.status["mainOff"])
+			b.mu.Unlock()
+			swapped = true
+			b.setStatus("connecting", M{"swap": true, "tun": old.prep.tun, "serverName": old.status["serverName"], "since": old.status["since"], "mainOff": old.mainOff})
+			b.stopCoreLocked()
+		}
 		if lastErr == nil {
+			lastErr = b.launch(p)
+		}
+		if lastErr == nil {
+			st = p
 			break
 		}
 		how := ""
@@ -600,34 +783,32 @@ func (b *Backend) connectLocked(manual bool) (err error) {
 		}
 		b.Log(fmt.Sprintf("Попытка не удалась (UniConnect Core%s): %s", how, strings.SplitN(lastErr.Error(), "\n", 2)[0]))
 		b.core.Stop()
-		if s.tun && (s.onlyIfBusy || !reAdapterBusy.MatchString(lastErr.Error())) {
-			b.tunBroken = true
+		if s.tun && old == nil && (s.onlyIfBusy || !reAdapterBusy.MatchString(lastErr.Error())) {
+			b.tunBroken = true // если раньше TUN работал, виноват новый конфиг, а не TUN: его не отключаем
 		}
 	}
 	if st == nil {
 		return lastErr
 	}
+	for _, n := range st.notes {
+		b.Log(n)
+	}
 	warnings = append(warnings, st.warnings...)
+	if n := localOnlyNote(Truthy(set["tun"]), st.tun, sysProxy); n != "" {
+		warnings = append(warnings, n)
+	}
 	httpPort, socksPort := Int(st.meta["httpPort"]), Int(st.meta["socksPort"])
 	if sysProxy && httpPort > 0 {
-		b.mu.Lock()
-		b.state["proxyOwned"] = true
-		b.mu.Unlock()
-		b.save()
-		note, err := setSystemProxy("127.0.0.1", httpPort, socksPort)
+		note, err := b.takeProxy(httpPort, socksPort)
 		if err != nil {
 			warnings = append(warnings, "Системный прокси не включился: "+err.Error())
 		} else if note != "" {
 			warnings = append(warnings, note)
 		}
+	} else {
+		b.dropProxy()
 	}
-	lan := Truthy(set["lan"])
-	b.mu.Lock()
-	b.httpPort = httpPort
-	b.apiInfo = M{"kind": "singbox", "apiPort": st.meta["apiPort"], "probePort": st.meta["probePort"], "secret": st.secret}
-	b.ports = M{"socks": socksPort, "http": httpPort, "lan": lan}
-	b.mu.Unlock()
-	if lan && httpPort > 0 {
+	if st.lan && httpPort > 0 {
 		addr := "IP этого компьютера"
 		if l := lanAddresses(); len(l) > 0 {
 			addr = l[0]
@@ -653,6 +834,7 @@ func (b *Backend) connectLocked(manual bool) (err error) {
 	b.mu.Lock()
 	steps := b.lastSteps
 	b.lastConnectMs = time.Since(t0).Milliseconds()
+	b.liveSelected = selected
 	b.mu.Unlock()
 	if steps != "" {
 		steps = " (" + steps + " с)"
@@ -666,7 +848,7 @@ func (b *Backend) connectLocked(manual bool) (err error) {
 	b.killArmed = true
 	b.releaseKill()
 	b.mu.Lock()
-	mainOff, routes := Truthy(b.settings()["mainOff"]), b.routeCount()
+	mainOff, routes := Truthy(set["mainOff"]), b.routeCount()
 	b.mu.Unlock()
 	if mainOff {
 		b.Log(fmt.Sprintf("Основное выключено, маршрутов через VPN: %d. Остальное — напрямую.", routes))
@@ -684,9 +866,23 @@ func (b *Backend) connectLocked(manual bool) (err error) {
 	if Truthy(sf["autoPick"]) {
 		name = "Авто-выбор"
 	}
-	b.setStatus("on", Merge(M{"since": time.Now().UnixMilli(), "warnings": ToL(warnings), "tun": st.tun, "serverName": name, "mainOff": mainOff, "routes": routes}, sf))
+	since := any(time.Now().UnixMilli())
+	if old != nil && old.mainOff == mainOff && old.status["since"] != nil { // VPN не выключали: отсчёт продолжается
+		since = old.status["since"]
+	}
+	b.setStatus("on", Merge(M{"since": since, "warnings": ToL(warnings), "tun": st.tun, "sysProxy": sysProxy, "serverName": name, "mainOff": mainOff, "routes": routes}, sf))
 	b.startWatchdog()
 	return nil
+}
+
+// checkConfig — ядро проверяет новый конфиг отдельным процессом, работающее подключение при этом не трогается.
+func (b *Backend) checkConfig(data []byte) error {
+	file := filepath.Join(b.core.Dir, "config-next.json")
+	if err := os.WriteFile(file, data, 0o644); err != nil {
+		return err
+	}
+	defer os.Remove(file)
+	return b.core.Test(file)
 }
 
 // под mu
@@ -719,8 +915,8 @@ func (b *Backend) resolveApps(apps []M, servers []M) []M {
 			} else {
 				go b.Log(fmt.Sprintf("%s: нет подходящих серверов %s, использован общий.", a["exe"], strings.ToUpper(proto)))
 			}
-		} else if ids[sv] != nil {
-			id = sv
+		} else {
+			id = sv // сервер, группа «Авто» или пропавший сервер: генератор сам решит и предупредит
 		}
 		c := CopyM(a)
 		if id != "" {
@@ -750,7 +946,11 @@ func (t *stepTimer) mark(name string) {
 	t.at = time.Now()
 }
 
-func (b *Backend) startCore(tun bool, eff *effective, set M) (*started, error) {
+// prepareCore — собрать конфигурацию целиком. Работающее подключение и состояние программы не меняются:
+// всё, что относится к новому ядру, вступает в силу в launch.
+func (b *Backend) prepareCore(tun bool, slot int, eff *effective, set M) (*prepared, error) {
+	p := &prepared{tun: tun, slot: slot, lan: Truthy(set["lan"])}
+	note := func(f string, a ...any) { p.notes = append(p.notes, fmt.Sprintf(f, a...)) }
 	tm := newSteps()
 	defer func() {
 		b.mu.Lock()
@@ -792,25 +992,26 @@ func (b *Backend) startCore(tun bool, eff *effective, set M) (*started, error) {
 		ports[p] = true
 	}
 	b.resMu.Unlock()
-	socksPort, err := freePort(Int(set["socksPort"]), ports)
+	own := b.ownPorts() // порты работающего ядра освободятся к запуску нового
+	socksPort, err := freePortOr(Int(set["socksPort"]), ports, own)
 	if err != nil {
 		return nil, err
 	}
 	ports[socksPort] = true
-	httpPort, err := freePort(Int(set["httpPort"]), ports)
+	httpPort, err := freePortOr(Int(set["httpPort"]), ports, own)
 	if err != nil {
 		return nil, err
 	}
 	ports[httpPort] = true
 	if socksPort != Int(set["socksPort"]) || httpPort != Int(set["httpPort"]) {
-		b.Log(fmt.Sprintf("Порты заняты другой программой, использую %d и %d.", socksPort, httpPort))
+		note("Порты заняты другой программой, использую %d и %d.", socksPort, httpPort)
 	}
-	apiPort, err := freePort(apiPortDefault, ports)
+	apiPort, err := freePortOr(apiPortDefault, ports, own)
 	if err != nil {
 		return nil, err
 	}
 	ports[apiPort] = true
-	probePort, err := freePort(apiPort+1, ports)
+	probePort, err := freePortOr(apiPort+1, ports, own)
 	if err != nil {
 		return nil, err
 	}
@@ -827,16 +1028,20 @@ func (b *Backend) startCore(tun bool, eff *effective, set M) (*started, error) {
 	}
 	routesOff := b.routesOff()
 	zapretOn := Truthy(Path(b.state, "zapret", "enabled"))
+	tgExes, tgVPN := tgPrograms(Obj(b.state["zapret"]), apps)
+
 	nApps := len(Arr(b.state["apps"]))
+	groupIDs := b.groupTargets()
+	extras := Obj(set["setExtras"])
 	mainOff := Truthy(set["mainOff"])
 	b.mu.Unlock()
 	// DNS для прямых сайтов: если он по UDP не отвечает из этой сети (например, Яндекс-DNS из-за границы через
 	// мобильный интернет), спрашиваем его же по DoT/DoH — см. dnsplan.go
 	localDNS, dnsMode := PS(profile, "localDns", "address"), ""
 	if t := PS(profile, "localDns", "type"); t == "" || t == "DoU" || t == "udp" {
-		var note string
-		if dnsMode, note = b.localDNSPlan(localDNS); note != "" {
-			b.Log(note)
+		var why string
+		if dnsMode, why = b.localDNSPlan(localDNS); why != "" {
+			b.Log(why)
 		}
 	}
 	// Zapret: его приложения и сайты идут мимо VPN, иначе обход блокировок не при чём
@@ -853,9 +1058,15 @@ func (b *Backend) startCore(tun bool, eff *effective, set M) (*started, error) {
 			}
 		}
 	}
-	b.mu.Lock()
-	b.zd = zd
-	b.mu.Unlock()
+	p.zd = zd
+	var tg *TelegramWS
+	if len(tgExes) > 0 && b.tg != nil {
+		if port, err := b.tg.listen(); err != nil {
+			b.Log("Telegram через WebSocket не включился: " + err.Error())
+		} else {
+			tg, p.tg = &TelegramWS{Port: port, Exes: tgExes, Nets: tgNets(), Domains: tgDomains}, &tgOpts{vpn: tgVPN}
+		}
+	}
 	tm.mark("Zapret")
 	mode := set["mode"]
 	// кнопка VPN переключает режим Clash «Routes» (всё, что не в маршрутах, — напрямую) / «Rule»
@@ -895,9 +1106,7 @@ func (b *Backend) startCore(tun bool, eff *effective, set M) (*started, error) {
 	}
 	wg.Wait()
 	tm.mark("DNS серверов")
-	b.mu.Lock()
-	b.lastResolved = resolved
-	b.mu.Unlock()
+	p.resolved = resolved
 	var running []string
 	if nApps > 0 {
 		running = runningProcesses()
@@ -911,13 +1120,13 @@ func (b *Backend) startCore(tun bool, eff *effective, set M) (*started, error) {
 		listen = "0.0.0.0"
 	}
 	in := GenInput{
-		ServiceSets: ActiveRuleSets(sets), Profile: profile, Servers: servers, SelectedServerID: Str(server["id"]),
-		RouteSwitch: switchable, RoutesOff: routesOff, MainOff: mainOff, Guard: guardInput(Obj(set["guard"])), ServiceVia: b.serviceVia(set, Str(server["id"])),
-		Apps: ExpandApps(apps, running), Resolved: resolved, RuleSetDir: b.core.RuleSetDir(), Uni: true,
+		Strict: true, Groups: groupIDs, ServiceSets: WithExtras(ActiveRuleSets(sets), extras), Profile: profile, Servers: servers, SelectedServerID: Str(server["id"]),
+		RouteSwitch: switchable, RoutesOff: routesOff, MainOff: mainOff, Guard: guardInput(Obj(set["guard"]), extras), ServiceVia: b.serviceVia(set, Str(server["id"])),
+		Telegram: tg, Apps: ExpandApps(apps, running), Resolved: resolved, RuleSetDir: b.core.RuleSetDir(), Uni: true,
 		Settings: M{
-			"accessLog": set["accessLog"], "bypassMesh": set["bypassMesh"], "remoteDirect": set["remoteDirect"] != false, "launcherDirect": set["launcherDirect"] != false, "blockQuic": set["blockQuic"] != false,
+			"accessLog": set["accessLog"], "bypassMesh": set["bypassMesh"], "remoteDirect": set["remoteDirect"] != false, "launcherDirect": set["launcherDirect"] != false, "antiCheatDirect": set["antiCheatDirect"] != false, "blockQuic": set["blockQuic"] != false,
 			"mode": mode, "ipType": ipType, "logLevel": set["logLevel"],
-			"tun":         M{"enabled": tun, "name": tunNames[b.tunSlot%len(tunNames)]},
+			"tun":         M{"enabled": tun, "name": tunNames[slot%len(tunNames)]},
 			"systemProxy": M{"enabled": true, "socksPort": socksPort, "httpPort": httpPort, "listen": listen},
 			"sniffing":    M{"enabled": true, "routeOnly": true, "quic": set["sniffQuic"]},
 			"forceDirect": M{"domains": ToL(zd[1]), "ips": ToL(zd[2])},
@@ -933,7 +1142,7 @@ func (b *Backend) startCore(tun bool, eff *effective, set M) (*started, error) {
 	setTunAddr := func() {
 		for _, ib := range objs(gen.Config["inbounds"]) {
 			if Str(ib["type"]) == "tun" {
-				a := tunAddrs[b.tunSlot%len(tunAddrs)]
+				a := tunAddrs[slot%len(tunAddrs)]
 				addr := L{a[0]}
 				if len(Arr(ib["address"])) > 1 {
 					addr = append(addr, a[1])
@@ -970,16 +1179,16 @@ func (b *Backend) startCore(tun bool, eff *effective, set M) (*started, error) {
 	case mainOff:
 		mainOffConfig(gen.Config)
 	}
-	b.mu.Lock()
-	b.mainSwitch = switchable
-	b.routeSel = nil
+	p.mainSwitch = switchable
 	if switchable {
-		b.routeSel = gen.RouteSel
+		p.routeSel = gen.RouteSel
 	}
-	b.mu.Unlock()
 	// все серверы и группы — в селекторах: смена сервера дальше идёт без переподключения
 	b.mu.Lock()
 	groups := b.groupList()
+	for i := range groups {
+		groups[i].g, groups[i].members = CopyM(groups[i].g), copyList(groups[i].members)
+	}
 	b.mu.Unlock()
 	groupID := ""
 	if eff.group != nil {
@@ -993,34 +1202,39 @@ func (b *Backend) startCore(tun bool, eff *effective, set M) (*started, error) {
 	autoNames := hot.names[hot.cur]
 	switch hot.kinds[hot.cur] {
 	case "pool":
-		b.Log(fmt.Sprintf("Авто-выбор: %d серверов в списке — работает самый быстрый, при сбое ядро само уходит на другой.", len(autoNames)))
+		note("Авто-выбор: %d серверов в списке — работает самый быстрый, при сбое ядро само уходит на другой.", len(autoNames))
 	case "group":
-		b.Log(fmt.Sprintf("Группа «%s»: %s — %s", eff.group["name"], joinNames(autoNames), map[bool]string{true: "работают вместе, при сбое нагрузка уходит на остальные.", false: "работает самый быстрый, при сбое подключение переходит на другой."}[Str(Obj(eff.group["autoGroup"])["mode"]) == "balance" && b.core.HasBalance()]))
+		note("Группа «%s»: %s — %s", eff.group["name"], joinNames(autoNames), map[bool]string{true: "работают вместе, при сбое нагрузка уходит на остальные.", false: "работает самый быстрый, при сбое подключение переходит на другой."}[Str(Obj(eff.group["autoGroup"])["mode"]) == "balance" && b.core.HasBalance()])
 	case "proto":
 		if together && b.core.HasBalance() {
-			b.Log("Автовыбор протокола: " + joinNames(autoNames) + " на одном сервере работают вместе — если один отвалится, нагрузка перейдёт на остальные.")
+			note("Автовыбор протокола: %s на одном сервере работают вместе — если один отвалится, нагрузка перейдёт на остальные.", joinNames(autoNames))
 		} else {
-			b.Log("Автовыбор протокола: " + joinNames(autoNames) + " на одном сервере — если текущий перестанет отвечать, подключение перейдёт на другой.")
+			note("Автовыбор протокола: %s на одном сервере — если текущий перестанет отвечать, подключение перейдёт на другой.", joinNames(autoNames))
 		}
 	}
-	b.mu.Lock()
-	b.autoNames = autoNames
-	b.hot = hot
-	b.mu.Unlock()
+	p.autoNames, p.hot = autoNames, hot
 	if n := pinServerIPs(gen.Config, resolved); n > 0 {
-		b.Log(fmt.Sprintf("Адреса серверов подставлены заранее (%d): ядру не нужен DNS, чтобы их найти.", n))
+		note("Адреса серверов подставлены заранее (%d): ядру не нужен DNS, чтобы их найти.", n)
 	}
-	cfgPath := filepath.Join(b.core.Dir, "config-uniconnect.json")
-	data, _ := json.MarshalIndent(gen.Config, "", "  ")
-	if err := os.WriteFile(cfgPath, data, 0o644); err != nil {
+	if p.data, err = json.MarshalIndent(gen.Config, "", "  "); err != nil {
 		return nil, err
 	}
 	tm.mark("конфиг")
-	if err := b.core.Start(cfgPath, Int(gen.Meta["apiPort"])); err != nil {
-		return nil, err
+	p.warnings, p.meta, p.secret = warnings, gen.Meta, secret
+	return p, nil
+}
+
+// ownPorts — порты, которые сейчас держит наше же ядро.
+func (b *Backend) ownPorts() map[int]bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := map[int]bool{}
+	for _, v := range []any{b.ports["socks"], b.ports["http"], b.apiInfo["apiPort"], b.apiInfo["probePort"]} {
+		if n := Int(v); n > 0 && b.live != nil {
+			out[n] = true
+		}
 	}
-	tm.mark(map[bool]string{true: "ядро и TUN", false: "ядро"}[tun])
-	return &started{tun: tun, warnings: warnings, meta: gen.Meta, secret: secret}, nil
+	return out
 }
 
 // ---------- автоподключение ----------
@@ -1235,12 +1449,7 @@ func (b *Backend) AutoConnect(o M) (string, error) {
 }
 
 func (b *Backend) AutoStart() {
-	// защита от утечек при запуске: пока VPN не подключился, выбранные программы заблокированы
-	time.AfterFunc(4*time.Second, func() {
-		if st := b.statusState(); st != "on" && st != "connecting" {
-			b.guardFirewall(true)
-		}
-	})
+	b.guardSync() // защита от утечек с первой секунды: пока VPN не подключился, выбранные программы заблокированы
 	b.mu.Lock()
 	on := Truthy(b.settings()["autoConnect"]) && len(b.servers()) > 0
 	b.mu.Unlock()
@@ -1254,12 +1463,17 @@ func (b *Backend) AutoStart() {
 	}
 	if b.keepRoutes() { // VPN выключен, но у сервисов свои маршруты — они работают сразу
 		b.mu.Lock()
-		routes := b.routeCount()
+		routes, warm, tg := b.routeCount(), Truthy(b.settings()["warmCore"]), b.tgNeedsCore()
 		b.mu.Unlock()
-		if routes > 0 {
+		switch {
+		case routes > 0:
 			b.Log("Запускаю маршруты сервисов (VPN выключен, остальное напрямую).")
-		} else {
+		case warm:
 			b.Log("Постоянный туннель: ядро запускается заранее, кнопка включит VPN мгновенно.")
+		case tg:
+			b.Log("Zapret: ядро запускается без VPN, чтобы вести Telegram через WebSocket.")
+		default:
+			b.Log("Защита от утечек: ядро запускается без VPN, чтобы закрыть выбранные наборы и сайты.")
 		}
 		if err := b.SetMain(false); err != nil {
 			b.Log("Маршруты не запустились: " + strings.SplitN(err.Error(), "\n", 2)[0])
@@ -1367,10 +1581,12 @@ func (b *Backend) probePort() int {
 	return b.httpPort
 }
 
-func (b *Backend) ExitInfo() any {
+// ExitInfo — адрес, который видят сайты через VPN. path — чем определяется маршрут (мост, WARP, участник группы):
+// при его смене прежний ответ из кэша не годится.
+func (b *Backend) ExitInfo(path string) any {
 	b.mu.Lock()
 	on := Str(b.status["state"]) == "on"
-	key := fmt.Sprintf("%v|%v", b.status["since"], b.state["selectedServerId"])
+	key := fmt.Sprintf("%v|%v|%s", b.status["since"], b.state["selectedServerId"], path)
 	cache := b.exitCache
 	srv := b.serverByID(Str(b.state["selectedServerId"]))
 	b.mu.Unlock()
@@ -1400,9 +1616,11 @@ func (b *Backend) ExitInfo() any {
 			info = M{"ip": kv["ip"], "country": kv["loc"], "server": s}
 		}
 	}
-	b.mu.Lock()
-	b.exitCache = M{"key": key, "at": time.Now().UnixMilli(), "info": info}
-	b.mu.Unlock()
+	if info != nil { // неудачу не запоминаем: «повторить» должно спрашивать заново
+		b.mu.Lock()
+		b.exitCache = M{"key": key, "at": time.Now().UnixMilli(), "info": info}
+		b.mu.Unlock()
+	}
 	return info
 }
 
@@ -1436,6 +1654,20 @@ func (b *Backend) statsInfo() M {
 	return M{"apiPort": b.apiInfo["apiPort"], "secret": b.apiInfo["secret"], "names": names, "auto": len(b.autoNames) > 0, "autoTag": b.hot.nowTag()}
 }
 
+// coreConns — открытые соединения ядра; пусто, если VPN выключен.
+func (b *Backend) coreConns() []M {
+	info := b.statsInfo()
+	if info == nil {
+		return nil
+	}
+	j, err := clashGet(Int(info["apiPort"]), Str(info["secret"]), "/connections")
+	if err != nil {
+		return nil
+	}
+	_, _, _, list := parseClash(j)
+	return list
+}
+
 func (b *Backend) PanelWatch() any     { b.stats.Watch(); return b.stats.Last() }
 func (b *Backend) PanelConnections() M { b.stats.Watch(); return b.stats.Connections() }
 
@@ -1464,7 +1696,16 @@ func (b *Backend) updateGeo(quiet bool) (M, error) {
 	}
 	b.mu.Lock()
 	b.state["geoUpdatedAt"] = time.Now().UnixMilli()
+	voice := !quiet && b.voiceUsed() && Str(b.status["state"]) == "on"
 	b.mu.Unlock()
+	if voice { // «Обновить сейчас»: вместе с базами и адреса голоса ChatGPT; по расписанию у них свой срок
+		total++
+		if err := b.refreshVoice(); err != nil {
+			b.Log("Адреса голосового режима ChatGPT не обновились (" + err.Error() + "), работает прежний список.")
+		} else {
+			ok++
+		}
+	}
 	b.saveAndPush()
 	b.Log(fmt.Sprintf("Наборы правил обновлены: %d из %d. Новые базы применятся при следующем подключении.", ok, total))
 	return b.core.Status(), nil
@@ -1478,6 +1719,7 @@ func (b *Backend) geoTick() {
 	}
 	last := int64(Int(b.state["geoUpdatedAt"]))
 	b.mu.Unlock()
+	b.voiceTick(days)
 	if days == 0 || b.geoBusy || time.Since(time.UnixMilli(last)) < time.Duration(days)*24*time.Hour {
 		return
 	}

@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	. "github.com/parewes/UniConnect/desktop/logic"
 )
 
 const isWindows = false
@@ -20,6 +22,12 @@ func hideWindow(*exec.Cmd) {}
 var bypass = []string{"localhost", "127.0.0.0/8", "::1", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "*.local"}
 
 func run(name string, args ...string) error { return exec.Command(name, args...).Run() }
+
+// Прежние настройки прокси умеем читать только в Windows (см. proxy.go): здесь он просто включается и выключается.
+const bypassWin = ""
+
+func readSystemProxy() (M, error) { return nil, nil }
+func writeSystemProxy(M) error    { return nil }
 
 // Linux: GNOME (gsettings) и KDE (kwriteconfig); macOS: networksetup по всем сетевым службам.
 func setSystemProxy(host string, http, socks int) (string, error) {
@@ -148,6 +156,9 @@ func setBootStart(on bool, _, _, _ string) error {
 	}
 	return nil
 }
+
+func processPaths(...string) map[int]string { return nil }
+func nativeArch() string                    { return runtime.GOARCH }
 
 func runningProcesses() []string {
 	out, err := exec.Command("ps", "-eo", "comm=").Output()

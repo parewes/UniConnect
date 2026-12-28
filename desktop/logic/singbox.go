@@ -39,6 +39,10 @@ func cidr(e string) string {
 }
 func safeName(t string) string { return re(`[<>:"/\\|?*]`).ReplaceAllString(t, "_") }
 
+// VoiceSetFile — «geoip:openai-voice»: адреса голосового режима ChatGPT. Этот набор программа составляет сама из списка
+// OpenAI, поэтому он в текстовом виде, а не .srs.
+const VoiceSetFile = "geoip-openai-voice.json"
+
 // RulesetURLs — откуда качать наборы правил (.srs).
 func RulesetURLs(kind, name string) []string {
 	return []string{
@@ -406,7 +410,11 @@ func GenerateSingboxConfig(in GenInput) (*GenResult, error) {
 				return tag
 			}
 		}
-		ruleSets = append(ruleSets, rset{tag, kind, name, safeName(tag) + ".srs"})
+		file := safeName(tag) + ".srs"
+		if tag+".json" == VoiceSetFile {
+			file = VoiceSetFile
+		}
+		ruleSets = append(ruleSets, rset{tag, kind, name, file})
 		return tag
 	}
 	classify := func(ents []string) classified {
@@ -428,8 +436,14 @@ func GenerateSingboxConfig(in GenInput) (*GenResult, error) {
 					c.ipSets = append(c.ipSets, t)
 				}
 			} else if m := re(`(?i)^domain:(.+)$`).FindStringSubmatch(e); m != nil {
+				if h := HostName(m[1]); in.Strict && h != "" {
+					m[1] = h
+				}
 				suffix = append(suffix, m[1])
 			} else if m := re(`(?i)^full:(.+)$`).FindStringSubmatch(e); m != nil {
+				if h := HostName(m[1]); in.Strict && h != "" {
+					m[1] = h
+				}
 				domain = append(domain, m[1])
 			} else if m := re(`(?i)^regexp:(.+)$`).FindStringSubmatch(e); m != nil {
 				regex = append(regex, m[1])
@@ -437,6 +451,8 @@ func GenerateSingboxConfig(in GenInput) (*GenResult, error) {
 				keyword = append(keyword, m[1])
 			} else if IsIPEntry(e) {
 				c.ip = append(c.ip, cidr(e))
+			} else if h := HostName(strings.TrimPrefix(e, "*.")); in.Strict && strings.Contains(h, ".") {
+				suffix = append(suffix, h) // просто «example.com» — домен с поддоменами, а не подстрока (notexample.com сюда не входит)
 			} else {
 				keyword = append(keyword, e)
 			}
@@ -492,6 +508,38 @@ func GenerateSingboxConfig(in GenInput) (*GenResult, error) {
 		follow = Tags["direct"]
 	}
 	via := Tags["proxy"] // куда идут маршруты «через VPN»: за основным или в свой канал svc
+	// своя группа «Авто» как цель маршрута: сама группа добавляется позже (selectionConfig), когда в конфиге есть хотя бы
+	// два её участника; если остался один, маршрут ведёт прямо на него
+	groupTag := func(g M) string {
+		var alive []string
+		for _, id := range StrList(g["members"]) {
+			if t := Str(serverTags[id]); t != "" {
+				alive = append(alive, t)
+			}
+		}
+		switch len(alive) {
+		case 0:
+			return ""
+		case 1:
+			return alive[0]
+		}
+		return "grp-" + Str(g["id"])
+	}
+	hotTags := func() []string { // всё, на что маршрут можно переключить без перезапуска ядра
+		if !in.Strict {
+			return nil
+		}
+		var out []string
+		for _, id := range sortedKeys(serverTags) {
+			out = append(out, Str(serverTags[id]))
+		}
+		for _, g := range in.Groups {
+			if t := groupTag(g); strings.HasPrefix(t, "grp-") {
+				out = append(out, t)
+			}
+		}
+		return out
+	}
 	routeTag := func(key, target string) string {
 		if !in.RouteSwitch || target == Tags["direct"] {
 			return target
@@ -502,7 +550,7 @@ func GenerateSingboxConfig(in GenInput) (*GenResult, error) {
 			if slices.Contains(in.RoutesOff, key) {
 				def = follow
 			}
-			outbounds = append(outbounds, M{"type": "selector", "tag": tag, "outbounds": ToL(uniq([]string{target, via, Tags["proxy"], Tags["direct"]})), "default": def})
+			outbounds = append(outbounds, M{"type": "selector", "tag": tag, "outbounds": ToL(uniq(append([]string{target, via, Tags["proxy"], Tags["direct"]}, hotTags()...))), "default": def})
 			routeSel[key] = M{"tag": tag, "target": target}
 		}
 		return tag
@@ -573,9 +621,67 @@ func GenerateSingboxConfig(in GenInput) (*GenResult, error) {
 	}
 	outbounds = append(outbounds, M{"type": "direct", "tag": Tags["direct"]})
 
+	// serverTag — выход выбранного сервера или группы. Сервера сейчас нет — маршрут не выбрасывается и не уходит напрямую:
+	// временно идёт общим путём через VPN, о чём сказано в предупреждении.
+	serverTag := func(id, what string) string {
+		for _, g := range in.Groups {
+			if Str(g["id"]) != id {
+				continue
+			}
+			if t := groupTag(g); t != "" {
+				return t
+			}
+			warnings = append(warnings, fmt.Sprintf("%s: в группе «%s» не осталось серверов, пока используется общий VPN.", what, Str(g["name"])))
+			return via
+		}
+		srv := byID[id]
+		if srv == nil {
+			warnings = append(warnings, fmt.Sprintf("%s: выбранного сервера сейчас нет в списке, пока используется общий VPN. Выбор сохранён.", what))
+			return via
+		}
+		if t := Str(serverTags[id]); t != "" {
+			return t
+		}
+		if id == Str(selected["id"]) {
+			return Tags["proxy"]
+		}
+		tag := "srv-" + id
+		if !tagExists(tag) {
+			if err := addChain(srv, tag); err != nil {
+				warnings = append(warnings, fmt.Sprintf("%s: сервер «%s» не запускается (%s), пока используется общий VPN.", what, Str(srv["name"]), err.Error()))
+				return via
+			}
+		}
+		return tag
+	}
+	// action — действие правила: блок, напрямую, через VPN, свой сервер или группа
+	action := func(target, what string) M {
+		switch target {
+		case "block":
+			return M{"action": "reject"}
+		case "direct":
+			return M{"outbound": Tags["direct"]}
+		case "proxy", "vpn":
+			return M{"outbound": via}
+		}
+		return M{"outbound": serverTag(target, what)}
+	}
+
 	var bindingRules L
+	type bound struct {
+		c  classified
+		to M
+	}
+	var bounds []bound // явные домены и адреса (Strict)
 	for _, b := range Arr(profile["serverBindings"]) {
 		bm := Obj(b)
+		if in.Strict {
+			list := entries(bm["match"])
+			if len(list) > 0 {
+				bounds = append(bounds, bound{classify(list), action(Str(bm["server"]), "Правило для "+list[0])})
+			}
+			continue
+		}
 		srv := byID[Str(bm["server"])]
 		if srv == nil {
 			warnings = append(warnings, fmt.Sprintf("Привязка: сервер %s не найден, правило пропущено.", Str(bm["server"])))
@@ -604,9 +710,18 @@ func GenerateSingboxConfig(in GenInput) (*GenResult, error) {
 			exclIP = append(exclIP, cidr(e))
 		}
 	}
+	var acExes, acDomains, acNets []string // игры с античитом
+	if s.AntiCheatDirect {
+		acExes, acDomains, acNets = antiCheatDirect(in)
+	}
 	inbounds := L{}
 	if Truthy(s.Tun["enabled"]) {
 		exclude := append(append([]string{}, exclIP...), s.Exclude...)
+		for _, n := range acNets {
+			if !v4only || !strings.Contains(n, ":") {
+				exclude = append(exclude, n)
+			}
+		}
 		addr := L{"198.18.0.1/30", "fdfe:dcba:9876::1/126"}
 		if v4only {
 			addr = L{"198.18.0.1/30"}
@@ -635,6 +750,14 @@ func GenerateSingboxConfig(in GenInput) (*GenResult, error) {
 		sniffer = append(sniffer, "quic")
 	}
 	rules := L{M{"action": "sniff", "sniffer": sniffer}, M{"protocol": "dns", "action": "hijack-dns"}, M{"ip_is_private": true, "outbound": Tags["direct"]}}
+	if tg := in.Telegram; tg != nil && in.Strict {
+		// раньше общего разбора: он ждёт до 0,3 с, пока не поймёт, что внутри не HTTP и не DNS, а Telegram спешит. Своё TLS
+		// (сайт, обновления программы) идёт дальше по обычным правилам
+		who := Merge(procRegex(tg.Exes), M{"network": "tcp", "ip_cidr": ToL(tg.Nets)})
+		rules = append(L{Merge(who, M{"action": "sniff", "sniffer": L{"tls"}}),
+			M{"type": "logical", "mode": "and", "rules": L{who, M{"protocol": "tls", "invert": true}}, "outbound": Tags["tgws"]}}, rules...)
+		outbounds = append(outbounds, M{"type": "socks", "tag": Tags["tgws"], "server": "127.0.0.1", "server_port": tg.Port, "version": "5", "network": "tcp"})
+	}
 	if s.Probe != nil {
 		rules = append(L{M{"inbound": L{"in-probe"}, "outbound": Tags["proxy"]}}, rules...)
 	}
@@ -644,6 +767,15 @@ func GenerateSingboxConfig(in GenInput) (*GenResult, error) {
 
 	tagOfApp := func(a M) string {
 		mode := Str(a["mode"])
+		if in.Strict {
+			if sid := Str(a["serverId"]); sid != "" {
+				return serverTag(sid, OrS(Str(a["of"]), Str(a["exe"])))
+			}
+			if mode == "vpn" {
+				return via
+			}
+			return Tags["proxy"]
+		}
 		if !Truthy(a["serverId"]) || (mode != "vpn" && mode != "proxy") {
 			if mode == "vpn" {
 				return via
@@ -695,6 +827,7 @@ func GenerateSingboxConfig(in GenInput) (*GenResult, error) {
 			put(&byProxy, tagOfApp(a), Str(a["exe"]))
 		}
 	}
+
 	if len(byDirect) > 0 {
 		rules = append(rules, Merge(procRegex(byDirect), M{"outbound": Tags["direct"]}))
 	}
@@ -710,7 +843,42 @@ func GenerateSingboxConfig(in GenInput) (*GenResult, error) {
 		rules = append(rules, Merge(M{"inbound": L{Tags["tun"]}}, procRegex(proxyAll), M{"outbound": Tags["direct"]}))
 	}
 
-	setTarget := func(t string) M {
+	var forcedE []string
+	for _, d := range entries(s.ForceDirect["domains"]) {
+		if re(`(?i)^(domain|full|regexp|keyword|geosite):`).MatchString(d) {
+			forcedE = append(forcedE, d)
+		} else {
+			forcedE = append(forcedE, "domain:"+d)
+		}
+	}
+	for _, ip := range entries(s.ForceDirect["ips"]) {
+		if IsIPEntry(ip) {
+			forcedE = append(forcedE, ip)
+		}
+	}
+	if in.Telegram != nil {
+		for _, d := range in.Telegram.Domains {
+			forcedE = append(forcedE, "domain:"+d)
+		}
+	}
+	toDirect := M{"outbound": Tags["direct"]}
+	var zapretCls classified
+	var lateIPRules L // правила по адресам для соединений, у которых известен только домен (вход SOCKS/HTTP): после resolve
+	if in.Strict {
+		for _, x := range bounds {
+			rules = append(append(rules, domainRules(x.c, x.to)...), ipRules(x.c, x.to)...)
+			lateIPRules = append(lateIPRules, ipRules(x.c, x.to)...)
+		}
+		// сервисы Zapret идут напрямую целиком (программа, домены, адреса): набор того же сервиса их не перехватывает
+		zapretCls = classify(forcedE)
+		rules = append(append(rules, domainRules(zapretCls, toDirect)...), ipRules(zapretCls, toDirect)...)
+		forcedE = nil
+	}
+
+	setTarget := func(t, name string) M {
+		if in.Strict {
+			return action(t, "Набор «"+name+"»")
+		}
 		switch t {
 		case "block":
 			return M{"action": "reject"}
@@ -738,10 +906,19 @@ func GenerateSingboxConfig(in GenInput) (*GenResult, error) {
 		}
 		return M{"outbound": tag}
 	}
+	if len(acExes) > 0 { // раньше наборов: у них бывают общие адреса (Cloudflare), и соединение античита ушло бы чужим маршрутом
+		rules = append(rules, Merge(procRegex(acExes), toDirect))
+	}
 	var setIPRules L
 	var directSetCls, blockSetCls []classified
+	type setDNS struct {
+		c    classified
+		tag  string
+		exes []string
+	}
+	var setsDNS []setDNS
 	for _, set := range in.ServiceSets {
-		to := setTarget(Str(set["target"]))
+		to := setTarget(Str(set["target"]), Str(set["name"]))
 		if to != nil && to["outbound"] != nil && Str(set["target"]) != "direct" {
 			to = M{"outbound": routeTag("set:"+Str(set["id"]), Str(to["outbound"]))}
 		}
@@ -755,6 +932,8 @@ func GenerateSingboxConfig(in GenInput) (*GenResult, error) {
 		}
 		if Str(set["target"]) == "block" {
 			blockSetCls = append(blockSetCls, c)
+		} else {
+			setsDNS = append(setsDNS, setDNS{c, Str(to["outbound"]), StrList(set["apps"])})
 		}
 		// набор — это и сайты (geosite/домены), и программа на ПК: её трафик целиком, даже без домена (голос, игры по UDP)
 		if exes := StrList(set["apps"]); len(exes) > 0 {
@@ -763,27 +942,16 @@ func GenerateSingboxConfig(in GenInput) (*GenResult, error) {
 		rules = append(rules, domainRules(c, to)...)
 		setIPRules = append(setIPRules, ipRules(c, to)...)
 	}
+	setIPRules = append(lateIPRules, setIPRules...)
 	if len(setIPRules) > 0 {
 		rules = append(rules, M{"action": "resolve", "strategy": ipStrategy})
 		rules = append(rules, setIPRules...)
-	}
-	var forcedE []string
-	for _, d := range entries(s.ForceDirect["domains"]) {
-		if re(`(?i)^(domain|full|regexp|keyword|geosite):`).MatchString(d) {
-			forcedE = append(forcedE, d)
-		} else {
-			forcedE = append(forcedE, "domain:"+d)
-		}
-	}
-	for _, ip := range entries(s.ForceDirect["ips"]) {
-		if IsIPEntry(ip) {
-			forcedE = append(forcedE, ip)
-		}
 	}
 	if s.LauncherDirect { // Epic Games, Steam и другие лаунчеры: загрузки идут напрямую, на скорости провайдера
 		rules = append(rules, Merge(procRegex(LauncherExes), M{"outbound": Tags["direct"]}))
 		forcedE = append(forcedE, LauncherDomains...)
 	}
+	forcedE = append(forcedE, acDomains...)
 	forced := classify(forcedE)
 	rules = append(rules, domainRules(forced, M{"outbound": Tags["direct"]})...)
 	rules = append(rules, ipRules(forced, M{"outbound": Tags["direct"]})...)
@@ -808,6 +976,18 @@ func GenerateSingboxConfig(in GenInput) (*GenResult, error) {
 	isIPBinding := func(r M) bool {
 		rs := StrList(r["rule_set"])
 		return Truthy(r["ip_cidr"]) || Truthy(r["ip_is_private"]) || (len(rs) > 0 && strings.HasPrefix(rs[0], "geoip-"))
+	}
+	if in.Strict && s.Mode != "rules" && s.BlockQuic && !Truthy(s.Sniffing["quic"]) && (len(in.ServiceSets) > 0 || len(bounds) > 0) {
+		// и в режиме «всё через VPN»: иначе сайты наборов по QUIC уходили бы не своим маршрутом
+		rules = append(rules, M{"network": "udp", "port": L{443}, "action": "reject"})
+	}
+	if in.Strict {
+		// кнопка VPN выключена: правила профиля «через VPN» не действуют, через VPN идут только маршруты наборов и программ
+		if in.RouteSwitch {
+			groups["proxy"]["clash_mode"] = "Rule"
+		} else if in.MainOff {
+			groups["proxy"] = M{"outbound": Tags["direct"]}
+		}
 	}
 	if s.Mode == "rules" {
 		// QUIC (UDP 443) без снифинга не показывает домен: YouTube, Google и сайты из списков уходили по IP, мимо правил —
@@ -893,8 +1073,56 @@ func GenerateSingboxConfig(in GenInput) (*GenResult, error) {
 			dnsRules = append(dnsRules, M{"domain": ToL(keep), "server": "dns-local"})
 		}
 	}
+	dnsOwn := len(dnsRules)         // имена из dnsHosts и адреса самих серверов: их спрашивают у местного DNS всегда
+	offTags := map[string]bool{}    // маршруты, выключенные ползунком: при выключенном VPN они идут напрямую
+	offServers := map[string]bool{} // DNS этих маршрутов
+	for _, key := range in.RoutesOff {
+		if t := PS(routeSel, key, "tag"); t != "" {
+			offTags[t] = true
+		}
+	}
 	// блокировка и в DNS: реклама и трекеры не получают адреса вовсе (NXDOMAIN), как в AdGuard/pi-hole
 	dnsBlock := M{"action": "predefined", "rcode": "NXDOMAIN"}
+	if in.Strict {
+		// у каждого маршрута через VPN свой DNS, который ходит тем же путём: имя не узнаёт чужой сервер, а ответ (узел CDN)
+		// подходит стране этого маршрута
+		dnsVia := map[string]string{Tags["direct"]: "dns-local", Tags["proxy"]: "dns-remote"}
+		dnsTo := func(tag string) M {
+			if dnsVia[tag] == "" {
+				name := fmt.Sprintf("dns-via-%d", len(dnsVia)-1)
+				dnsServers = append(dnsServers, dnsServer(objOr(profile["remoteDns"]), name, tag, &warnings))
+				dnsVia[tag] = name
+				offServers[name] = offTags[tag]
+			}
+			return M{"server": dnsVia[tag]}
+		}
+		for _, x := range bounds {
+			if x.to["outbound"] == nil {
+				dnsRules = append(dnsRules, domainRules(x.c, dnsBlock)...)
+			} else {
+				dnsRules = append(dnsRules, domainRules(x.c, dnsTo(Str(x.to["outbound"])))...)
+			}
+		}
+		for _, c := range blockSetCls { // фильтр рекламы действует и для программ со своим маршрутом
+			dnsRules = append(dnsRules, domainRules(c, dnsBlock)...)
+		}
+		// программы, которые спрашивают DNS сами; остальные ходят через службу Windows, для них работают правила по доменам
+		if len(byDirect) > 0 {
+			dnsRules = append(dnsRules, Merge(procRegex(byDirect), M{"server": "dns-local"}))
+		}
+		for _, g := range byVPN {
+			dnsRules = append(dnsRules, Merge(procRegex(g.exes), dnsTo(g.tag)))
+		}
+		dnsRules = append(dnsRules, domainRules(zapretCls, M{"server": "dns-local"})...)
+		for _, x := range setsDNS {
+			if len(x.exes) > 0 { // программа набора спрашивает DNS сама: имя, которого нет в списках, тоже идёт её путём
+				dnsRules = append(dnsRules, Merge(procRegex(x.exes), dnsTo(x.tag)))
+			}
+			dnsRules = append(dnsRules, domainRules(x.c, dnsTo(x.tag))...)
+		}
+		blockSetCls, directSetCls = nil, nil // уже учтены
+		dnsRules = append(dnsRules, domainRules(forced, M{"server": "dns-local"})...)
+	}
 	if s.Mode == "rules" {
 		dnsRules = append(dnsRules, domainRules(cls["block"], dnsBlock)...)
 	}
@@ -910,49 +1138,90 @@ func GenerateSingboxConfig(in GenInput) (*GenResult, error) {
 	}
 	// «Напрямую» принудительно (лаунчеры, удалённый доступ): DNS местный, иначе CDN отдаёт узел рядом с сервером VPN,
 	// а не с вами, и загрузка идёт напрямую, но с далёкого узла — медленно
-	dnsRules = append(dnsRules, domainRules(forced, M{"server": "dns-local"})...)
+	if !in.Strict {
+		dnsRules = append(dnsRules, domainRules(forced, M{"server": "dns-local"})...)
+	}
 	if s.LauncherDirect {
 		dnsRules = append(dnsRules, Merge(procRegex(LauncherExes), M{"server": "dns-local"}))
+	}
+	if len(acExes) > 0 {
+		dnsRules = append(dnsRules, Merge(procRegex(acExes), M{"server": "dns-local"}))
 	}
 	if Truthy(profile["fakeDns"]) {
 		warnings = append(warnings, "FakeDNS в sing-box пока не поддерживается, он отключён. Для FakeDNS выберите ядро Xray.")
 	}
 
+	// защита от утечек: выбранные программы, наборы и сайты не идут напрямую. Раньше списка rule_set: у защиты могут быть
+	// свои geosite/geoip, и без описания в конфиге ядро не запустится
+	guardApps := false
+	if g := in.Guard; g != nil && (in.Strict || in.MainOff || in.RouteSwitch) {
+		gc := classify(StrList(g["entries"]))
+		apps := StrList(g["apps"])
+		guardApps = len(apps) > 0
+		reject, refuse := M{"action": "reject"}, M{"action": "predefined", "rcode": "REFUSED"}
+		if in.Strict {
+			who := domainRules(gc, M{})
+			if guardApps {
+				who = append(L{procRegex(apps)}, who...)
+			}
+			local := func(r M) bool { // домашняя сеть и виртуальные сети — не интернет
+				c := StrList(r["ip_cidr"])
+				return Truthy(r["ip_is_private"]) || len(c) > 0 && (slices.Equal(c, exclIP) || slices.Equal(c, MeshDirectIPs))
+			}
+			leak := func(r M) int {
+				switch out := Str(r["outbound"]); {
+				case out == Tags["tgws"], out == Tags["direct"] && !local(r):
+					return leakFull
+				case offTags[out]:
+					return leakOff
+				}
+				return leakNo
+			}
+			dnsLeak := func(r M) int {
+				switch srv := Str(r["server"]); {
+				case srv == "dns-local":
+					return leakFull
+				case offServers[srv]:
+					return leakOff
+				}
+				return leakNo
+			}
+			dnsRules = append(slices.Clone(dnsRules[:dnsOwn]), guardRules(dnsRules[dnsOwn:], who, guardActs(in.RouteSwitch, in.MainOff, M{"server": "dns-remote"}, refuse), dnsLeak)...)
+			rules = guardRules(rules, append(slices.Clone(who), ipRules(gc, M{})...), guardActs(in.RouteSwitch, in.MainOff, M{"outbound": Tags["proxy"]}, reject), leak)
+		} else {
+			if in.RouteSwitch {
+				reject["clash_mode"], refuse["clash_mode"] = "Routes", "Routes"
+			}
+			if guardApps {
+				rules = append(rules, Merge(procRegex(apps), reject))
+			}
+			rules = append(append(rules, domainRules(gc, reject)...), ipRules(gc, reject)...)
+			dnsRules = append(dnsRules, domainRules(gc, refuse)...)
+		}
+	}
+
 	var ruleSetDefs L
 	var rsOut []M
 	for _, r := range ruleSets {
-		ruleSetDefs = append(ruleSetDefs, M{"tag": r.tag, "type": "local", "format": "binary", "path": filepath.Join(in.RuleSetDir, r.file)})
+		format := "binary"
+		if r.file == VoiceSetFile {
+			format = "source"
+		}
+		ruleSetDefs = append(ruleSetDefs, M{"tag": r.tag, "type": "local", "format": format, "path": filepath.Join(in.RuleSetDir, r.file)})
 		rsOut = append(rsOut, M{"tag": r.tag, "kind": r.kind, "name": r.name, "file": r.file})
 	}
 	level := sbLevels[s.LogLevel]
 	if level == "" {
 		level = "warn"
 	}
-	// защита от утечек: выбранные программы, наборы и сайты при выключенном VPN блокируются, а не идут напрямую
-	guardApps := false
-	if g := in.Guard; g != nil && (in.MainOff || in.RouteSwitch) {
-		to, dnsTo := M{"action": "reject"}, M{"action": "predefined", "rcode": "REFUSED"}
-		if in.RouteSwitch {
-			to["clash_mode"], dnsTo["clash_mode"] = "Routes", "Routes"
-		}
-		gc := classify(StrList(g["entries"]))
-		var guard L
-		if apps := StrList(g["apps"]); len(apps) > 0 {
-			guardApps = true
-			guard = append(guard, Merge(procRegex(apps), to))
-		}
-		guard = append(append(guard, domainRules(gc, to)...), ipRules(gc, to)...)
-		// в конце, после маршрутов: сервис со своим маршрутом идёт по нему, остальное из списка — не напрямую
-		rules = append(rules, guard...)
-		dnsRules = append(dnsRules, domainRules(gc, dnsTo)...)
-	}
+
 	route := M{"rules": rules, "final": finalTag, "auto_detect_interface": true, "default_domain_resolver": "dns-local"}
 	if len(ruleSetDefs) > 0 {
 		route["rule_set"] = ruleSetDefs
 	}
 	// find_process нужен и для правил по процессам (в том числе для защиты от утечек):
 	// без него sing-box не может сопоставить программу и правило молча не работает.
-	if s.API != nil || guardApps || s.LauncherDirect {
+	if s.API != nil || guardApps || s.LauncherDirect || len(acExes) > 0 || in.Telegram != nil {
 		route["find_process"] = true
 	}
 	ob := make(L, len(outbounds))
