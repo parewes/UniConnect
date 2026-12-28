@@ -319,6 +319,9 @@ func (b *Backend) Init() {
 	set["autostart"] = isAutostart()
 	set["bootStart"] = isBootStart()
 	b.dropProxy() // прошлый запуск завершился аварийно и оставил наш прокси: возвращаем то, что было до него
+	if Truthy(set["systemProxy"]) {
+		go b.startGuard() // заранее, чтобы не задерживать первое подключение
+	}
 	if st["killSaved"] != nil {
 		_ = b.kill.Release(true)
 		b.Log("Аварийное отключение: снята блокировка, оставшаяся после прошлого запуска.")

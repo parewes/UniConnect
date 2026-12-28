@@ -103,6 +103,7 @@ func (b *Backend) takeProxy(httpPort, socksPort int) (string, error) {
 	owned, prev, ours := b.proxyState()
 	next, keep := planTake(cur, prev, ours, owned, server, bypassWin)
 	b.setProxyOwned(true, keep, M{"server": server}) // сначала на диск: если упадём посередине, будет что вернуть
+	b.startGuard()                                   // и сторож раньше прокси: программу могут убить сразу после записи
 	if err := winProxy.write(next); err != nil {
 		return "", err
 	}
@@ -111,9 +112,6 @@ func (b *Backend) takeProxy(httpPort, socksPort int) (string, error) {
 		auto := Truthy(b.settings()["autostart"])
 		b.mu.Unlock()
 		winProxy.arm(!auto && !Truthy(keep["enable"])) // с автозапуском прокси вернёт сама программа, а чужой прокси выключать нельзя
-	}
-	if StartProxyGuard != nil {
-		b.proxyGuard.Do(func() { go StartProxyGuard(b.DataDir) })
 	}
 	if Str(cur["pac"]) != "" {
 		return "В Windows включён сценарий автонастройки прокси: программы могут идти по нему, а не через UniConnect. Сценарий не изменён; если сайты идут мимо VPN, включите TUN или отключите сценарий в параметрах прокси Windows.", nil

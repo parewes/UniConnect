@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"os"
@@ -26,23 +27,26 @@ const (
 )
 
 func launchGuard(data string) {
-	if err := spawnGuard(guardStart, strconv.Itoa(os.Getpid()), data); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c, err := guardCommand(ctx, guardStart, strconv.Itoa(os.Getpid()), data)
+	if err == nil {
+		err = c.Run() // посредник завершился — сторож запущен и от программы уже не зависит
+	}
+	if err != nil {
 		logLine("Сторож прокси не запустился: " + err.Error())
 	}
 }
 
-func spawnGuard(args ...string) error {
+func guardCommand(ctx context.Context, args ...string) (*exec.Cmd, error) {
 	exe, err := os.Executable()
 	if err != nil {
-		return err
+		return nil, err
 	}
-	c := exec.Command(exe, args...)
+	c := exec.CommandContext(ctx, exe, args...)
 	c.Dir = os.TempDir() // не держать папку программы
 	c.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
-	if err := c.Start(); err != nil {
-		return err
-	}
-	return c.Process.Release()
+	return c, nil
 }
 
 // runGuard — true: это запуск посредника или сторожа, а не программы.
@@ -51,7 +55,13 @@ func runGuard(args []string) bool {
 		return false
 	}
 	if args[0] == guardStart {
-		_ = spawnGuard(guardFlag, args[1], args[2])
+		c, err := guardCommand(context.Background(), guardFlag, args[1], args[2])
+		if err == nil {
+			err = c.Start()
+		}
+		if err != nil {
+			os.Exit(1)
+		}
 		return true
 	}
 	debug.SetMemoryLimit(24 << 20)

@@ -78,9 +78,16 @@ func TestWinwsAcceptsExclusions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		cmd := exec.Command(p.exe, append([]string{"--dry-run"}, p.args...)...)
-		cmd.Dir = p.cwd
-		if out, err := cmd.CombinedOutput(); err != nil {
+		run := func() ([]byte, error) {
+			cmd := exec.Command(p.exe, append([]string{"--dry-run"}, p.args...)...)
+			cmd.Dir = p.cwd
+			return cmd.CombinedOutput()
+		}
+		out, err := run()
+		if err != nil && strings.Contains(err.Error(), "0xc0000142") { // cygwin1.dll изредка не загружается с первого раза
+			out, err = run()
+		}
+		if err != nil {
 			t.Errorf("%v: %v: %.600s", s["id"], err, out)
 		} else if first := Str(s["id"]) == "general"; first {
 			t.Logf("%.1500s", out)
