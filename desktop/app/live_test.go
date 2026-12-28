@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/netip"
 	"os/exec"
 	"slices"
 	"strings"
@@ -193,9 +194,13 @@ func TestGap(t *testing.T) {
 	if !isWindows {
 		t.Skip("только Windows")
 	}
-	defer func(o func([]string) (func(), error), a func() bool) { openHold, guardAdmin = o, a }(openHold, guardAdmin)
+	defer func(o func([]string, []netip.Prefix) (func(), error), a func() bool) { openHold, guardAdmin = o, a }(openHold, guardAdmin)
 	var opened, closed atomic.Int32
-	openHold = func(allow []string) (func(), error) {
+	riot := []netip.Prefix{netip.MustParsePrefix("104.160.128.0/19")}
+	openHold = func(allow []string, past []netip.Prefix) (func(), error) {
+		if !slices.Equal(past, riot) {
+			t.Errorf("сети мимо VPN: %v", past)
+		}
 		if len(allow) != 2 || !strings.Contains(allow[0], "uniconnect-core") {
 			t.Errorf("кому можно выходить: %v", allow)
 		}
@@ -204,6 +209,10 @@ func TestGap(t *testing.T) {
 	}
 	guardAdmin = func() bool { return true }
 	b := testBackend(t, nil)
+	running := func() { // работает ядро, у которого сети Riot идут мимо адаптера
+		b.live = &prepared{tun: true, past: pastTunnel(M{"inbounds": L{M{"type": "http"}, M{"type": "tun", "route_exclude_address": L{"104.160.130.1/19", "мусор"}}}})}
+	}
+	running()
 	state := func(name string, o, c int32) {
 		t.Helper()
 		if opened.Load() != o || closed.Load() != c {
@@ -234,11 +243,13 @@ func TestGap(t *testing.T) {
 	b.setStatus("on", nil)
 	state("повторно ничего не снимаем", 1, 1)
 
+	running()
 	b.holdGap()
 	b.Disconnect()
 	state("пользователь отключил VPN", 2, 2)
 
 	// «Проверка обхода» выключает VPN сама: до её конца прямой выход закрыт
+	running()
 	b.setStatus("on", M{"tun": true})
 	b.core.RootDir = t.TempDir() // ядра нет: подключиться обратно не выйдет
 	resume := b.pauseVPN()
@@ -247,6 +258,7 @@ func TestGap(t *testing.T) {
 	state("проверка закончена", 3, 3)
 
 	// ядро упало: закрываем сразу, открываем, когда стало ясно, что VPN не поднять
+	running()
 	b.setStatus("on", M{"tun": true})
 	b.onCoreExit(1, nil)
 	if opened.Load() != 4 {

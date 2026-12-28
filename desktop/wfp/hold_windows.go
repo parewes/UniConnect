@@ -4,7 +4,9 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"net/netip"
 	"runtime"
+	"strings"
 	"sync"
 	"unsafe"
 
@@ -17,8 +19,8 @@ type Hold struct {
 	session uintptr
 }
 
-// Open закрывает прямой выход всем, кроме программ allow (полные пути). Нужны права администратора.
-func Open(allow []string) (*Hold, error) {
+// Open закрывает прямой выход всем, кроме программ allow (полные пути); в сети past можно всем. Нужны права администратора.
+func Open(allow []string, past []netip.Prefix) (*Hold, error) {
 	if len(allow) == 0 {
 		return nil, errors.New("no programs to allow")
 	}
@@ -31,7 +33,7 @@ func Open(allow []string) (*Hold, error) {
 	if err := fwpmEngineOpen0(nil, cRPC_C_AUTHN_WINNT, nil, &opts, unsafe.Pointer(&h.session)); err != nil {
 		return nil, fmt.Errorf("FwpmEngineOpen0: %w", err)
 	}
-	if err := h.install(rulesFor(allow)); err != nil {
+	if err := h.install(rulesFor(allow, past)); err != nil {
 		h.Close()
 		return nil, err
 	}
@@ -123,6 +125,30 @@ func (h *Hold) add(layer windows.GUID, r rule, v6 bool) error {
 	return nil
 }
 
+// imagePath — путь к программе, под которым её знает Windows: без коротких имён (RUNNER~1), ссылок и подставленных папок.
+// С другой записью того же пути правило просто не сработает, и ядро VPN окажется закрыто вместе со всеми.
+func imagePath(p string) string {
+	name, err := windows.UTF16PtrFromString(p)
+	if err != nil {
+		return p
+	}
+	h, err := windows.CreateFile(name, 0, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING, 0, 0)
+	if err != nil {
+		return p
+	}
+	defer windows.CloseHandle(h)
+	b := make([]uint16, windows.MAX_LONG_PATH)
+	n, err := windows.GetFinalPathNameByHandle(h, &b[0], uint32(len(b)), 0)
+	if err != nil || n == 0 || int(n) >= len(b) {
+		return p
+	}
+	full := windows.UTF16ToString(b[:n])
+	if unc, ok := strings.CutPrefix(full, `\\?\UNC\`); ok {
+		return `\\` + unc
+	}
+	return strings.TrimPrefix(full, `\\?\`)
+}
+
 // conditions — условия правила в записи WFP. Одинаковые поля складываются как «или», разные — как «и».
 // keep держит в памяти то, на что условия ссылаются числом-адресом: сборщик мусора таких ссылок не видит.
 func conditions(r rule, v6 bool) (conds []wtFwpmFilterCondition0, keep []any, free func(), err error) {
@@ -132,7 +158,7 @@ func conditions(r rule, v6 bool) (conds []wtFwpmFilterCondition0, keep []any, fr
 			conditionValue: wtFwpConditionValue0{_type: cFWP_UINT32, value: uintptr(cFWP_CONDITION_FLAG_IS_LOOPBACK)}})
 	}
 	if r.app != "" {
-		path, err := windows.UTF16PtrFromString(r.app)
+		path, err := windows.UTF16PtrFromString(imagePath(r.app))
 		if err != nil {
 			return nil, nil, free, err
 		}

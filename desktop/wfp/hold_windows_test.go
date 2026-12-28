@@ -20,7 +20,7 @@ func TestConditions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, r := range rulesFor([]string{exe}) {
+	for _, r := range rulesFor([]string{exe}, nil) {
 		for _, v6 := range []bool{false, true} {
 			conds, keep, free, err := conditions(r, v6)
 			if err != nil {
@@ -30,7 +30,7 @@ func TestConditions(t *testing.T) {
 			case r.app != "":
 				blob := *keep[0].(**wtFwpByteBlob)
 				path := windows.UTF16PtrToString((*uint16)(unsafe.Pointer(blob.data)))
-				if len(conds) != 1 || !strings.HasPrefix(path, `\device\`) || !strings.HasSuffix(path, strings.ToLower(exe[3:])) {
+				if len(conds) != 1 || !strings.HasPrefix(path, `\device\`) || !strings.HasSuffix(path, strings.ToLower(imagePath(exe)[3:])) || strings.Contains(path, "~") {
 					t.Errorf("программа: %q", path)
 				}
 			case r.loopback:
@@ -96,7 +96,7 @@ func TestHoldForReal(t *testing.T) {
 	defer l.Close()
 
 	t0 := time.Now()
-	h, err := Open([]string{other})
+	h, err := Open([]string{other}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,11 +105,15 @@ func TestHoldForReal(t *testing.T) {
 	if reach() == nil {
 		t.Error("прямой выход открыт")
 	}
-	// Открытое раньше шло мимо VPN и до этого (игра с античитом, домашняя сеть): показывать ему нечего, и рвать его незачем
-	_ = old.SetDeadline(time.Now().Add(3 * time.Second))
-	_, _ = io.WriteString(old, "GET / HTTP/1.1\r\nHost: 1.1.1.1\r\n\r\n")
-	n, err := old.Read(make([]byte, 100))
-	t.Logf("соединение, открытое до фильтров: ответ %d байт, %v", n, err)
+	answers := func(c net.Conn) bool {
+		_ = c.SetDeadline(time.Now().Add(3 * time.Second))
+		_, _ = io.WriteString(c, "GET / HTTP/1.1\r\nHost: 1.1.1.1\r\n\r\n")
+		n, _ := c.Read(make([]byte, 100))
+		return n > 0
+	}
+	if answers(old) {
+		t.Error("соединение, открытое до фильтров, работает напрямую")
+	}
 	if c, err := net.DialTimeout("tcp4", l.Addr().String(), 2*time.Second); err != nil {
 		t.Errorf("закрыт и сам компьютер: %v", err)
 	} else {
@@ -122,12 +126,29 @@ func TestHoldForReal(t *testing.T) {
 	}
 	t.Logf("сняты через %v", time.Since(t0))
 
-	h, err = Open([]string{self})
+	h, err = Open([]string{self}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := reach(); err != nil {
-		t.Errorf("закрыт выход и программе, которой можно: %v", err)
+		t.Errorf("закрыт выход и программе, которой можно: %v\n%s\n%s", err, self, imagePath(self))
 	}
 	h.Close()
+
+	// Сеть, которая и так идёт мимо VPN: ни новые, ни открытые соединения не задеты
+	if old, err = net.DialTimeout("tcp4", "1.1.1.1:80", 4*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close()
+	if h, err = Open([]string{other}, nets("1.1.1.0/24")); err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	if err := reach(); err != nil || !answers(old) {
+		t.Errorf("задета сеть, которая идёт мимо VPN: %v", err)
+	}
+	if c, err := net.DialTimeout("tcp4", "1.0.0.1:80", 2*time.Second); err == nil {
+		_ = c.Close()
+		t.Error("остальные сети открыты")
+	}
 }

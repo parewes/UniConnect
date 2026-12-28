@@ -30,12 +30,16 @@ func nets(list ...string) (out []netip.Prefix) {
 var localNets = nets("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "224.0.0.0/4", "255.255.255.255/32",
 	"fe80::/10", "fc00::/7", "ff00::/8")
 
-// rulesFor — кому что можно, пока туннеля нет: программам из allow — всё, остальным — только этот компьютер и домашняя
-// сеть, причём без DNS роутера: он спросил бы сайты у провайдера.
-func rulesFor(allow []string) []rule {
+// rulesFor — кому что можно, пока туннеля нет: программам из allow — всё, остальным — только этот компьютер, домашняя
+// сеть (причём без DNS роутера: он спросил бы сайты у провайдера) и past — сети, которые и при работающем VPN идут мимо него:
+// их соединения, например игры с античитом, рвать незачем.
+func rulesFor(allow []string, past []netip.Prefix) []rule {
 	out := []rule{{name: "loopback", weight: 15, loopback: true}}
 	for _, p := range allow {
 		out = append(out, rule{name: "VPN core", weight: 15, app: p})
+	}
+	if len(past) > 0 {
+		out = append(out, rule{name: "always past the VPN", weight: 12, nets: past})
 	}
 	return append(out,
 		rule{name: "DNS", weight: 14, block: true, port: 53},

@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -94,12 +95,27 @@ func restartWhy(err error) string {
 // ---------- прямой выход закрыт, пока туннеля нет ----------
 
 // openHold ставит фильтры и возвращает, чем их снять. В тестах подменяется.
-var openHold = func(allow []string) (func(), error) {
-	h, err := wfp.Open(allow)
+var openHold = func(allow []string, past []netip.Prefix) (func(), error) {
+	h, err := wfp.Open(allow, past)
 	if err != nil {
 		return nil, err
 	}
 	return h.Close, nil
+}
+
+// pastTunnel — сети, которые идут мимо адаптера и при работающем VPN: исключённые вручную и сети игр с античитом.
+func pastTunnel(cfg M) (out []netip.Prefix) {
+	for _, in := range objs(cfg["inbounds"]) {
+		if Str(in["type"]) != "tun" {
+			continue
+		}
+		for _, s := range StrList(in["route_exclude_address"]) {
+			if n, err := netip.ParsePrefix(s); err == nil {
+				out = append(out, n.Masked())
+			}
+		}
+	}
+	return
 }
 
 // gapMatters — есть ли что скрывать: VPN включён или через него идут отдельные маршруты и защищённые сайты.
@@ -123,7 +139,13 @@ func (b *Backend) holdGap() bool {
 	defer b.gapMu.Unlock()
 	if b.gapFree == nil {
 		exe, _ := os.Executable()
-		free, err := openHold([]string{b.core.Bin(), exe})
+		var past []netip.Prefix
+		b.mu.Lock()
+		if b.live != nil {
+			past = b.live.past
+		}
+		b.mu.Unlock()
+		free, err := openHold([]string{b.core.Bin(), exe}, past)
 		if err != nil {
 			go b.Log("Прямой выход на время перезапуска закрыть не удалось: " + err.Error())
 			return false

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -445,7 +446,8 @@ type prepared struct {
 	routeSel   M
 	autoNames  []string
 	hot        *hotSel
-	tg         *tgOpts // Telegram идёт через WebSocket (nil — нет)
+	tg         *tgOpts        // Telegram идёт через WebSocket (nil — нет)
+	past       []netip.Prefix // сети, которые идут мимо адаптера (live.go)
 }
 
 // liveConn — работающее подключение: к нему возвращаемся, если новая конфигурация не запустилась.
@@ -1294,7 +1296,7 @@ func (b *Backend) prepareCore(tun bool, slot int, eff *effective, set M) (*prepa
 		return nil, err
 	}
 	tm.mark("конфиг")
-	p.warnings, p.meta, p.secret = warnings, gen.Meta, secret
+	p.warnings, p.meta, p.secret, p.past = warnings, gen.Meta, secret, pastTunnel(gen.Config)
 	return p, nil
 }
 

@@ -1,4 +1,5 @@
-# Проверка следующей версии до выпуска: ветки next-2.1 и live-apply. Ничего не публикует: ни релизов, ни файлов.
+# Проверка следующей версии до выпуска: ветки next-2.1 и live-apply. Релизов не делает; проверенный UniConnect.exe для Windows
+# из next-2.1 30 дней лежит в файлах запуска (artifacts).
 # Конец вывода каждого шага попадает в пометку: её видно без входа в GitHub.
 name: next
 on:
@@ -118,7 +119,13 @@ jobs:
           find app/desktop/cmd/uniconnect/web -mindepth 1 ! -name .keep -exec rm -rf {} +
           cp -r app/app/renderer/. app/desktop/cmd/uniconnect/web/
           mkdir -p app/desktop/cmd/uniconnect/web/assets && cp app/app/assets/* app/desktop/cmd/uniconnect/web/assets/
-          (cd app/desktop && go build -trimpath -ldflags '-s -w' -o "../../pkg/UniConnect/UniConnect$ext" ./cmd/uniconnect)
+          flags='-s -w'
+          if [ "$RUNNER_OS" = Windows ]; then # как в выпуске (build-all.ps1): значок, версия, права администратора, без окна консоли
+            flags="$flags -H windowsgui"
+            ver="$(sed -n 's/^const Version = "\([^"]*\)".*/\1/p' app/desktop/app/backend.go | head -n 1)"
+            (cd app/installer && go run ./tools/winres -arch amd64 -ico ../app/assets/icon.ico -manifest ../desktop/cmd/uniconnect/uniconnect.manifest -desc UniConnect -file UniConnect -version "$ver" -o ../desktop/cmd/uniconnect/rsrc_windows_amd64.syso)
+          fi
+          (cd app/desktop && go build -trimpath -ldflags "$flags" -o "../../pkg/UniConnect/UniConnect$ext" ./cmd/uniconnect)
       - name: The core takes the configs
         run: |
           bad=0; ext=''; if [ "$RUNNER_OS" = Windows ]; then ext=.exe; fi
@@ -167,3 +174,23 @@ jobs:
           kind=notice; if [ $bad != 0 ]; then kind=error; fi
           echo "::$kind title=proxy of Windows, core ${{ matrix.core }}::$(grep -v '^go: ' p.log | tail -n 40 | cut -c1-2500 | sed 's/^::error:://; s/%/%25/g' | awk '{printf "%s%%0A", $0}')"
           exit $bad
+      # Только если прошли все проверки выше: сохраняется тот самый файл, который они запускали.
+      - name: Keep the program
+        id: keep
+        if: runner.os == 'Windows' && matrix.core == 'own-engine' && github.ref_name == 'next-2.1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: UniConnect-next-windows-x64
+          path: pkg/UniConnect/UniConnect.exe
+          if-no-files-found: error
+          retention-days: 30
+      - name: Where the program is
+        if: runner.os == 'Windows' && matrix.core == 'own-engine' && github.ref_name == 'next-2.1'
+        shell: pwsh
+        run: |
+          $f = Get-Item pkg/UniConnect/UniConnect.exe
+          $hash = (Get-FileHash $f -Algorithm SHA256).Hash.ToLower()
+          $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($f.FullName))
+          $rights = if ($text -match 'requestedExecutionLevel level="(\w+)"') { $Matches[1] } else { 'none' }
+          Write-Output "::notice title=file::${{ steps.keep.outputs.artifact-url }}%0Asha256 $hash%0Asize $($f.Length)%0Aversion $($f.VersionInfo.FileVersion)%0Arights $rights"
+          if ($rights -ne 'requireAdministrator') { exit 1 }

@@ -12,7 +12,7 @@ const core = `C:\UniConnect\uniconnect-core.exe`
 func allowed(app, dst string, port uint16) bool {
 	ip := netip.MustParseAddr(dst)
 	best, ok := -1, true
-	for _, r := range rulesFor([]string{core}) {
+	for _, r := range rulesFor([]string{core}, nets("198.51.100.0/24", "2001:db8:5::/48")) {
 		if r.loopback && !ip.IsLoopback() || r.app != "" && r.app != app || r.port != 0 && r.port != port ||
 			len(r.nets) > 0 && !slices.ContainsFunc(r.nets, func(n netip.Prefix) bool { return n.Contains(ip) }) {
 			continue
@@ -45,12 +45,15 @@ func TestRules(t *testing.T) {
 		{browser, "255.255.255.255", 67, true}, // адрес в сети
 		{browser, "172.15.0.1", 80, false},
 		{browser, "172.31.0.1", 80, true},
+		{browser, "198.51.100.7", 443, true}, // эта сеть и так идёт мимо VPN
+		{browser, "2001:db8:5::1", 443, true},
+		{browser, "198.51.100.7", 53, false},
 	} {
 		if got := allowed(c.app, c.dst, c.port); got != c.want {
 			t.Errorf("%s → %s:%d: %v, а должно быть %v", c.app, c.dst, c.port, got, c.want)
 		}
 	}
-	if n := len(rulesFor(nil)); n != 4 {
+	if n := len(rulesFor(nil, nil)); n != 4 {
 		t.Error(n)
 	}
 }

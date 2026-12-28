@@ -2,11 +2,14 @@
 
 package wfp
 
-import "errors"
+import (
+	"errors"
+	"net/netip"
+)
 
 // Hold — только для Windows.
 type Hold struct{}
 
-func Open([]string) (*Hold, error) { return nil, errors.New("Windows only") }
+func Open([]string, []netip.Prefix) (*Hold, error) { return nil, errors.New("Windows only") }
 
 func (*Hold) Close() {}
