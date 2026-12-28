@@ -28,6 +28,8 @@ const bypassWin = ""
 
 func readSystemProxy() (M, error) { return nil, nil }
 func writeSystemProxy(M) error    { return nil }
+func armProxyReset(bool)          {}
+func waitProcess(int)             {}
 
 // Linux: GNOME (gsettings) и KDE (kwriteconfig); macOS: networksetup по всем сетевым службам.
 func setSystemProxy(host string, http, socks int) (string, error) {

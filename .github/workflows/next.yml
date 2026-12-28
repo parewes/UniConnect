@@ -55,6 +55,18 @@ jobs:
           if [ $bad != 0 ]; then echo "::error title=go $RUNNER_OS::$(grep -E '_test\.go:[0-9]+:|^ *--- FAIL|^FAIL|^panic|\.go:[0-9]+:[0-9]+:|cannot|undefined' t.log | head -n 70 | short)"; fi
           exit $bad
 
+      - name: Installer
+        if: (success() || failure()) && runner.os == 'Windows'
+        working-directory: installer
+        run: |
+          bad=0
+          : > setup/payload.zip # без пакета программы внутри: только проверить, что установщик собирается
+          { go vet ./win ./setup && go test -count=1 -v ./win; } > t.log 2>&1 || bad=1
+          rm setup/payload.zip; cat t.log
+          kind=notice; if [ $bad != 0 ]; then kind=error; fi
+          echo "::$kind title=installer::$(tail -n 25 t.log | cut -c1-400 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+          exit $bad
+
   # Программа с настоящим ядром: сайт открывается через тестовый сервер, а игры с античитом идут мимо него.
   program:
     strategy:
@@ -113,4 +125,14 @@ jobs:
           cat s.log
           kind=notice; if [ $bad != 0 ]; then kind=error; fi
           echo "::$kind title=program $RUNNER_OS, core ${{ matrix.core }}::$(grep -v '^go: ' s.log | tail -n 40 | cut -c1-1500 | sed 's/^::error:://; s/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+          exit $bad
+      # Настоящие параметры Windows этой машины: прокси не должен остаться после выключения VPN, сбоя и выключения Windows.
+      - name: The proxy of Windows
+        if: (success() || failure()) && runner.os == 'Windows'
+        run: |
+          bad=0; top="$PWD"
+          (cd app/desktop && go run ./tools/smoke -dir "$top/pkg/UniConnect" -proxy) > p.log 2>&1 || bad=1
+          cat p.log
+          kind=notice; if [ $bad != 0 ]; then kind=error; fi
+          echo "::$kind title=proxy of Windows, core ${{ matrix.core }}::$(grep -v '^go: ' p.log | tail -n 40 | cut -c1-2500 | sed 's/^::error:://; s/%/%25/g' | awk '{printf "%s%%0A", $0}')"
           exit $bad

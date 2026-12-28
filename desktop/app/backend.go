@@ -219,6 +219,8 @@ type Backend struct {
 	modeNow                          string            // режим Clash, переключённый через API после запуска
 	hotGen                           atomic.Int64      // растёт при каждом переключении через API ядра
 	quitting                         atomic.Bool
+	proxyMu                          sync.Mutex   // прокси Windows ставит и снимает кто-то один
+	proxyGuard                       sync.Once    // сторож прокси запущен (proxyguard.go)
 	guardLast                        *guardJob    // под mu
 	guardFree                        atomic.Bool  // «Пустить без VPN» нажата: до следующего отключения программы не блокируются
 	gameMode                         atomic.Bool  // запущена игра: окно скрыто, фоновые проверки на паузе
@@ -1489,7 +1491,9 @@ func (b *Backend) ResetAll(o M) bool {
 
 func (b *Backend) Shutdown() {
 	b.quitting.Store(true)
-	waitGuard(b.guardFirewall(true)) // до остановки ядра: после выхода из программы ставить блокировку уже некому
+	blocked := b.guardFirewall(true) // до остановки ядра: после выхода из программы ставить блокировку уже некому
+	b.dropProxy()                    // раньше всего остального: при выключении Windows даёт несколько секунд и завершает программу силой
+	waitGuard(blocked)
 	b.stopReconnect()
 	b.stopTimers()
 	b.stats.Stop()

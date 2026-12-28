@@ -25,6 +25,9 @@ func userBase() string {
 
 func elevate() bool { return false }
 
+func runGuard([]string) bool { return false }
+func launchGuard(string)     {} // сторож прокси нужен только в Windows
+
 func fatal(f string, a ...any) { fmt.Fprintf(os.Stderr, f+"\n", a...); os.Exit(1) }
 
 var appURL string

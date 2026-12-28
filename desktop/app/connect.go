@@ -305,6 +305,9 @@ func (b *Backend) SetMain(on bool) error {
 			}
 			delete(next, "state")
 			b.setStatus("on", next) // окно получает «status» сразу, а не со следующей статистикой
+			if _, err := b.syncProxy(); err != nil {
+				b.Log("Системный прокси: " + err.Error())
+			}
 			ms := time.Since(t0).Milliseconds()
 			if on {
 				b.Log(fmt.Sprintf("VPN включён (за %d мс, без переподключения).", ms))
@@ -395,6 +398,9 @@ func (b *Backend) switchRoutes(oldOff, newOff []string) bool {
 		b.status["routes"] = n
 	}
 	b.mu.Unlock()
+	if mainOff { // маршрутам мог понадобиться прокси или, наоборот, стать не нужен
+		_, _ = b.syncProxy()
+	}
 	for _, k := range changed {
 		what := map[bool]string{true: "выключен", false: "включён"}[slices.Contains(newOff, k)]
 		b.Log(fmt.Sprintf("Маршрут %s %s без переподключения.", strings.TrimPrefix(strings.TrimPrefix(k, "set:"), "app:"), what))
@@ -494,6 +500,9 @@ func (b *Backend) disconnectLocked() {
 	b.setStatus("off", nil)
 }
 
+// с этим кодом Windows закрывает программы при выключении, перезагрузке и выходе пользователя (DBG_TERMINATE_PROCESS)
+const coreEndedByWindows = 0x40010004
+
 func (b *Backend) onCoreExit(code int, tail []string) {
 	if b.statusState() != "on" {
 		return
@@ -502,7 +511,13 @@ func (b *Backend) onCoreExit(code int, tail []string) {
 	wasTun := Truthy(b.status["tun"])
 	ks := Truthy(b.settings()["killSwitch"])
 	b.mu.Unlock()
-	if ks {
+	// Windows завершает сеанс и сама закрыла ядро: это не сбой. Прокси и блокировку в такой момент ставить нельзя: они
+	// остались бы после перезагрузки. Если выключение отменили, подключаемся снова.
+	pause := time.Duration(0)
+	if uint32(code) == coreEndedByWindows {
+		pause = 20 * time.Second
+	}
+	if ks && pause == 0 && !b.quitting.Load() {
 		go func() {
 			if err := b.kill.Engage("ядро VPN остановилось"); err != nil {
 				b.Log("Аварийное отключение не сработало: " + err.Error())
@@ -517,23 +532,27 @@ func (b *Backend) onCoreExit(code int, tail []string) {
 	}
 	b.Log(msg)
 	b.cleanupNetwork()
+	if b.quitting.Load() {
+		return
+	}
 	if b.autoRetries < 2 {
 		b.autoRetries++
 		if wasTun && reAdapterBusy.MatchString(strings.Join(tail, "\n")) && b.tunRetries < 2 {
 			b.tunRetries++
 			b.tunSlot = (b.tunSlot + 1) % len(tunNames)
 			b.Log("Адрес или имя адаптера TUN заняты: переподключаюсь с другим адресом и именем адаптера, TUN остаётся включённым.")
-		} else if wasTun {
+		} else if wasTun && pause == 0 {
 			b.tunBroken = true
 		}
 		b.Log(fmt.Sprintf("Пробую восстановить подключение автоматически (попытка %d из 2)…", b.autoRetries))
 		b.setStatus("connecting", nil)
 		run := b.autoRun.Load()
 		go b.safe(func() {
+			time.Sleep(pause)
 			b.op.Lock()
 			defer b.op.Unlock()
 			// пока ждали очереди, подключение уже подняли или пользователь нажал «Отключить»
-			if b.statusState() == "on" || b.autoRun.Load() != run {
+			if b.quitting.Load() || b.statusState() == "on" || b.autoRun.Load() != run {
 				return
 			}
 			_ = b.connectLocked(false)
@@ -798,7 +817,10 @@ func (b *Backend) connectTry(manual bool, depth int) (err error) {
 		warnings = append(warnings, n)
 	}
 	httpPort, socksPort := Int(st.meta["httpPort"]), Int(st.meta["socksPort"])
-	if sysProxy && httpPort > 0 {
+	b.mu.Lock()
+	needProxy := b.proxyNeeded(set, st.tun)
+	b.mu.Unlock()
+	if needProxy && httpPort > 0 {
 		note, err := b.takeProxy(httpPort, socksPort)
 		if err != nil {
 			warnings = append(warnings, "Системный прокси не включился: "+err.Error())

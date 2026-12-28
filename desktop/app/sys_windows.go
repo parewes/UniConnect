@@ -98,6 +98,36 @@ func writeSystemProxy(st M) error {
 	return nil
 }
 
+// armProxyReset — если компьютер выключится внезапно (свет, синий экран), прокси останется включённым до запуска программы.
+// На этот случай Windows при следующем входе один раз выполнит команду, которая его выключит. Снимаем прокси сами — убираем её.
+func armProxyReset(on bool) {
+	k, _, err := registry.CreateKey(registry.CURRENT_USER, `Software\Microsoft\Windows\CurrentVersion\RunOnce`, registry.SET_VALUE)
+	if err != nil {
+		return
+	}
+	defer k.Close()
+	const name = "UniConnectProxy"
+	dir, err := windows.GetSystemDirectory()
+	if !on || err != nil {
+		_ = k.DeleteValue(name)
+		return
+	}
+	_ = k.SetStringValue(name, fmt.Sprintf(`"%s\reg.exe" add "HKCU\%s" /v ProxyEnable /t REG_DWORD /d 0 /f`, dir, inetKey))
+}
+
+// waitProcess — дождаться завершения этой же программы с таким номером процесса.
+func waitProcess(pid int) {
+	h, err := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
+	if err != nil {
+		return // уже завершилась
+	}
+	defer windows.CloseHandle(h)
+	if exe, err := os.Executable(); err != nil || !strings.EqualFold(processPath(uint32(pid)), exe) {
+		return // номер достался другой программе
+	}
+	_, _ = windows.WaitForSingleObject(h, windows.INFINITE)
+}
+
 func isAdmin() bool {
 	var sid *windows.SID
 	if err := windows.AllocateAndInitializeSid(&windows.SECURITY_NT_AUTHORITY, 2, windows.SECURITY_BUILTIN_DOMAIN_RID, windows.DOMAIN_ALIAS_RID_ADMINS, 0, 0, 0, 0, 0, 0, &sid); err != nil {

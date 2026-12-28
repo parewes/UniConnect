@@ -4,6 +4,7 @@
 // античитов: они должны идти мимо сервера, а с выключенной настройкой — через него.
 //
 //	go run ./tools/smoke -dir <распакованная папка UniConnect>
+//	go run ./tools/smoke -dir <папка> -proxy    # Windows, только тестовая машина: остаётся ли прокси в параметрах (proxy_windows.go)
 package main
 
 import (
@@ -40,13 +41,18 @@ func main() {
 		return
 	}
 	dir := flag.String("dir", "", "папка с UniConnect и bin/uniconnect-core")
+	proxy := flag.Bool("proxy", false, "проверить, что прокси не остаётся в параметрах Windows")
 	flag.Parse()
-	if err := run(*dir); err != nil {
+	check, done := run, "программа и ядро работают, сайт открылся через сервер"
+	if *proxy {
+		check, done = checkProxy, "прокси не остаётся в параметрах Windows"
+	}
+	if err := check(*dir); err != nil {
 		// строка «::error::» видна в GitHub Actions как пометка у шага
 		fmt.Printf("::error::%s/%s: %s\n", runtime.GOOS, runtime.GOARCH, strings.ReplaceAll(err.Error(), "\n", " ⏎ "))
 		os.Exit(1)
 	}
-	fmt.Printf("OK %s/%s: программа и ядро работают, сайт открылся через сервер\n", runtime.GOOS, runtime.GOARCH)
+	fmt.Printf("OK %s/%s: %s\n", runtime.GOOS, runtime.GOARCH, done)
 }
 
 type journal struct {
@@ -89,99 +95,95 @@ func freePort() int {
 	panic(last)
 }
 
-func run(dir string) error {
-	dir, err := filepath.Abs(dir)
-	if err != nil {
-		return err
-	}
-	ext := ""
+func exeName(name string) string {
 	if runtime.GOOS == "windows" {
-		ext = ".exe"
+		return name + ".exe"
 	}
-	appBin := filepath.Join(dir, "UniConnect"+ext)
-	coreBin := filepath.Join(dir, "bin", "uniconnect-core"+ext)
+	return name
+}
+
+// startServer — тестовый сервер: то же ядро в роли сервера Shadowsocks. Всё, что через него идёт, попадает на один сайт.
+func startServer(dir, tmp string) (link string, log *journal, stop func(), err error) {
+	coreBin := filepath.Join(dir, "bin", exeName("uniconnect-core"))
 	out, err := exec.Command(coreBin, "version").CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("ядро не запускается: %v: %s", err, out)
+		return "", nil, nil, fmt.Errorf("ядро не запускается: %v: %s", err, out)
 	}
 	fmt.Print(string(out))
-
-	tmp, err := os.MkdirTemp("", "uc-smoke-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(tmp)
-	data, rt := filepath.Join(tmp, "data"), filepath.Join(tmp, "runtime")
-	for _, d := range []string{data, rt} {
-		if err := os.MkdirAll(d, 0o755); err != nil {
-			return err
-		}
-	}
-
 	site, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		return err
+		return "", nil, nil, err
 	}
-	defer site.Close()
 	go func() {
 		_ = http.Serve(site, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, answer) }))
 	}()
-
-	// тестовый сервер: то же ядро в роли сервера Shadowsocks
-	ssPort := freePort()
-	serverCfg := filepath.Join(tmp, "server.json")
-	cfg := fmt.Sprintf(`{"log":{"level":"info"},"inbounds":[{"type":"shadowsocks","tag":"in","listen":"127.0.0.1","listen_port":%d,"method":"aes-128-gcm","password":"smoke-test"}],"outbounds":[{"type":"direct","tag":"direct"}],"route":{"rules":[{"action":"route-options","override_address":"127.0.0.1","override_port":%d}],"final":"direct"}}`, ssPort, site.Addr().(*net.TCPAddr).Port)
-	if err := os.WriteFile(serverCfg, []byte(cfg), 0o600); err != nil {
-		return err
+	port := freePort()
+	file := filepath.Join(tmp, "server.json")
+	cfg := fmt.Sprintf(`{"log":{"level":"info"},"inbounds":[{"type":"shadowsocks","tag":"in","listen":"127.0.0.1","listen_port":%d,"method":"aes-128-gcm","password":"smoke-test"}],"outbounds":[{"type":"direct","tag":"direct"}],"route":{"rules":[{"action":"route-options","override_address":"127.0.0.1","override_port":%d}],"final":"direct"}}`, port, site.Addr().(*net.TCPAddr).Port)
+	if err := os.WriteFile(file, []byte(cfg), 0o600); err != nil {
+		return "", nil, nil, err
 	}
-	serverLog := &journal{}
-	srv := exec.Command(coreBin, "run", "-c", serverCfg, "-D", tmp, "--disable-color")
-	srv.Stdout, srv.Stderr = serverLog, serverLog
+	log = &journal{}
+	srv := exec.Command(coreBin, "run", "-c", file, "-D", tmp, "--disable-color")
+	srv.Stdout, srv.Stderr = log, log
 	if err := srv.Start(); err != nil {
-		return err
+		return "", nil, nil, err
 	}
-	defer func() { _ = srv.Process.Kill(); _, _ = srv.Process.Wait() }()
+	link = fmt.Sprintf("ss://%s@127.0.0.1:%d#smoke", base64.RawURLEncoding.EncodeToString([]byte("aes-128-gcm:smoke-test")), port)
+	return link, log, func() { _ = srv.Process.Kill(); _, _ = srv.Process.Wait(); _ = site.Close() }, nil
+}
 
-	uiPort, httpPort, socksPort := freePort(), freePort(), freePort()
-	state := map[string]any{"proxyOwned": false, "settings": map[string]any{
-		"onboarded": true, "tun": false, "systemProxy": false, "autostart": false, "autoConnect": false, "autoHealth": false,
-		"checkUpdates": false, "gameMode": false, "mode": "global", "mainOff": false, "httpPort": httpPort, "socksPort": socksPort,
-		"defaultsV": 3, "tunnelV": 2, "webPanelV": 2,
-	}}
-	js, _ := json.Marshal(state)
-	if err := os.WriteFile(filepath.Join(data, "state.json"), js, 0o600); err != nil {
-		return err
-	}
-	appLog := &journal{}
-	app := exec.Command(appBin, "--no-window")
-	app.Stdout, app.Stderr = appLog, appLog
-	app.Env = append(os.Environ(), "UNICONNECT_PORT="+fmt.Sprint(uiPort), "UNICONNECT_NO_ELEVATE=1", "UNICONNECT_NO_WINDOW=1",
-		"__COMPAT_LAYER=RunAsInvoker", "VPN_DATA_DIR="+data, "VPN_RUNTIME_DIR="+rt, "VPN_ROOT="+dir)
-	if err := app.Start(); err != nil {
-		return fmt.Errorf("программа не запускается: %v", err)
-	}
-	// программу гасим без «выхода»: выход снимает системный прокси, а у проверки его не было
-	defer func() {
-		if runtime.GOOS == "windows" {
-			_ = exec.Command("taskkill", "/PID", fmt.Sprint(app.Process.Pid), "/T", "/F").Run()
-		} else {
-			_ = app.Process.Signal(os.Interrupt)
-			time.Sleep(3 * time.Second)
-			_ = app.Process.Kill()
+// program — запущенный UniConnect.
+type program struct {
+	cmd         *exec.Cmd
+	data        string // папка настроек
+	httpPort    int
+	base, token string
+	log         *journal
+	client      *http.Client
+}
+
+// startProgram — запустить UniConnect без окна. Настройки пишутся, только если их ещё нет: повторный запуск видит то, что
+// осталось от прошлого.
+func startProgram(dir, tmp string, settings map[string]any) (*program, error) {
+	p := &program{data: filepath.Join(tmp, "data"), log: &journal{}, client: &http.Client{Timeout: 60 * time.Second, Transport: &http.Transport{}}}
+	rt := filepath.Join(tmp, "runtime")
+	for _, d := range []string{p.data, rt} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			return nil, err
 		}
-		_, _ = app.Process.Wait()
-	}()
-	fail := func(what string, e error) error {
-		logs, _ := os.ReadFile(filepath.Join(data, "server.log"))
-		l := strings.Split(strings.TrimSpace(string(logs)), "\n")
-		return fmt.Errorf("%s: %v\nжурнал программы:\n%s\n%s", what, e, strings.Join(l[max(0, len(l)-15):], "\n"), appLog.tail(8))
 	}
-
-	base := fmt.Sprintf("http://127.0.0.1:%d", uiPort)
-	client := &http.Client{Timeout: 60 * time.Second}
+	uiPort, file := freePort(), filepath.Join(p.data, "state.json")
+	var state map[string]any
+	if old, err := os.ReadFile(file); err == nil {
+		if err := json.Unmarshal(old, &state); err != nil {
+			return nil, err
+		}
+		p.httpPort = int(state["settings"].(map[string]any)["httpPort"].(float64))
+	} else {
+		p.httpPort = freePort()
+		set := map[string]any{"onboarded": true, "tun": false, "systemProxy": false, "autostart": false, "autoConnect": false, "autoHealth": false,
+			"checkUpdates": false, "gameMode": false, "mode": "global", "mainOff": false, "httpPort": p.httpPort, "socksPort": freePort(),
+			"defaultsV": 3, "tunnelV": 2, "webPanelV": 2}
+		for k, v := range settings {
+			set[k] = v
+		}
+		js, _ := json.Marshal(map[string]any{"proxyOwned": false, "settings": set})
+		if err := os.WriteFile(file, js, 0o600); err != nil {
+			return nil, err
+		}
+	}
+	p.cmd = exec.Command(filepath.Join(dir, exeName("UniConnect")), "--no-window")
+	p.cmd.Stdout, p.cmd.Stderr = p.log, p.log
+	p.cmd.Env = append(os.Environ(), "UNICONNECT_PORT="+fmt.Sprint(uiPort), "UNICONNECT_NO_ELEVATE=1", "UNICONNECT_NO_WINDOW=1",
+		"__COMPAT_LAYER=RunAsInvoker", "VPN_DATA_DIR="+p.data, "VPN_RUNTIME_DIR="+rt, "VPN_ROOT="+dir)
+	if err := p.cmd.Start(); err != nil {
+		return nil, fmt.Errorf("программа не запускается: %v", err)
+	}
+	p.base = fmt.Sprintf("http://127.0.0.1:%d", uiPort)
 	var page []byte
 	if err := wait(30*time.Second, func() error {
-		res, err := client.Get(base + "/")
+		res, err := p.client.Get(p.base + "/")
 		if err != nil {
 			return err
 		}
@@ -189,57 +191,115 @@ func run(dir string) error {
 		page, err = io.ReadAll(res.Body)
 		return err
 	}); err != nil {
-		return fail("интерфейс не открылся", err)
+		defer p.kill()
+		return nil, p.fail("интерфейс не открылся", err)
 	}
 	m := regexp.MustCompile(`name="token" content="([0-9a-f]+)"`).FindSubmatch(page)
 	if m == nil {
-		return fail("интерфейс не открылся", errors.New("на странице нет ключа: файлы окна не вошли в сборку"))
+		defer p.kill()
+		return nil, p.fail("интерфейс не открылся", errors.New("на странице нет ключа: файлы окна не вошли в сборку"))
 	}
-	call := func(method string, args ...any) (any, error) {
-		body, _ := json.Marshal(map[string]any{"method": method, "args": args})
-		req, _ := http.NewRequest("POST", base+"/api", bytes.NewReader(body))
-		req.Header.Set("x-token", string(m[1]))
-		res, err := client.Do(req)
-		if err != nil {
-			return nil, err
-		}
-		defer res.Body.Close()
-		var r struct {
-			OK    any    `json:"ok"`
-			Error string `json:"error"`
-		}
-		if err := json.NewDecoder(res.Body).Decode(&r); err != nil {
-			return nil, err
-		}
-		if r.Error != "" {
-			return nil, errors.New(r.Error)
-		}
-		return r.OK, nil
-	}
+	p.token = string(m[1])
+	return p, nil
+}
 
-	link := fmt.Sprintf("ss://%s@127.0.0.1:%d#smoke", base64.RawURLEncoding.EncodeToString([]byte("aes-128-gcm:smoke-test")), ssPort)
-	if _, err := call("addLinks", link); err != nil {
-		return fail("ссылка не добавилась", err)
+// kill — программу гасим без «выхода», вместе с дочерними процессами.
+func (p *program) kill() {
+	if runtime.GOOS == "windows" {
+		_ = exec.Command("taskkill", "/PID", fmt.Sprint(p.cmd.Process.Pid), "/T", "/F").Run()
+	} else {
+		_ = p.cmd.Process.Signal(os.Interrupt)
+		time.Sleep(3 * time.Second)
+		_ = p.cmd.Process.Kill()
 	}
-	st, err := call("getState")
+	_, _ = p.cmd.Process.Wait()
+}
+
+func (p *program) fail(what string, e error) error {
+	logs, _ := os.ReadFile(filepath.Join(p.data, "server.log"))
+	l := strings.Split(strings.TrimSpace(string(logs)), "\n")
+	return fmt.Errorf("%s: %v\nжурнал программы:\n%s\n%s", what, e, strings.Join(l[max(0, len(l)-15):], "\n"), p.log.tail(8))
+}
+
+func (p *program) call(method string, args ...any) (any, error) {
+	body, _ := json.Marshal(map[string]any{"method": method, "args": args})
+	req, _ := http.NewRequest("POST", p.base+"/api", bytes.NewReader(body))
+	req.Header.Set("x-token", p.token)
+	res, err := p.client.Do(req)
 	if err != nil {
-		return fail("нет состояния", err)
+		return nil, err
+	}
+	defer res.Body.Close()
+	var r struct {
+		OK    any    `json:"ok"`
+		Error string `json:"error"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&r); err != nil {
+		return nil, err
+	}
+	if r.Error != "" {
+		return nil, errors.New(r.Error)
+	}
+	return r.OK, nil
+}
+
+// addServer — добавить тестовый сервер по ссылке и выбрать его.
+func (p *program) addServer(link string) error {
+	if _, err := p.call("addLinks", link); err != nil {
+		return p.fail("ссылка не добавилась", err)
+	}
+	st, err := p.call("getState")
+	if err != nil {
+		return p.fail("нет состояния", err)
 	}
 	servers, _ := st.(map[string]any)["servers"].([]any)
 	if len(servers) != 1 {
-		return fail("ссылка не добавилась", fmt.Errorf("серверов: %d", len(servers)))
+		return p.fail("ссылка не добавилась", fmt.Errorf("серверов: %d", len(servers)))
 	}
-	if _, err := call("selectServer", servers[0].(map[string]any)["id"]); err != nil {
-		return fail("сервер не выбран", err)
+	if _, err := p.call("selectServer", servers[0].(map[string]any)["id"]); err != nil {
+		return p.fail("сервер не выбран", err)
 	}
-	if _, err := call("connect"); err != nil {
-		return fail("не подключилось", err)
+	return nil
+}
+
+func (p *program) connect() error {
+	if _, err := p.call("connect"); err != nil {
+		return p.fail("не подключилось", err)
 	}
 	// ядро могло уже стоять «наготове» с выключенным основным VPN — включаем его, как кнопка в окне
-	if _, err := call("setMain", true); err != nil {
-		return fail("VPN не включился", err)
+	if _, err := p.call("setMain", true); err != nil {
+		return p.fail("VPN не включился", err)
 	}
-	proxy := &url.URL{Scheme: "http", Host: fmt.Sprintf("127.0.0.1:%d", httpPort)}
+	return nil
+}
+
+func run(dir string) error {
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
+	tmp, err := os.MkdirTemp("", "uc-smoke-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	link, serverLog, stop, err := startServer(dir, tmp)
+	if err != nil {
+		return err
+	}
+	defer stop()
+	p, err := startProgram(dir, tmp, nil)
+	if err != nil {
+		return err
+	}
+	defer p.kill()
+	if err := p.addServer(link); err != nil {
+		return err
+	}
+	if err := p.connect(); err != nil {
+		return err
+	}
+	proxy := &url.URL{Scheme: "http", Host: fmt.Sprintf("127.0.0.1:%d", p.httpPort)}
 	through := &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(proxy)}}
 	if err := wait(60*time.Second, func() error {
 		res, err := through.Get(target)
@@ -256,16 +316,16 @@ func run(dir string) error {
 		}
 		return nil
 	}); err != nil {
-		return fail("сайт через VPN не открылся", fmt.Errorf("%v\nтестовый сервер:\n%s", err, serverLog.tail(8)))
+		return p.fail("сайт через VPN не открылся", fmt.Errorf("%v\nтестовый сервер:\n%s", err, serverLog.tail(8)))
 	}
 	if err := checkAntiCheat(tmp, proxy.String(), true); err != nil {
-		return fail("игры с античитом", err)
+		return p.fail("игры с античитом", err)
 	}
-	if _, err := call("setSettings", map[string]any{"antiCheatDirect": false}); err != nil {
-		return fail("настройка не сохранилась", err)
+	if _, err := p.call("setSettings", map[string]any{"antiCheatDirect": false}); err != nil {
+		return p.fail("настройка не сохранилась", err)
 	}
 	if err := checkAntiCheat(tmp, proxy.String(), false); err != nil {
-		return fail("игры с античитом при выключенной настройке", err)
+		return p.fail("игры с античитом при выключенной настройке", err)
 	}
 	return nil
 }
@@ -319,6 +379,7 @@ func fetch(proxy, link string) {
 		os.Exit(1)
 	}
 }
+
 func wait(limit time.Duration, try func() error) error {
 	deadline := time.Now().Add(limit)
 	for {

@@ -191,7 +191,8 @@ func stopRunning(dir string) {
 	win.PowerShell(`$d = ` + win.PSQuote(dir) + `
 Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($d, [StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force -ErrorAction SilentlyContinue
 Get-Process UniConnect, uniconnect-core, winws, winws2 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-sc.exe stop WinDivert 2>$null | Out-Null`)
+sc.exe stop WinDivert 2>$null | Out-Null
+` + win.ProxyBack(dir))
 	time.Sleep(1500 * time.Millisecond)
 }
 
@@ -254,12 +255,11 @@ func uninstall() {
 	win.PowerShell(`$d = ` + win.PSQuote(dir) + `
 Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($d, [StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force -ErrorAction SilentlyContinue
 Start-Sleep -Milliseconds 1200
-$st = Join-Path $d 'config\state.json'
+` + win.ProxyBack(dir) + `$st = Join-Path $d 'config\state.json'
 if (Test-Path $st) {
   try {
     $j = Get-Content $st -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($j.killSaved) { $p = 'domainprofile', 'privateprofile', 'publicprofile'; for ($i = 0; $i -lt 3; $i++) { netsh advfirewall set $p[$i] firewallpolicy $j.killSaved[$i] | Out-Null } }
-    if ($j.proxyOwned) { Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' -Name ProxyEnable -Value 0 }
   } catch {}
 }
 netsh advfirewall firewall delete rule name=UniConnect-KillSwitch | Out-Null

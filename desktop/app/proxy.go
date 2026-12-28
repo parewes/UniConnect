@@ -17,9 +17,10 @@ import (
 type proxyIO struct {
 	read  func() (M, error)
 	write func(M) error
+	arm   func(on bool) // снять прокси при следующем входе в Windows, если до него не сняли мы; nil — в тестах
 }
 
-var winProxy = proxyIO{read: readSystemProxy, write: writeSystemProxy}
+var winProxy = proxyIO{read: readSystemProxy, write: writeSystemProxy, arm: armProxyReset}
 
 func isLoopbackProxy(server string) bool {
 	s := strings.ToLower(strings.TrimSpace(server))
@@ -84,6 +85,11 @@ func planDrop(cur, prev, ours M) M {
 
 // takeProxy — включить системный прокси на порты ядра.
 func (b *Backend) takeProxy(httpPort, socksPort int) (string, error) {
+	b.proxyMu.Lock()
+	defer b.proxyMu.Unlock()
+	if b.quitting.Load() { // выходим или Windows выключается: снятый прокси обратно не ставим
+		return "", nil
+	}
 	const host = "127.0.0.1"
 	server := fmt.Sprintf("%s:%d", host, httpPort)
 	if !isWindows {
@@ -100,6 +106,15 @@ func (b *Backend) takeProxy(httpPort, socksPort int) (string, error) {
 	if err := winProxy.write(next); err != nil {
 		return "", err
 	}
+	if winProxy.arm != nil {
+		b.mu.Lock()
+		auto := Truthy(b.settings()["autostart"])
+		b.mu.Unlock()
+		winProxy.arm(!auto && !Truthy(keep["enable"])) // с автозапуском прокси вернёт сама программа, а чужой прокси выключать нельзя
+	}
+	if StartProxyGuard != nil {
+		b.proxyGuard.Do(func() { go StartProxyGuard(b.DataDir) })
+	}
 	if Str(cur["pac"]) != "" {
 		return "В Windows включён сценарий автонастройки прокси: программы могут идти по нему, а не через UniConnect. Сценарий не изменён; если сайты идут мимо VPN, включите TUN или отключите сценарий в параметрах прокси Windows.", nil
 	}
@@ -108,6 +123,8 @@ func (b *Backend) takeProxy(httpPort, socksPort int) (string, error) {
 
 // dropProxy — вернуть системный прокси таким, каким он был до нас.
 func (b *Backend) dropProxy() {
+	b.proxyMu.Lock()
+	defer b.proxyMu.Unlock()
 	owned, prev, ours := b.proxyState()
 	if !owned {
 		return
@@ -122,7 +139,9 @@ func (b *Backend) dropProxy() {
 		b.Log("Системный прокси: не удалось прочитать настройки Windows: " + err.Error())
 		return // остаёмся владельцем: вернём при следующем отключении или запуске
 	}
-	if next := planDrop(cur, prev, ours); next == nil {
+	if next := planDrop(cur, prev, ours); next == nil && sameProxy(cur, prev) {
+		// прежние настройки уже вернул сторож
+	} else if next == nil {
 		b.Log("Системный прокси изменён не нами (пользователем или другой программой): оставляю как есть.")
 	} else {
 		if err := winProxy.write(next); err != nil {
@@ -132,6 +151,9 @@ func (b *Backend) dropProxy() {
 		if Truthy(next["enable"]) {
 			b.Log("Системный прокси: возвращён прежний адрес " + Str(next["server"]) + ".")
 		}
+	}
+	if winProxy.arm != nil {
+		winProxy.arm(false)
 	}
 	b.setProxyOwned(false, nil, nil)
 }
@@ -170,20 +192,14 @@ func (b *Backend) setSystemProxyNow(on bool) error {
 	b.op.Lock()
 	defer b.op.Unlock()
 	b.mu.Lock()
-	httpPort, socksPort := Int(b.ports["http"]), Int(b.ports["socks"])
-	ready := Str(b.status["state"]) == "on" && httpPort > 0
+	ready := Str(b.status["state"]) == "on" && Int(b.ports["http"]) > 0
 	b.mu.Unlock()
 	if !ready {
 		return errNoSwitch
 	}
-	note := ""
-	if on {
-		var err error
-		if note, err = b.takeProxy(httpPort, socksPort); err != nil {
-			return err
-		}
-	} else {
-		b.dropProxy()
+	note, err := b.syncProxy()
+	if err != nil {
+		return err
 	}
 	b.mu.Lock()
 	next := CopyM(b.status)

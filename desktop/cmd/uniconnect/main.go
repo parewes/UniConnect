@@ -105,6 +105,9 @@ func logLine(s string) {
 }
 
 func main() {
+	if runGuard(os.Args[1:]) {
+		return
+	}
 	debug.SetMemoryLimit(96 << 20) // мягкий предел памяти: сборщик мусора работает чаще, чем раздувается процесс
 	minimized := false
 	args := os.Args[1:]
@@ -147,6 +150,9 @@ func main() {
 	web, _ := fs.Sub(webFS, "web")
 	server = &app.Server{Token: hex.EncodeToString(tok), Web: web, Port: port, Service: serviceMode}
 	app.QuitApp = quit
+	if !serviceMode { // у службы свои параметры Windows: программ пользователя её прокси не касается
+		app.StartProxyGuard = launchGuard
+	}
 	backend = app.New(data, rt, root, func(name string, payload any) {
 		if name == "log" {
 			logLine(fmt.Sprint(payload))

@@ -319,6 +319,7 @@ func trayIcon(state string) []byte {
 
 func runUI(url, data string, minimized bool) {
 	appURL, dataDir = url, data
+	firstToEnd()
 	backend.WatchGames(onGame)
 	if !minimized {
 		go openWindow()
