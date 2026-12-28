@@ -184,6 +184,8 @@ func TestStrictCoreCheck(t *testing.T) {
 			}
 			if in.RouteSwitch {
 				mainSwitchConfig(gen.Config, mainOff)
+			} else {
+				keepModes(gen.Config)
 			}
 			h := selectionConfig(gen.Config, gen.ServerTags, groups, nil, "a", "", true, "b", true, true, []string{"a", "b", "c"}, false, mode == "rules")
 			if in.RouteSwitch && h.routeTo("g1") != "grp-g1" {

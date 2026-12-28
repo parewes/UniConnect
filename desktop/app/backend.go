@@ -222,6 +222,13 @@ type Backend struct {
 	smart                            *smartCtl         // умное переключение (smart.go)
 	hotGen                           atomic.Int64      // растёт при каждом переключении через API ядра
 	quitting                         atomic.Bool
+	liveOff                          atomic.Bool  // ядро упало после смены на ходу: до перезапуска программы так не меняем (live.go)
+	liveAt, launchedAt               atomic.Int64 // когда меняли на ходу и когда ядро запустили, мс
+	renewNext                        atomic.Bool  // следующее применение соединяется со всеми серверами заново
+	gapMu                            sync.Mutex
+	gapFree                          func() // снять фильтры, закрывающие прямой выход; nil — не стоят
+	gapTimer                         *time.Timer
+	gapPin                           atomic.Bool  // прямой выход закрыт до конца проверки, а не до смены состояния
 	proxyMu                          sync.Mutex   // прокси Windows ставит и снимает кто-то один
 	proxyGuard                       sync.Once    // сторож прокси запущен (proxyguard.go)
 	guardLast                        *guardJob    // под mu
@@ -403,6 +410,9 @@ func (b *Backend) setStatus(state string, extra M) {
 	b.status = Merge(M{"state": state}, extra)
 	st := Copy(b.status)
 	b.mu.Unlock()
+	if state == "on" || state == "error" { // «off» бывает и посреди восстановления после сбоя: там прямой выход ещё закрыт
+		b.releaseGap()
+	}
 	// Только событие status: полное состояние шлём отдельно при реальных изменениях.
 	// Раньше здесь был pushState на каждый шаг подключения — окно перерисовывалось
 	// 3–4 раза подряд, и главный экран «моргал».
@@ -1461,6 +1471,7 @@ func (b *Backend) ResetAll(o M) bool {
 	b.op.Lock()
 	b.disconnectLocked()
 	b.op.Unlock()
+	b.releaseGap()
 	waitGuard(b.guardFirewall(false))
 	_ = b.kill.Release(true)
 	b.zapret.Shutdown()

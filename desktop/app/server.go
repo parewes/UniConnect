@@ -76,6 +76,7 @@ func (s *Server) api() map[string]apiFn {
 		"toggle":   func(L) (any, error) { return nil, b.Toggle() },
 		"connect": func(L) (any, error) {
 			b.Log("Подключаюсь: команда из окна.")
+			b.renewNext.Store(b.statusState() == "on") // VPN уже работает: человек хочет соединиться с сервером заново
 			return nil, b.Connect()
 		},
 		"disconnect":              func(L) (any, error) { b.Disconnect(); return nil, nil },

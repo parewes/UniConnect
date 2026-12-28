@@ -1,9 +1,9 @@
-# Проверка следующей версии до выпуска: только ветка next-2.1. Ничего не публикует: ни релизов, ни файлов.
+# Проверка следующей версии до выпуска: ветки next-2.1 и live-apply. Ничего не публикует: ни релизов, ни файлов.
 # Конец вывода каждого шага попадает в пометку: её видно без входа в GitHub.
 name: next
 on:
   push:
-    branches: [next-2.1]
+    branches: [next-2.1, live-apply]
   workflow_dispatch:
 permissions:
   contents: read
@@ -51,10 +51,21 @@ jobs:
           { go vet ./... && go test -count=1 -v ./...; } > t.log 2>&1 || bad=1
           cat t.log
           short() { cut -c1-420 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}'; }
-          echo "::notice title=go $RUNNER_OS::passed $(grep -cE '^--- PASS' t.log || true), failed $(grep -cE '^--- FAIL' t.log || true), skipped $(grep -cE '^--- SKIP' t.log || true)%0A$(grep -E '^--- SKIP|AntiCheat|Exclusions|^ok|^FAIL' t.log | grep -v '=== RUN' | short)"
+          echo "::notice title=go $RUNNER_OS::passed $(grep -cE '^--- PASS' t.log || true), failed $(grep -cE '^--- FAIL' t.log || true), skipped $(grep -cE '^--- SKIP' t.log || true)%0A$(grep -E '^--- SKIP|AntiCheat|Exclusions|EditsKeep|TestGap|^ok|^FAIL' t.log | grep -v '=== RUN' | short)"
           if [ $bad != 0 ]; then echo "::error title=go $RUNNER_OS::$(grep -E '_test\.go:[0-9]+:|^ *--- FAIL|^FAIL|^panic|\.go:[0-9]+:[0-9]+:|cannot|undefined' t.log | head -n 70 | short)"; fi
           exit $bad
 
+      # Отдельно от остальных тестов: фильтры на несколько секунд закрывают интернет всей машине.
+      - name: The filters of Windows
+        if: (success() || failure()) && runner.os == 'Windows'
+        working-directory: desktop
+        run: |
+          bad=0
+          UNICONNECT_WFP=1 go test -count=1 -v ./wfp > w.log 2>&1 || bad=1
+          cat w.log
+          kind=notice; if [ $bad != 0 ]; then kind=error; fi
+          echo "::$kind title=filters of Windows::$(tail -n 25 w.log | cut -c1-400 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+          exit $bad
       - name: Installer
         if: (success() || failure()) && runner.os == 'Windows'
         working-directory: installer
@@ -125,6 +136,16 @@ jobs:
           cat s.log
           kind=notice; if [ $bad != 0 ]; then kind=error; fi
           echo "::$kind title=program $RUNNER_OS, core ${{ matrix.core }}::$(grep -v '^go: ' s.log | tail -n 40 | cut -c1-1500 | sed 's/^::error:://; s/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+          exit $bad
+      # В Windows — с настоящим адаптером VPN. Ядро main правила на ходу не меняет: с ним проверяется перезапуск без утечки.
+      - name: Changes while the VPN works
+        if: success() || failure()
+        run: |
+          bad=0; top="$PWD"
+          (cd app/desktop && go run ./tools/smoke -dir "$top/pkg/UniConnect" -live) > l.log 2>&1 || bad=1
+          cat l.log
+          kind=notice; if [ $bad != 0 ]; then kind=error; fi
+          echo "::$kind title=changes $RUNNER_OS, core ${{ matrix.core }}::$(grep -v '^go: ' l.log | tail -n 45 | cut -c1-2500 | sed 's/^::error:://; s/%/%25/g' | awk '{printf "%s%%0A", $0}')"
           exit $bad
       # Около десяти минут, поэтому с одним ядром: оно здесь только выполняет команды программы.
       - name: Smart switching

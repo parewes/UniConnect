@@ -124,6 +124,16 @@ func mainSwitchConfig(cfg M, mainOff bool) {
 	api["default_mode"] = map[bool]string{true: "Routes", false: "Rule"}[mainOff]
 }
 
+// keepModes — правила, которые никогда не срабатывают (сайтов .invalid не бывает). Ядро узнаёт о режимах mainSwitchConfig при
+// запуске, поэтому они есть и в остальных режимах: тогда «по правилам» включается и выключается без перезапуска.
+func keepModes(cfg M) {
+	if r := Obj(cfg["route"]); r != nil {
+		for _, m := range []string{"Rule", "Routes"} {
+			r["rules"] = append(Arr(r["rules"]), M{"clash_mode": m, "domain": L{"uniconnect.invalid"}, "action": "route", "outbound": "direct"})
+		}
+	}
+}
+
 // hostOfOutbound — адрес сервера в выходе ядра (для поиска того же сервера на других протоколах).
 func hostOfOutbound(o M) string {
 	switch Str(o["type"]) {

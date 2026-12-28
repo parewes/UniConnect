@@ -1,0 +1,173 @@
+package wfp
+
+import (
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"runtime"
+	"sync"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+// Hold — открытая сессия с фильтрами.
+type Hold struct {
+	once    sync.Once
+	session uintptr
+}
+
+// Open закрывает прямой выход всем, кроме программ allow (полные пути). Нужны права администратора.
+func Open(allow []string) (*Hold, error) {
+	if len(allow) == 0 {
+		return nil, errors.New("no programs to allow")
+	}
+	name, err := label("UniConnect", "Closed while the VPN core restarts")
+	if err != nil {
+		return nil, err
+	}
+	opts := wtFwpmSession0{displayData: *name, flags: cFWPM_SESSION_FLAG_DYNAMIC, txnWaitTimeoutInMSec: 5000}
+	h := &Hold{}
+	if err := fwpmEngineOpen0(nil, cRPC_C_AUTHN_WINNT, nil, &opts, unsafe.Pointer(&h.session)); err != nil {
+		return nil, fmt.Errorf("FwpmEngineOpen0: %w", err)
+	}
+	if err := h.install(rulesFor(allow)); err != nil {
+		h.Close()
+		return nil, err
+	}
+	return h, nil
+}
+
+// Close убирает все фильтры сразу.
+func (h *Hold) Close() {
+	h.once.Do(func() { _ = fwpmEngineClose0(h.session) })
+}
+
+func label(name, about string) (*wtFwpmDisplayData0, error) {
+	n, err := windows.UTF16PtrFromString(name)
+	if err != nil {
+		return nil, err
+	}
+	a, err := windows.UTF16PtrFromString(about)
+	if err != nil {
+		return nil, err
+	}
+	return &wtFwpmDisplayData0{name: n, description: a}, nil
+}
+
+// install — все фильтры одной транзакцией: либо действуют все, либо ни одного.
+func (h *Hold) install(rules []rule) (err error) {
+	if err := fwpmTransactionBegin0(h.session, 0); err != nil {
+		return fmt.Errorf("FwpmTransactionBegin0: %w", err)
+	}
+	defer func() {
+		if err != nil {
+			_ = fwpmTransactionAbort0(h.session)
+		}
+	}()
+	layer, err := windows.GenerateGUID()
+	if err != nil {
+		return err
+	}
+	name, err := label("UniConnect", "")
+	if err != nil {
+		return err
+	}
+	if err := fwpmSubLayerAdd0(h.session, &wtFwpmSublayer0{subLayerKey: layer, displayData: *name, weight: ^uint16(0)}, 0); err != nil {
+		return fmt.Errorf("FwpmSubLayerAdd0: %w", err)
+	}
+	for _, r := range rules {
+		for _, v6 := range []bool{false, true} {
+			if err := h.add(layer, r, v6); err != nil {
+				return fmt.Errorf("%s: %w", r.name, err)
+			}
+		}
+	}
+	if err := fwpmTransactionCommit0(h.session); err != nil {
+		return fmt.Errorf("FwpmTransactionCommit0: %w", err)
+	}
+	return nil
+}
+
+func (h *Hold) add(layer windows.GUID, r rule, v6 bool) error {
+	conds, keep, free, err := conditions(r, v6)
+	defer free()
+	if err != nil {
+		return err
+	}
+	if len(r.nets) > 0 && len(conds) == 0 {
+		return nil // в этом правиле нет адресов этой версии IP
+	}
+	name, err := label("UniConnect: "+r.name, "")
+	if err != nil {
+		return err
+	}
+	f := &wtFwpmFilter0{displayData: *name, subLayerKey: layer, layerKey: cFWPM_LAYER_ALE_AUTH_CONNECT_V4,
+		weight: wtFwpValue0{_type: cFWP_UINT8, value: uintptr(r.weight)}, action: wtFwpmAction0{_type: cFWP_ACTION_PERMIT}}
+	if v6 {
+		f.layerKey = cFWPM_LAYER_ALE_AUTH_CONNECT_V6
+	}
+	if r.block {
+		f.action._type = cFWP_ACTION_BLOCK
+	}
+	if len(conds) > 0 {
+		f.numFilterConditions, f.filterCondition = uint32(len(conds)), &conds[0]
+	}
+	var id uint64
+	err = fwpmFilterAdd0(h.session, f, 0, &id)
+	runtime.KeepAlive(conds)
+	runtime.KeepAlive(keep)
+	if err != nil {
+		return fmt.Errorf("FwpmFilterAdd0: %w", err)
+	}
+	return nil
+}
+
+// conditions — условия правила в записи WFP. Одинаковые поля складываются как «или», разные — как «и».
+// keep держит в памяти то, на что условия ссылаются числом-адресом: сборщик мусора таких ссылок не видит.
+func conditions(r rule, v6 bool) (conds []wtFwpmFilterCondition0, keep []any, free func(), err error) {
+	free = func() {}
+	if r.loopback {
+		conds = append(conds, wtFwpmFilterCondition0{fieldKey: cFWPM_CONDITION_FLAGS, matchType: cFWP_MATCH_FLAGS_ALL_SET,
+			conditionValue: wtFwpConditionValue0{_type: cFWP_UINT32, value: uintptr(cFWP_CONDITION_FLAG_IS_LOOPBACK)}})
+	}
+	if r.app != "" {
+		path, err := windows.UTF16PtrFromString(r.app)
+		if err != nil {
+			return nil, nil, free, err
+		}
+		blob := new(*wtFwpByteBlob)
+		if err := fwpmGetAppIdFromFileName0(path, unsafe.Pointer(blob)); err != nil {
+			return nil, nil, free, fmt.Errorf("FwpmGetAppIdFromFileName0: %w", err)
+		}
+		keep, free = append(keep, blob), func() { fwpmFreeMemory0(unsafe.Pointer(blob)) }
+		conds = append(conds, wtFwpmFilterCondition0{fieldKey: cFWPM_CONDITION_ALE_APP_ID, matchType: cFWP_MATCH_EQUAL,
+			conditionValue: wtFwpConditionValue0{_type: cFWP_BYTE_BLOB_TYPE, value: uintptr(unsafe.Pointer(*blob))}})
+	}
+	if r.port != 0 {
+		conds = append(conds, wtFwpmFilterCondition0{fieldKey: cFWPM_CONDITION_IP_REMOTE_PORT, matchType: cFWP_MATCH_EQUAL,
+			conditionValue: wtFwpConditionValue0{_type: cFWP_UINT16, value: uintptr(r.port)}})
+		for _, proto := range []wtIPProto{cIPPROTO_UDP, cIPPROTO_TCP} {
+			conds = append(conds, wtFwpmFilterCondition0{fieldKey: cFWPM_CONDITION_IP_PROTOCOL, matchType: cFWP_MATCH_EQUAL,
+				conditionValue: wtFwpConditionValue0{_type: cFWP_UINT8, value: uintptr(proto)}})
+		}
+	}
+	for _, n := range r.nets {
+		if n.Addr().Is6() != v6 {
+			continue
+		}
+		c := wtFwpmFilterCondition0{fieldKey: cFWPM_CONDITION_IP_REMOTE_ADDRESS, matchType: cFWP_MATCH_EQUAL}
+		if v6 {
+			m := &wtFwpV6AddrAndMask{addr: n.Addr().As16(), prefixLength: uint8(n.Bits())}
+			keep = append(keep, m)
+			c.conditionValue = wtFwpConditionValue0{_type: cFWP_V6_ADDR_MASK, value: uintptr(unsafe.Pointer(m))}
+		} else {
+			a := n.Addr().As4()
+			m := &wtFwpV4AddrAndMask{addr: binary.BigEndian.Uint32(a[:]), mask: ^uint32(0) << (32 - n.Bits())}
+			keep = append(keep, m)
+			c.conditionValue = wtFwpConditionValue0{_type: cFWP_V4_ADDR_MASK, value: uintptr(unsafe.Pointer(m))}
+		}
+		conds = append(conds, c)
+	}
+	return conds, keep, free, nil
+}

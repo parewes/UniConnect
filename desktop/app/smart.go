@@ -370,7 +370,8 @@ func (b *Backend) smartTick() time.Duration {
 	for _, tag := range sortedTags(used) {
 		if len(h.smart[tag]) > 1 {
 			managed = true
-			if b.smartGroup(h, tag, game, c.seen[tag] != h) {
+			// правка, применённая на ходу, — не новое подключение: менять сервер сразу, без проверок, не из-за чего
+			if b.smartGroup(h, tag, game, c.seen[tag] != h && !(h.kept && c.seen[tag] != nil)) {
 				c.seen[tag] = h
 			}
 		}

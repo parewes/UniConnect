@@ -1801,7 +1801,7 @@ function logSrc(l) {
   if (/zapret|winws/i.test(l)) return 'zapret';
   if (/WARP|Cloudflare/.test(l)) return 'warp';
   if (/подписк|Подписк|сервер(ы|ов)? добав|Пинг|пинг/.test(l)) return 'subs';
-  if (/Подключ|Переподключ|Ядро|Отключ|TUN|прокси|Попытка|восстановить|Диагностика|Гео-баз|набор правил/i.test(l)) return 'conn';
+  if (/Подключ|Переподключ|Применяю изменения|Изменения применены|Прямой выход|Ядро|Отключ|TUN|прокси|Попытка|восстановить|Диагностика|Гео-баз|набор правил/i.test(l)) return 'conn';
   return 'app';
 }
 let logSrcF = 'all';
@@ -2284,7 +2284,7 @@ function warpModeCard() {
   const w = S.warp ?? { on: false, mode: 'chain', configured: false };
   const server = S.servers.find((x) => x.id === S.selectedServerId && !x.warp);
   return h('div', { class: 'card' }, h('h2', {}, 'WARP: включение и режим'),
-    Row('Включить WARP', w.configured ? 'Переключатель на главной делает то же самое. Изменение применяется сразу, VPN переподключится сам' : 'WARP ещё не создан. При включении UniConnect сам зарегистрирует его в Cloudflare, это займёт несколько секунд',
+    Row('Включить WARP', w.configured ? 'Переключатель на главной делает то же самое. Изменение применяется сразу, VPN при этом продолжает работать' : 'WARP ещё не создан. При включении UniConnect сам зарегистрирует его в Cloudflare, это займёт несколько секунд',
       Switch(!!w.on, () => toggleWarp())),
     Row('Режим', !w.on ? 'Выключен: трафик идёт только через ваш сервер, без Cloudflare WARP'
       : w.mode === 'solo' ? 'Только WARP: трафик идёт прямо в Cloudflare, без вашего сервера'

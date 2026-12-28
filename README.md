@@ -229,4 +229,4 @@ UniConnect is a client and doesn't provide VPN servers. Use it in line with the 
 
 [sing-box](https://github.com/SagerNet/sing-box) · [Xray-core](https://github.com/XTLS/Xray-core) · [mihomo](https://github.com/MetaCubeX/mihomo) · [Zapret](https://github.com/bol-van/zapret) and the [Flowseal bundle](https://github.com/Flowseal/zapret-discord-youtube) · [TG WS Proxy](https://github.com/Flowseal/tg-ws-proxy) · [Wintun](https://www.wintun.net/) · [go-webview2](https://github.com/jchv/go-webview2) · [zashboard](https://github.com/Zephyruso/zashboard) · [MetaCubeXD](https://github.com/MetaCubeX/metacubexd) · flags from [Noto Color Emoji](https://github.com/googlefonts/noto-emoji) (OFL).
 
-UniConnect Core is built from these projects' sources and keeps their licenses (sing-box, Xray-core and mihomo: GPL-3.0). The app itself is [MIT](LICENSE).
+UniConnect Core is built from these projects' sources and keeps their licenses (sing-box, Xray-core and mihomo: GPL-3.0). The app itself is [MIT](LICENSE). The bindings of the Windows Filtering Platform in `desktop/wfp` come from [WireGuard for Windows](https://git.zx2c4.com/wireguard-windows/) (MIT).

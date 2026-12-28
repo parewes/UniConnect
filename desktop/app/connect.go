@@ -217,7 +217,7 @@ func (b *Backend) scheduleReconnect(d time.Duration, reason string) {
 	b.reconnect = time.AfterFunc(d, func() {
 		b.safe(func() {
 			if reason != "" {
-				b.Log("Переподключаюсь: " + reason)
+				b.Log("Применяю изменения: " + reason)
 			}
 			_ = b.Connect()
 		})
@@ -247,6 +247,7 @@ func (b *Backend) Disconnect() {
 	b.op.Lock()
 	defer b.op.Unlock()
 	b.disconnectLocked()
+	b.releaseGap()
 	b.releaseKill()
 }
 
@@ -508,7 +509,7 @@ func (b *Backend) onCoreExit(code int, tail []string) {
 		return
 	}
 	b.mu.Lock()
-	wasTun := Truthy(b.status["tun"])
+	wasTun, mainOff := Truthy(b.status["tun"]), Truthy(b.status["mainOff"])
 	ks := Truthy(b.settings()["killSwitch"])
 	b.mu.Unlock()
 	// Windows завершает сеанс и сама закрыла ядро: это не сбой. Прокси и блокировку в такой момент ставить нельзя: они
@@ -516,6 +517,14 @@ func (b *Backend) onCoreExit(code int, tail []string) {
 	pause := time.Duration(0)
 	if uint32(code) == coreEndedByWindows {
 		pause = 20 * time.Second
+	}
+	if pause == 0 && b.gapMatters(wasTun, mainOff) {
+		b.holdGap() // первым делом: адаптера уже нет, и программы пошли бы напрямую
+	}
+	byLive := pause == 0 && time.Since(time.UnixMilli(b.liveAt.Load())) < liveCrash
+	if byLive {
+		b.liveOff.Store(true)
+		b.Log("Ядро остановилось сразу после смены настроек на ходу: до перезапуска программы буду менять их с перезапуском ядра.")
 	}
 	if ks && pause == 0 && !b.quitting.Load() {
 		go func() {
@@ -541,8 +550,8 @@ func (b *Backend) onCoreExit(code int, tail []string) {
 			b.tunRetries++
 			b.tunSlot = (b.tunSlot + 1) % len(tunNames)
 			b.Log("Адрес или имя адаптера TUN заняты: переподключаюсь с другим адресом и именем адаптера, TUN остаётся включённым.")
-		} else if wasTun && pause == 0 {
-			b.tunBroken = true
+		} else if wasTun && pause == 0 && b.autoRetries > 1 && time.Since(time.UnixMilli(b.launchedAt.Load())) < tunProved && !byLive {
+			b.tunBroken = true // второй раз подряд сразу после запуска. С первого раза не отказываемся: без TUN программы показали бы настоящий IP
 		}
 		b.Log(fmt.Sprintf("Пробую восстановить подключение автоматически (попытка %d из 2)…", b.autoRetries))
 		b.setStatus("connecting", nil)
@@ -573,24 +582,13 @@ func (b *Backend) launch(p *prepared) error {
 		return err
 	}
 	b.tunSlot = p.slot
-	if p.tg != nil {
-		o := *p.tg
-		b.mu.Lock()
-		o.cf = Truthy(Path(b.state, "zapret", "tgwsCf")) // выключатель мог измениться уже после сборки конфигурации
-		b.mu.Unlock()
-		b.tg.configure(o)
-	}
+	b.configureTg(p)
+	b.liveAt.Store(0)
+	b.launchedAt.Store(time.Now().UnixMilli())
 	if err := b.core.Start(cfgPath, Int(p.meta["apiPort"])); err != nil {
 		return err
 	}
-	httpPort, socksPort := Int(p.meta["httpPort"]), Int(p.meta["socksPort"])
-	b.mu.Lock()
-	b.zd, b.lastResolved, b.mainSwitch, b.routeSel, b.autoNames, b.hot, b.live = p.zd, p.resolved, p.mainSwitch, p.routeSel, p.autoNames, p.hot, p
-	b.selNow, b.modeNow, b.exitCache = map[string]string{}, "", nil
-	b.httpPort = httpPort
-	b.apiInfo = M{"kind": "singbox", "apiPort": p.meta["apiPort"], "probePort": p.meta["probePort"], "secret": p.secret}
-	b.ports = M{"socks": socksPort, "http": httpPort, "lan": p.lan}
-	b.mu.Unlock()
+	b.adopt(p)
 	return nil
 }
 
@@ -653,16 +651,17 @@ func localOnlyNote(tunWanted, tun, sysProxy bool) string {
 
 func (b *Backend) connectLocked(manual bool) error { return b.connectTry(manual, 0) }
 
-// connectTry — подключение или смена конфигурации. Если VPN уже работает, новая конфигурация сначала собирается и
-// проверяется ядром, и только потом старое ядро останавливается. Полностью без паузы сменить её нельзя: адаптер TUN
-// и порты одни, поэтому на время перезапуска ядра (обычно до секунды) соединения рвутся. Не запустилась новая —
-// возвращается прежняя.
+// connectTry — подключение или смена конфигурации. Если VPN уже работает, ядро принимает новую конфигурацию на ходу
+// (live.go). Когда так нельзя, она сначала проверяется ядром, и только потом старое ядро останавливается: соединения рвутся,
+// но напрямую в эти секунды никто не выходит. Не запустилась новая — возвращается прежняя.
 func (b *Backend) connectTry(manual bool, depth int) (err error) {
 	t0 := time.Now()
 	old := b.liveSnapshot()
 	gen := b.hotGen.Load()
-	swapped := false   // старое ядро уже остановлено
-	delegated := false // итог уже обработал повторный вызов
+	renew := b.renewNext.Swap(false) && old != nil // сервер завис: соединиться со всеми заново
+	applied := false                               // сменили на ходу, ядро не останавливалось
+	swapped := false                               // старое ядро уже остановлено
+	delegated := false                             // итог уже обработал повторный вызов
 	if old == nil {
 		b.disconnectLocked()
 	}
@@ -772,20 +771,50 @@ func (b *Backend) connectTry(manual bool, depth int) (err error) {
 			return lastErr // старое ядро ещё работает: просто остаёмся на нём
 		}
 		if lastErr == nil && old != nil && !swapped {
-			if lastErr = b.checkConfig(p.data); lastErr != nil {
-				return lastErr
-			}
 			// пока собирали конфиг, в работающем ядре что-то переключили (сервер, маршрут): собираем заново
-			if b.hotGen.Load() != gen && depth < 2 {
+			stale := func() bool { return b.hotGen.Load() != gen && depth < 3 }
+			if stale() {
 				delegated = true
+				b.renewNext.Store(renew)
 				return b.connectTry(manual, depth+1)
 			}
+			why := b.applyLive(old, p, renew)
+			if why == nil {
+				b.mu.Lock()
+				b.liveSelected = selected
+				b.mu.Unlock()
+				if stale() { // и во время применения тоже: новый конфиг мог вернуть прежний выбор
+					delegated = true
+					return b.connectTry(manual, depth+1)
+				}
+				st, applied = p, true
+				break
+			}
+			gone := errors.Is(why, errCoreGone)
+			if !gone {
+				if lastErr = b.checkConfig(p.data); lastErr != nil {
+					return lastErr
+				}
+				if stale() {
+					delegated = true
+					return b.connectTry(manual, depth+1)
+				}
+			}
+			for i := 0; gone && i < 40 && b.statusState() == "on"; i++ { // onCoreExit сначала приберёт за упавшим ядром
+				time.Sleep(50 * time.Millisecond)
+			}
 			b.mu.Lock()
-			old.sel, old.mode = b.selNow, b.modeNow
-			old.selected, old.status = OrS(b.liveSelected, old.selected), CopyM(b.status)
-			old.mainOff = Truthy(b.status["mainOff"])
+			old.sel, old.mode, old.selected = b.selNow, b.modeNow, OrS(b.liveSelected, old.selected)
+			if !gone {
+				old.status, old.mainOff = CopyM(b.status), Truthy(b.status["mainOff"])
+			}
 			b.mu.Unlock()
 			swapped = true
+			note := "Перезапускаю ядро: " + restartWhy(why) + "."
+			if b.gapMatters(old.prep.tun, old.mainOff) && b.holdGap() {
+				note += " На эти секунды прямой выход закрыт, настоящий IP не виден."
+			}
+			b.Log(note)
 			b.setStatus("connecting", M{"swap": true, "tun": old.prep.tun, "serverName": old.status["serverName"], "since": old.status["since"], "mainOff": old.mainOff})
 			b.stopCoreLocked()
 		}
@@ -855,7 +884,9 @@ func (b *Backend) connectTry(manual bool, depth int) (err error) {
 	}
 	b.mu.Lock()
 	steps := b.lastSteps
-	b.lastConnectMs = time.Since(t0).Milliseconds()
+	if !applied {
+		b.lastConnectMs = time.Since(t0).Milliseconds()
+	}
 	b.liveSelected = selected
 	b.mu.Unlock()
 	if steps != "" {
@@ -866,7 +897,11 @@ func (b *Backend) connectTry(manual bool, depth int) (err error) {
 		shown = Str(eff.group["name"]) + "» (группа, начинает с «" + shown
 		via += ")"
 	}
-	b.Log(fmt.Sprintf("Подключено за %.1f с%s: «%s»%s, ядро UniConnect Core, %s", time.Since(t0).Seconds(), steps, shown, via, how))
+	if applied {
+		b.Log(fmt.Sprintf("Изменения применены за %.1f с%s: VPN и маршруты продолжали работать.", time.Since(t0).Seconds(), steps))
+	} else {
+		b.Log(fmt.Sprintf("Подключено за %.1f с%s: «%s»%s, ядро UniConnect Core, %s", time.Since(t0).Seconds(), steps, shown, via, how))
+	}
 	b.killArmed = true
 	b.releaseKill()
 	b.mu.Lock()
@@ -894,6 +929,9 @@ func (b *Backend) connectTry(manual bool, depth int) (err error) {
 	}
 	b.setStatus("on", Merge(M{"since": since, "warnings": ToL(warnings), "tun": st.tun, "sysProxy": sysProxy, "serverName": name, "mainOff": mainOff, "routes": routes}, sf))
 	b.startWatchdog()
+	if applied && b.hotGen.Load() != gen { // переключили что-то в последний миг: статус и конфиг ещё раз сверятся с выбором
+		b.scheduleReconnect(500*time.Millisecond, "")
+	}
 	return nil
 }
 
@@ -1028,12 +1066,22 @@ func (b *Backend) prepareCore(tun bool, slot int, eff *effective, set M) (*prepa
 	if socksPort != Int(set["socksPort"]) || httpPort != Int(set["httpPort"]) {
 		note("Порты заняты другой программой, использую %d и %d.", socksPort, httpPort)
 	}
-	apiPort, err := freePortOr(apiPortDefault, ports, own)
+	// у работающего ядра порт API на ходу не сменить: он остаётся прежним, даже если освободился обычный
+	apiStart, probeStart := apiPortDefault, 0
+	b.mu.Lock()
+	if b.live != nil && Int(b.apiInfo["apiPort"]) > 0 {
+		apiStart, probeStart = Int(b.apiInfo["apiPort"]), Int(b.apiInfo["probePort"])
+	}
+	b.mu.Unlock()
+	apiPort, err := freePortOr(apiStart, ports, own)
 	if err != nil {
 		return nil, err
 	}
 	ports[apiPort] = true
-	probePort, err := freePortOr(apiPort+1, ports, own)
+	if probeStart == 0 {
+		probeStart = apiPort + 1
+	}
+	probePort, err := freePortOr(probeStart, ports, own)
 	if err != nil {
 		return nil, err
 	}
@@ -1200,6 +1248,9 @@ func (b *Backend) prepareCore(tun bool, slot int, eff *effective, set M) (*prepa
 		mainSwitchConfig(gen.Config, mainOff)
 	case mainOff:
 		mainOffConfig(gen.Config)
+	}
+	if !switchable {
+		keepModes(gen.Config)
 	}
 	p.mainSwitch = switchable
 	if switchable {
@@ -1579,6 +1630,7 @@ func (b *Backend) watchdogTick() {
 	if mode == "" || mode == "selected" {
 		// «Мой сервер»: не ищем другой и не меняем выбор — просто переподключаемся к нему.
 		b.Log("Автоподключение: выбранный сервер не отвечает — переподключаюсь к нему, сервер не меняю.")
+		b.renewNext.Store(true)
 		if err := b.Connect(); err != nil {
 			b.Log("Автоподключение: " + strings.SplitN(err.Error(), "\n", 2)[0])
 		}
@@ -1588,6 +1640,7 @@ func (b *Backend) watchdogTick() {
 	b.autoBad[bad] = time.Now()
 	b.mu.Unlock()
 	b.Log("Автоподключение: сервер не отвечает, ищу другой из списка…")
+	b.renewNext.Store(true)
 	if _, err := b.AutoConnect(M{"exclude": L{bad}}); err != nil {
 		b.Log("Автоподключение: " + strings.SplitN(err.Error(), "\n", 2)[0])
 	}

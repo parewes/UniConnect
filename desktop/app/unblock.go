@@ -318,20 +318,7 @@ func (b *Backend) UnblockTest(id string, o M) (M, error) {
 	if !b.core.Installed() {
 		return nil, errors.New("нет ядра UniConnect Core")
 	}
-	// TUN основного подключения перехватил бы проверку: на время проверки отключаемся
-	was, wasMainOff := b.statusState(), b.mainOffNow()
-	if was == "on" || was == "connecting" {
-		b.Log("Проверка обхода: подключение выключено на время проверки.")
-		b.Disconnect()
-		defer func() {
-			b.Log("Проверка обхода закончена, подключаюсь обратно.")
-			if wasMainOff {
-				_ = b.SetMain(false)
-			} else {
-				_ = b.Connect()
-			}
-		}()
-	}
+
 	if fpMode := OrS(Str(b.settings()["tlsFingerprint"]), "auto"); fpMode != "server" {
 		fp := ""
 		if fpMode == "auto" {
@@ -361,6 +348,15 @@ func (b *Backend) UnblockTest(id string, o M) (M, error) {
 		}
 	}
 	pinServerIPs(cfg, resolved)
+	// TUN основного подключения перехватил бы проверку: на время проверки отключаемся
+	if was := b.statusState(); was == "on" || was == "connecting" {
+		b.Log("Проверка обхода: подключение выключено на время проверки.")
+		resume := b.pauseVPN()
+		defer func() {
+			b.Log("Проверка обхода закончена, подключаюсь обратно.")
+			resume()
+		}()
+	}
 	b.Log(fmt.Sprintf("Проверка обхода «%s»: %d вариантов…", Str(server["name"]), len(tags)))
 	res, err := b.runProbe(cfg, tags)
 	if err != nil {

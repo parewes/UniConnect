@@ -6,6 +6,7 @@
 //	go run ./tools/smoke -dir <распакованная папка UniConnect>
 //	go run ./tools/smoke -dir <папка> -proxy    # Windows, только тестовая машина: остаётся ли прокси в параметрах (proxy_windows.go)
 //	go run ./tools/smoke -dir <папка> -smart    # умное переключение: серверы с задержкой, потерями и сбоями (smart.go)
+//	go run ./tools/smoke -dir <папка> -live     # правки во время работы: VPN не прерывается, утечек нет (live.go; Windows — только тестовая машина)
 package main
 
 import (
@@ -48,6 +49,7 @@ func main() {
 	dir := flag.String("dir", "", "папка с UniConnect и bin/uniconnect-core")
 	proxy := flag.Bool("proxy", false, "проверить, что прокси не остаётся в параметрах Windows")
 	smart := flag.Bool("smart", false, "проверить умное переключение серверов (около десяти минут)")
+	live := flag.Bool("live", false, "проверить, что правки не прерывают VPN и не показывают настоящий IP")
 	flag.Parse()
 	check, done := run, "программа и ядро работают, сайт открылся через сервер"
 	if *proxy {
@@ -55,6 +57,9 @@ func main() {
 	}
 	if *smart {
 		check, done = checkSmart, "сервер меняется только тогда, когда это нужно"
+	}
+	if *live {
+		check, done = checkLive, "правки не прерывают VPN, мимо него ничего не уходит"
 	}
 	if err := check(*dir); err != nil {
 		// строка «::error::» видна в GitHub Actions как пометка у шага
@@ -113,7 +118,9 @@ func exeName(name string) string {
 
 // startServer — тестовый сервер: то же ядро в роли сервера Shadowsocks. Всё, что через него идёт, попадает на один сайт, кроме
 // порта 443: замер задержки в ядре всегда идёт на настоящий www.gstatic.com, подделать его сертификат нельзя.
-func startServer(dir, tmp string) (link string, log *journal, stop func(), err error) {
+// open — на тестовый сайт попадает только порт 80, а остальное идёт куда просили: с включённым адаптером через сервер
+// проходит и DNS самой машины.
+func startServer(dir, tmp string, open bool) (link string, log *journal, stop func(), err error) {
 	coreBin := filepath.Join(dir, "bin", exeName("uniconnect-core"))
 	out, err := exec.Command(coreBin, "version").CombinedOutput()
 	if err != nil {
@@ -141,6 +148,9 @@ func startServer(dir, tmp string) (link string, log *journal, stop func(), err e
 	port := freePort()
 	file := filepath.Join(tmp, "server.json")
 	cfg := fmt.Sprintf(`{"log":{"level":"info"},"inbounds":[{"type":"shadowsocks","tag":"in","listen":"127.0.0.1","listen_port":%d,"method":"aes-128-gcm","password":"smoke-test"}],"outbounds":[{"type":"direct","tag":"direct"}],"route":{"rules":[{"port":443,"network":"tcp","action":"route","outbound":"direct","override_address":"127.0.0.1","override_port":%d},{"action":"route-options","override_address":"127.0.0.1","override_port":%d}],"final":"direct"}}`, port, probe.l.Addr().(*net.TCPAddr).Port, site.Addr().(*net.TCPAddr).Port)
+	if open {
+		cfg = fmt.Sprintf(`{"log":{"level":"info"},"inbounds":[{"type":"shadowsocks","tag":"in","listen":"127.0.0.1","listen_port":%d,"method":"aes-128-gcm","password":"smoke-test"}],"outbounds":[{"type":"direct","tag":"direct"}],"route":{"rules":[{"port":80,"network":"tcp","action":"route","outbound":"direct","override_address":"127.0.0.1","override_port":%d}],"final":"direct"}}`, port, site.Addr().(*net.TCPAddr).Port)
+	}
 	if err := os.WriteFile(file, []byte(cfg), 0o600); err != nil {
 		return "", nil, nil, err
 	}
@@ -150,9 +160,12 @@ func startServer(dir, tmp string) (link string, log *journal, stop func(), err e
 	if err := srv.Start(); err != nil {
 		return "", nil, nil, err
 	}
+	serverPID = srv.Process.Pid
 	link = fmt.Sprintf("ss://%s@127.0.0.1:%d#smoke", base64.RawURLEncoding.EncodeToString([]byte("aes-128-gcm:smoke-test")), port)
 	return link, log, func() { _ = srv.Process.Kill(); _, _ = srv.Process.Wait(); _, _ = site.Close(), probe.l.Close() }, nil
 }
+
+var serverPID int // ядро, которое изображает сервер
 
 // program — запущенный UniConnect.
 type program struct {
@@ -304,7 +317,7 @@ func run(dir string) error {
 		return err
 	}
 	defer os.RemoveAll(tmp)
-	link, serverLog, stop, err := startServer(dir, tmp)
+	link, serverLog, stop, err := startServer(dir, tmp, false)
 	if err != nil {
 		return err
 	}

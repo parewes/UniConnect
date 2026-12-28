@@ -127,7 +127,7 @@ func checkProxy(dir string) error {
 	if err != nil {
 		return err
 	}
-	link, _, stop, err := startServer(dir, tmp)
+	link, _, stop, err := startServer(dir, tmp, false)
 	if err != nil {
 		return err
 	}

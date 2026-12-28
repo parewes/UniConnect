@@ -85,14 +85,15 @@ type stream struct {
 	mu   sync.Mutex
 	last time.Time
 	err  error
+	body io.Closer
 }
 
-func openStream(client *http.Client) (*stream, error) {
-	res, err := client.Get("http://example.com/stream")
+func openStream(client *http.Client, link string) (*stream, error) {
+	res, err := client.Get(link)
 	if err != nil {
 		return nil, err
 	}
-	s := &stream{last: time.Now()}
+	s := &stream{last: time.Now(), body: res.Body}
 	go func() {
 		defer res.Body.Close()
 		b := make([]byte, 100)
@@ -118,6 +119,21 @@ func (s *stream) state() (flows, closed bool) {
 	return s.err == nil && time.Since(s.last) < 3*time.Second, s.err != nil
 }
 
+func (s *stream) close() { _ = s.body.Close() }
+
+// check — соединение живо: данные идут.
+func (s *stream) check() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.err != nil {
+		return s.err
+	}
+	if d := time.Since(s.last); d > time.Second {
+		return fmt.Errorf("данных нет %.1f с", d.Seconds())
+	}
+	return nil
+}
+
 func checkSmart(dir string) error {
 	dir, err := filepath.Abs(dir)
 	if err != nil {
@@ -127,7 +143,7 @@ func checkSmart(dir string) error {
 	if err != nil {
 		return err
 	}
-	link, _, stop, err := startServer(dir, tmp)
+	link, _, stop, err := startServer(dir, tmp, false)
 	if err != nil {
 		return err
 	}
@@ -231,7 +247,7 @@ func checkSmart(dir string) error {
 			if err := opens(); err != nil {
 				return err
 			}
-			first, err = openStream(client)
+			first, err = openStream(client, "http://example.com/stream")
 			return err
 		}},
 		{"один долгий ответ сервер не меняет", func() error {
@@ -252,7 +268,7 @@ func checkSmart(dir string) error {
 			return opens()
 		}},
 		{"сервер замолчал: быстрый переход, его соединения закрыты", func() error {
-			if second, err = openStream(client); err != nil {
+			if second, err = openStream(client, "http://example.com/stream"); err != nil {
 				return err
 			}
 			roads["middle"].dead.Store(true)
