@@ -64,7 +64,7 @@ func install(auto bool) {
 	_, goErr := os.Stat(filepath.Join(dir, "UniConnect.exe"))
 	update := statErr == nil || goErr == nil
 	st := &uiState{progress: -1, showChecks: true, button: win.L("Установить", "Install"), title: win.L("Установка UniConnect ", "Install UniConnect ") + version,
-		text: win.L("VPN-клиент для Windows: Xray и sing-box, Zapret, WARP, веб-панель.\n\nПапка установки:\n", "VPN client for Windows: Xray and sing-box, Zapret, WARP, web panel.\n\nInstall folder:\n") + dir}
+		text: win.L("VPN-клиент для Windows: своё ядро в трёх вариантах, Zapret, WARP, веб-панель.\n\nПапка установки:\n", "VPN client for Windows: a core of its own in three editions, Zapret, WARP, web panel.\n\nInstall folder:\n") + dir}
 	if update {
 		st.title = win.L("Обновление UniConnect до ", "Update UniConnect to ") + version
 		st.text = win.L("UniConnect уже установлен. Программа обновится, ваши серверы и настройки останутся на месте.\n\nПапка:\n", "UniConnect is already installed. It will be updated, your servers and settings stay in place.\n\nFolder:\n") + dir
@@ -151,6 +151,9 @@ func doInstall(dir string, desktop bool, progress func(string, float64)) error {
 		// версия на Go: окно и backend в UniConnect.exe, ядро в bin; Electron и Node больше не нужны
 		for _, old := range []string{"launcher", filepath.Join("runtime", "electron"), "Запустить.bat", "Собрать UniConnect.exe.bat"} {
 			os.RemoveAll(filepath.Join(dir, old))
+		}
+		if _, err := os.Stat(filepath.Join(dir, "bin", "cores.json")); err == nil { // вместо одного прежнего ядра — три новых
+			os.Remove(filepath.Join(dir, "bin", "uniconnect-core.exe"))
 		}
 	} else if win.ElectronReady(dir) {
 		progress(win.L("Окно приложения уже скачано", "App window already downloaded"), 0.9)

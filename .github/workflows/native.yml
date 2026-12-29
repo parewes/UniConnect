@@ -138,6 +138,7 @@ jobs:
             (cd app/installer && go run ./tools/winres -arch amd64 -ico ../app/assets/icon.ico -manifest ../desktop/cmd/uniconnect/uniconnect.manifest -desc UniConnect -file UniConnect -version "$ver" -o ../desktop/cmd/uniconnect/rsrc_windows_amd64.syso)
           fi
           (cd app/desktop && go build -trimpath -ldflags "$flags" -o "../../pkg/UniConnect/UniConnect$ext" ./cmd/uniconnect)
+          printf '{\n  "desktop_commit": "%s",\n  "core_commit": "%s",\n  "go": "%s"\n}\n' "$(git -C app rev-parse HEAD)" "$(git -C core rev-parse HEAD)" "$(go env GOVERSION)" > pkg/UniConnect/build.json
       - name: The core takes the configs
         run: |
           bad=0; ext=''; if [ "$RUNNER_OS" = Windows ]; then ext=.exe; fi
@@ -206,7 +207,7 @@ jobs:
         if: runner.os == 'Windows' && matrix.core == 'native-2.1' && github.ref_name == 'native-2.1'
         uses: actions/upload-artifact@v4
         with:
-          name: UniConnect-2.1.0-updated-windows-x64
+          name: program-windows-x64
           path: pkg/UniConnect
           if-no-files-found: error
           retention-days: 30
@@ -220,3 +221,29 @@ jobs:
           $rights = if ($text -match 'requestedExecutionLevel level="(\w+)"') { $Matches[1] } else { 'none' }
           Write-Output "::notice title=file::${{ steps.keep.outputs.artifact-url }}%0Asha256 $hash%0Asize $($f.Length)%0Aversion $($f.VersionInfo.FileVersion)%0Arights $rights"
           if ($rights -ne 'requireAdministrator') { exit 1 }
+
+  # Архив, установщик, манифест и суммы — из тех самых файлов, которые прошли проверки выше.
+  package:
+    needs: [tests, program]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.5'
+          cache-dependency-path: desktop/go.sum
+      - uses: actions/download-artifact@v4
+        with:
+          name: program-windows-x64
+          path: program/UniConnect
+      - name: Pack
+        run: |
+          rm -rf program/UniConnect/config/* program/UniConnect/runtime/*
+          (cd installer && PROGRAM="$PWD/../program/UniConnect" OUT="$PWD/../dist" bash build-go.sh)
+          echo "::notice title=package::$(cd dist && for f in *; do echo "$(stat -c %s "$f") $f"; done | awk '{printf "%.1f MiB %s%%0A", $1/1048576, $2}')$(awk '{printf "%s%%0A", $0}' dist/SHA256SUMS)$(python3 -c "import json; m=json.load(open('dist/manifest.json')); print('%0A'.join(f['sha256']+'  '+f['path'] for f in m['files']))")"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: UniConnect-2.1.0-Updated
+          path: dist/
+          retention-days: 30

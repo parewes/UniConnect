@@ -4,6 +4,7 @@
 name: protocols
 on:
   push:
+    branches-ignore: [native-2.1] # там стенд нового ядра: native.yml ядра, группа servers
     paths: ['app/src/**', 'desktop/**', 'test/protocols/**', '.github/workflows/protocols.yml']
   pull_request:
   workflow_dispatch:
