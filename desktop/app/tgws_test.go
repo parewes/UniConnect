@@ -658,7 +658,7 @@ func TestTgCore(t *testing.T) {
 	if direct.Load() != 0 {
 		t.Error("мост пошёл напрямую")
 	}
-	if !strings.Contains(logs(), "outbound/socks[tg-ws]") {
+	if !strings.Contains(logs(), "→ tg-ws") {
 		t.Errorf("в журнале ядра нет выхода tg-ws:\n%s", logs())
 	}
 }

@@ -6,9 +6,6 @@ on:
   push:
     branches: [native-2.1]
   workflow_dispatch:
-concurrency:
-  group: native-${{ github.ref }}
-  cancel-in-progress: true
 permissions:
   contents: read
 jobs:

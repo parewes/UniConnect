@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -172,7 +173,8 @@ func TestStrictCoreCheck(t *testing.T) {
 				Apps:              []M{{"exe": "chrome.exe", "mode": "vpn", "serverId": "c"}, {"exe": "bank.exe", "mode": "direct"}, {"exe": "old.exe", "mode": "proxy"}},
 				ServiceSets:       WithExtras(ActiveRuleSets(chosen), M{"youtube": M{"domains": L{"img*.example.com", "пример.рф"}}}),
 				AvailableRuleSets: map[string]bool{},
-				Settings: M{"mode": mode, "tun": M{"enabled": true, "name": "tun_test"}, "blockQuic": true, "launcherDirect": true, "antiCheatDirect": true, "remoteDirect": true, "bypassMesh": true,
+				// маршруты к адаптеру ядро ставит только в Windows: в Linux они принадлежат системе или прошивке, и ядро об этом говорит
+				Settings: M{"mode": mode, "tun": M{"enabled": runtime.GOOS == "windows", "name": "tun_test"}, "blockQuic": true, "launcherDirect": true, "antiCheatDirect": true, "remoteDirect": true, "bypassMesh": true,
 					"systemProxy": M{"enabled": true, "socksPort": 28001, "httpPort": 28002, "listen": "127.0.0.1"}, "sniffing": M{"enabled": true},
 					"forceDirect": M{"domains": L{"discord.com"}, "ips": L{"198.51.100.0/24"}}, "api": M{"port": 28003, "secret": "s"}, "probe": M{"port": 28004}},
 				RoutesOff: []string{"set:discord"},
