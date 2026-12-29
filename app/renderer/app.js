@@ -613,7 +613,7 @@ function serverLine(x, i = 0) {
           h('span', { class: 'p-net' }, `${x.autoGroup.members.length} ${plural(x.autoGroup.members.length, 'сервер', 'сервера', 'серверов')}`), ' · ',
           h('span', { class: 'p-sec' }, 'СВОЯ ГРУППА'),
         ] : x.group ? [
-          h('span', { class: 'p-proto', title: 'Xray сам выбирает самый быстрый узел и переключается, если он отвалится' }, 'АВТО'), ' · ',
+          h('span', { class: 'p-proto', title: 'Ядро само выбирает самый быстрый узел и переключается, если он отвалится' }, 'АВТО'), ' · ',
           h('span', { class: 'p-net' }, `${x.group.count} ${plural(x.group.count, 'узел', 'узла', 'узлов')}`), ' · ',
           h('span', { class: 'p-sec' }, x.group.protocols.map((p) => p.toUpperCase()).join('/')),
         ] : [
@@ -1094,7 +1094,7 @@ function refreshHome() {
         h('button', { class: 'btn', onclick: safe(async () => { await call('killSwitchRelease'); toast('Интернет разблокирован'); }) }, 'Вернуть интернет без VPN'))));
     if (S.warp?.on) kids.push(h('div', { class: 'banner info small' }, S.warp.mode === 'solo'
       ? 'WARP включён: трафик идёт напрямую в Cloudflare WARP, без вашего сервера.'
-      : `WARP включён: трафик идёт через ваш сервер и дальше через Cloudflare WARP${server?.hybrid ? ' (гибридный режим: Xray + sing-box)' : ''}.`));
+      : `WARP включён: трафик идёт через ваш сервер и дальше через Cloudflare WARP.`));
     const have = (e) => (e === 'xray' ? core?.xray : e === 'awg' ? core?.awg : e === 'uni' ? core?.uni : core?.singbox);
     const coreBanner = (title, text, which) => h('div', { class: 'banner warn' }, h('div', { class: 'title' }, title), h('div', { class: 'sub' }, text),
       h('div', { class: 'flex', style: 'margin-top:10px' }, h('button', { class: 'btn primary', disabled: !!progress, onclick: safe(() => installCore(which)) }, progress ? progress.text : 'Скачать')));
@@ -1114,7 +1114,7 @@ function refreshHome() {
       h('div', { class: 'sub' }, 'Сервер пропал из подписки или удалён. Ваш выбор сохранён: если сервер вернётся, он подхватится сам. Пока эти маршруты идут через общий VPN.'),
       h('div', { class: 'flex', style: 'margin-top:8px' }, h('button', { class: 'btn small primary', onclick: () => { const k = lost[0]; if (k.startsWith('app:')) go('apps'); else { routeView = k.startsWith('bind:') ? 'expert' : 'sets'; go('routing'); } } }, 'Выбрать другой сервер'),
         S.subscriptions.length > 0 && h('button', { class: 'btn small', onclick: () => refreshSubs(S.subscriptions) }, 'Обновить подписки'))));
-    if (core && !core.uni && !core.xray && !core.singbox) kids.push(coreBanner('Ядра не установлены', 'Один раз скачайте ядра Xray и sing-box (с официальных сайтов), wintun.dll и гео-базы.', 'all'));
+    if (core && !core.uni && !core.xray && !core.singbox) kids.push(h('div', { class: 'banner warn' }, h('div', { class: 'title' }, 'Ядра нет рядом с программой'), h('div', { class: 'sub' }, 'Файл ядра UniConnect не найден: его мог удалить антивирус. Установите UniConnect поверх ещё раз, серверы и настройки сохранятся.')));
     else if (core && server?.engines?.length && !server.engines.some(have)) {
       if (server.engines[0] === 'awg') {
         kids.push(h('div', { class: 'banner warn' }, h('div', { class: 'title' }, 'Для этого сервера нужен AmneziaWG for Windows'),
@@ -2379,7 +2379,7 @@ let resetting = false;
 function resetCard() {
   return h('div', { class: 'card stack danger-zone' }, h('h2', {}, 'Сброс приложения'),
     h('div', { class: 'sub' }, 'Возвращает UniConnect к состоянию сразу после установки: VPN отключится, удалятся все серверы, подписки, WARP, профили маршрутизации, правила программ, настройки Zapret и оформления. Системный прокси, аварийная блокировка и автозапуск будут сняты. Перед сбросом можно сохранить резервную копию (карточка выше).'),
-    Row('Удалить и скачанные ядра', resetDownloads ? 'Xray, sing-box, гео-базы и сборка Zapret тоже удалятся, потом их нужно будет скачать заново' : 'Ядра и гео-базы останутся, заново скачивать не придётся', Switch(resetDownloads, (v) => { resetDownloads = v; draw(); })),
+    Row('Удалить и прежнюю сборку Zapret', resetDownloads ? 'Скачанная раньше сборка winws удалится. Собственный модуль работает без неё' : 'Скачанная раньше сборка winws останется на диске', Switch(resetDownloads, (v) => { resetDownloads = v; draw(); })),
     h('div', { class: 'flex' },
       h('button', { class: 'btn danger', disabled: resetting, onclick: safe(async () => {
         if (!await ask('Сбросить UniConnect полностью?\nВсе серверы, подписки, WARP и настройки будут удалены. Отменить это нельзя.')) return;
@@ -2400,8 +2400,7 @@ function warpModeCard() {
       : w.mode === 'solo' ? 'Только WARP: трафик идёт прямо в Cloudflare, без вашего сервера'
       : 'Поверх сервера: вы → ваш сервер → Cloudflare WARP → интернет. Сайты видят адрес Cloudflare, а ваш сервер скрыт от них',
       Seg([['off', 'Выкл'], ['chain', 'Поверх сервера'], ['solo', 'Только WARP']], w.on ? w.mode : 'off', (v) => setWarpMode(v))),
-    w.on && w.mode === 'chain' && !server && h('div', { class: 'banner warn small' }, 'Выберите обычный сервер на главной: WARP пойдёт поверх него. Пока сервера нет, WARP не подключится.'),
-    server?.hybrid && h('div', { class: 'sub' }, 'Выбранный сервер работает по XHTTP, а WARP умеет только sing-box, поэтому UniConnect запускает оба ядра цепочкой (Xray → sing-box). Нужны оба ядра, они скачиваются на главной.'));
+    w.on && w.mode === 'chain' && !server && h('div', { class: 'banner warn small' }, 'Выберите обычный сервер на главной: WARP пойдёт поверх него. Пока сервера нет, WARP не подключится.'));
 }
 
 let warpEndpoint = '162.159.192.1:2408';
@@ -2489,7 +2488,7 @@ function pageBridges() {
   });
 
   const warpCard = h('div', { class: 'card' }, h('h2', {}, 'Cloudflare WARP'),
-    h('div', { class: 'sub', style: 'margin-bottom:10px' }, 'Бесплатный WireGuard-туннель Cloudflare. Ключи создаются на вашем компьютере, в Cloudflare уходит только публичный ключ. Работает в обоих ядрах; WARP через мост — только в sing-box.'),
+    h('div', { class: 'sub', style: 'margin-bottom:10px' }, 'Бесплатный WireGuard-туннель Cloudflare. Ключи создаются на вашем компьютере, в Cloudflare уходит только публичный ключ.'),
     ...warps.map((w) => {
       let ep = w.endpoint;
       return h('div', { class: 'brow' },

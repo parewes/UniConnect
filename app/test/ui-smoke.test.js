@@ -393,7 +393,7 @@ test('Настройки: «Сброс приложения» — последн
   t.setPage('settings'); t.draw();
   const cards = all(main, (n) => hasCls(n, 'card') && n.children?.[0]?.tag === 'h2');
   assert.equal(cards.at(-1).children[0].textContent, 'Сброс приложения', 'в самом низу');
-  const row = all(main, (n) => n.textContent?.startsWith?.('Удалить и скачанные ядра') && hasCls(n, 'row'))[0];
+  const row = all(main, (n) => n.textContent?.startsWith?.('Удалить и прежнюю сборку Zapret') && hasCls(n, 'row'))[0];
   const box = checkbox(row); box.checked = true; fire(box, 'change');
   fire(button(main, 'Сбросить всё', true), 'click'); await tick();
   assert.equal(JSON.stringify(calls.find((c) => c[0] === 'resetAll')), JSON.stringify(['resetAll', { withDownloads: true }]));
