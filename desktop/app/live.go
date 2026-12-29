@@ -28,6 +28,8 @@ const (
 // applyLive — применить p в работающем ядре. При ошибке ядро работает по-прежнему; errCoreGone — оно остановилось.
 func (b *Backend) applyLive(old *liveConn, p *prepared, renew bool) error {
 	switch {
+	case b.coreSwap.Load():
+		return errSwap
 	case b.liveOff.Load():
 		return &errRestart{"после прошлой смены на ходу ядро остановилось"}
 	case p.tun != old.prep.tun || p.slot != old.prep.slot:
@@ -84,6 +86,8 @@ func restartWhy(err error) string {
 	switch {
 	case strings.HasPrefix(r.what, "inbound tun"):
 		return "меняется сам адаптер VPN"
+	case r.what == "core":
+		return "меняется само ядро"
 	case r.what == "fakeip":
 		return "меняется раздача адресов FakeDNS"
 	case r.what == "experimental" || strings.HasPrefix(r.what, "clash mode"):

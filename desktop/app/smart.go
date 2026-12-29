@@ -193,6 +193,9 @@ func (c *smartCtl) poke() {
 
 // smartHint — строка журнала ядра об ошибке на выходе через VPN.
 func smartHint(line string) bool {
+	if strings.Contains(line, "ERROR ") && strings.Contains(line, ") → ") { // собственное ядро: сюда попадают только серверы
+		return true
+	}
 	_, out, ok := strings.Cut(line, "using outbound/")
 	return ok && !strings.HasPrefix(out, "direct[") && !strings.HasPrefix(out, "block[")
 }

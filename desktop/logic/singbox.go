@@ -1257,6 +1257,31 @@ func GenerateSingboxConfig(in GenInput) (*GenResult, error) {
 	return &GenResult{Config: Clean(config).(M), Warnings: uniq(warnings), Meta: metaOf(s), RuleSets: rsOut, RouteSel: routeSel, ServerTags: serverTags}, nil
 }
 
+// ServersConfig — одни серверы, без правил и входов: ядро отвечает, какие из них запустит. Тег сервера — его id. warnings — серверы,
+// которые нельзя записать и в конфиг.
+func ServersConfig(servers []M) (cfg M, warnings map[string]string) {
+	ids := byIDOf(servers)
+	outs, eps := []M{}, []M{}
+	warnings = map[string]string{}
+	for _, s := range servers {
+		id := Str(s["id"])
+		var w []string
+		o, e, err := sbBuildChain(s, id, ids, &w, true)
+		if err != nil {
+			warnings[id] = strings.TrimSpace(strings.Join(append(w, err.Error()), " "))
+			continue
+		}
+		outs, eps = append(outs, o...), append(eps, e...)
+	}
+	outs = append(outs, M{"type": "direct", "tag": "direct"})
+	cfg = M{"log": M{"level": "error"}, "dns": M{"servers": L{M{"type": "local", "tag": "dns-local"}}}, "outbounds": anyL(outs),
+		"route": M{"final": "direct", "default_domain_resolver": "dns-local"}}
+	if len(eps) > 0 {
+		cfg["endpoints"] = anyL(eps)
+	}
+	return Clean(cfg).(M), warnings
+}
+
 // ProbeConfig — конфиг для самотеста «Проверить обход»: один и тот же сервер несколько раз, у каждой копии
 // свой профиль дробления (nil — без дробления). Без TUN и входящих; соединения идут мимо TUN.
 func ProbeConfig(server M, byID map[string]M, names []string, variants map[string]M) (M, []string, error) {

@@ -88,7 +88,9 @@ func processes(name string, parent int) (out []uint32) {
 	defer windows.CloseHandle(snap)
 	e := windows.ProcessEntry32{Size: uint32(unsafe.Sizeof(windows.ProcessEntry32{}))}
 	for err = windows.Process32First(snap, &e); err == nil; err = windows.Process32Next(snap, &e) {
-		if strings.EqualFold(windows.UTF16ToString(e.ExeFile[:]), name) && (parent == 0 || int(e.ParentProcessID) == parent) {
+		file := strings.ToLower(windows.UTF16ToString(e.ExeFile[:]))
+		start, any := strings.CutSuffix(strings.ToLower(name), "*") // имя файла ядра называет и профиль
+		if (file == start || any && strings.HasPrefix(file, start)) && (parent == 0 || int(e.ParentProcessID) == parent) {
 			out = append(out, e.ProcessID)
 		}
 	}
@@ -193,7 +195,7 @@ func checkProxy(dir string) error {
 			if err := expect(5*time.Second, none); err != nil {
 				return err
 			}
-			if armed() || len(processes("uniconnect-core.exe", p.cmd.Process.Pid)) == 0 {
+			if armed() || len(processes("uniconnect-core*", p.cmd.Process.Pid)) == 0 {
 				return errors.New("осталась команда для входа или ядро остановилось")
 			}
 			return nil
@@ -205,7 +207,7 @@ func checkProxy(dir string) error {
 			return ours()
 		}},
 		{"Windows закрыла ядро: прокси убран и сразу не возвращается", func() error {
-			for _, pid := range processes("uniconnect-core.exe", p.cmd.Process.Pid) {
+			for _, pid := range processes("uniconnect-core*", p.cmd.Process.Pid) {
 				h, err := windows.OpenProcess(windows.PROCESS_TERMINATE, false, pid)
 				if err != nil {
 					return err
@@ -242,7 +244,7 @@ func checkProxy(dir string) error {
 				return err
 			}
 			if err := wait(40*time.Second, func() error {
-				if len(processes("uniconnect-core.exe", p.cmd.Process.Pid)) == 0 {
+				if len(processes("uniconnect-core*", p.cmd.Process.Pid)) == 0 {
 					return errors.New("ядро не запустилось")
 				}
 				return nil

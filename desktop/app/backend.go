@@ -29,11 +29,11 @@ var defaultPing = M{"method": "uni", "display": "both", "url": "http://cp.cloudf
 
 func defaultSettings() M {
 	return M{
-		"mode": "rules", "tun": true, "systemProxy": true, "autoConnect": false, "core": "auto", "ipType": "auto",
+		"mode": "rules", "coreProfile": coreAdaptive, "remoteDns": false, "tun": true, "systemProxy": true, "autoConnect": false, "ipType": "auto",
 		"subs":      M{"autoUpdate": true, "intervalMin": 120, "onStart": true, "pingOnStart": false, "notify": false, "expiryNotify": true, "expiryDays": 3},
 		"onboarded": false, "geoUpdateDays": 7, "remoteDirect": true, "launcherDirect": true, "antiCheatDirect": true, "blockQuic": true, "gameMode": true, "toasts": "all", "serviceSets": M{}, "setExtras": M{}, "sendHwid": true, "tlsFingerprint": "auto",
 		"logLevel": "warning", "sniffQuic": false, "socksPort": 10808, "httpPort": 10809, "userAgent": "auto", "lan": false,
-		"autoHealth": true, "accessLog": false, "bypassMesh": true, "checkUpdates": true, "tunEngine": "singbox", "awgPath": "",
+		"autoHealth": true, "accessLog": false, "bypassMesh": true, "checkUpdates": true, 
 		"autostart": false, "bootStart": false, "lang": "system", "appIcon": "classic", "uiMode": "advanced", "mainOff": false, "routesKeep": true, "warmCore": true, "tunnelV": 2, "routesOff": L{}, "autoProto": false, "autoProtoMode": "together", "autoPick": false, "smartSwitch": true, "svc": M{"server": ""}, "killSwitch": false, "updates": M{"auto": true, "autoInstall": false}, "webPanel": "uniconnect",
 		"trayOnClose": true, "trayOnMinimize": false,
 		"auto": M{"mode": "selected", "ids": L{}, "failover": false}, "warp": M{"on": false, "mode": "chain"},
@@ -222,6 +222,7 @@ type Backend struct {
 	smart                            *smartCtl         // умное переключение (smart.go)
 	hotGen                           atomic.Int64      // растёт при каждом переключении через API ядра
 	quitting                         atomic.Bool
+	coreSwap                         atomic.Bool  // меняется файл ядра (cores.go): конфигурацию на ходу не применять
 	liveOff                          atomic.Bool  // ядро упало после смены на ходу: до перезапуска программы так не меняем (live.go)
 	liveAt, launchedAt               atomic.Int64 // когда меняли на ходу и когда ядро запустили, мс
 	renewNext                        atomic.Bool  // следующее применение соединяется со всеми серверами заново
@@ -322,6 +323,7 @@ func (b *Backend) Init() {
 	b.mu.Lock()
 	b.state = st
 	b.mu.Unlock()
+	b.core.SetProfile(Str(set["coreProfile"]))
 	if b.dropDuplicateSubs() > 0 {
 		b.save()
 	}
@@ -890,7 +892,7 @@ func (b *Backend) SetSettings(patch M) error {
 		b.zapret.refreshLists(nil) // winws сам подхватывает изменённые списки
 	}
 	var changed []string
-	for _, k := range []string{"mode", "tun", "systemProxy", "ipType", "tlsFingerprint", "serviceSets", "setExtras", "remoteDirect", "launcherDirect", "antiCheatDirect", "blockQuic", "sniffQuic", "logLevel", "core", "lan", "tunEngine", "routesOff", "autoProto", "autoProtoMode", "routesKeep", "guard", "svc", "autoPick", "smartSwitch"} {
+	for _, k := range []string{"mode", "tun", "systemProxy", "ipType", "tlsFingerprint", "serviceSets", "setExtras", "remoteDirect", "launcherDirect", "antiCheatDirect", "blockQuic", "sniffQuic", "logLevel", "remoteDns", "lan", "routesOff", "autoProto", "autoProtoMode", "routesKeep", "guard", "svc", "autoPick", "smartSwitch"} {
 		if v, ok := patch[k]; ok && !jsonEqual(v, old[k]) {
 			changed = append(changed, k)
 		}

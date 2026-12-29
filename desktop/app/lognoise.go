@@ -14,6 +14,9 @@ import (
 
 var reDirectTimeout = regexp.MustCompile(`using outbound/direct\[direct\]: dial (?:tcp|udp) (\S+): i/o timeout`)
 
+// То же у собственного ядра: «WARN сайт (адрес:порт) (tcp) does not answer directly: …».
+var reDirectSilent = regexp.MustCompile(`WARN (?:\S+ \()?([0-9a-fA-F.:\[\]]+:\d+)?\S*\)? ?\((?:tcp|udp)\) does not answer directly`)
+
 // сети серверов Telegram (core.telegram.org/resources/cidr.txt)
 var telegramNets = []netip.Prefix{
 	netip.MustParsePrefix("91.108.4.0/22"), netip.MustParsePrefix("91.108.8.0/21"), netip.MustParsePrefix("91.108.16.0/21"),
@@ -29,6 +32,11 @@ type directFails struct {
 // add учитывает строку ядра. true — это «напрямую не ответил», в журнал её не пишем.
 func (d *directFails) add(line string) bool {
 	m := reDirectTimeout.FindStringSubmatch(line)
+	if m == nil && strings.Contains(line, " does not answer directly: ") {
+		if m = reDirectSilent.FindStringSubmatch(line); m == nil {
+			m = []string{line, ""}
+		}
+	}
 	if m == nil {
 		return false
 	}

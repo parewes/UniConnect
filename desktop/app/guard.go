@@ -30,11 +30,8 @@ var guardGen atomic.Int64                 // поколение запроса: 
 // guardSelf — сам UniConnect и его ядро. Их нельзя блокировать брандмауэром:
 // иначе приложение не сможет поднять VPN, а ядро будет жаловаться на сеть.
 func guardSelf(exe string) bool {
-	switch strings.ToLower(filepath.Base(exe)) {
-	case "uniconnect.exe", "uniconnect-core.exe", "uniconnect-core":
-		return true
-	}
-	return false
+	name := strings.ToLower(filepath.Base(exe))
+	return name == "uniconnect.exe" || strings.HasPrefix(name, "uniconnect-core") // ядро бывает в трёх профилях, имя файла их называет
 }
 
 // guardInput — то, что уходит в генератор конфига: exe программ и записи наборов/сайтов.

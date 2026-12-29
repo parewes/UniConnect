@@ -1245,6 +1245,13 @@ func (b *Backend) prepareCore(tun bool, slot int, eff *effective, set M) (*prepa
 			warnings = append(warnings, w)
 		}
 	}
+	if Truthy(set["remoteDns"]) {
+		if b.core.Has("remote-dns") {
+			Obj(gen.Config["route"])["remote_dns"] = true
+		} else {
+			warnings = append(warnings, "Remote DNS: это ядро передавать имена сайтов серверу не умеет, адреса ищет «Удалённый DNS» через VPN.")
+		}
+	}
 	switch {
 	case switchable:
 		mainSwitchConfig(gen.Config, mainOff)

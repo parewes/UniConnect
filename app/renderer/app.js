@@ -1167,6 +1167,81 @@ async function installCore(which = 'all') {
   try { core = await call('installCore', which); toast('Готово'); } finally { progress = null; render(); }
 }
 
+/* ================= Ядро: три профиля одного UniConnect Core ================= */
+let coreList = null, coreAsked = false, coreBusy = '', coreOpen = '';
+const mbText = (n) => `${(n / 1048576).toFixed(n < 10485760 ? 1 : 0).replace('.', ',')} МБ`;
+async function loadCores() {
+  coreAsked = true;
+  try { coreList = (await call('coreProfiles')) ?? { single: true, list: [] }; } catch (e) { coreList = { single: true, list: [], error: e.message }; }
+  draw();
+}
+async function chooseCore(x) {
+  const lost = x.missing ?? [];
+  const on = S.status?.state === 'on';
+  const text = [`Перейти на ${x.name}?`, on ? 'VPN перезапустится: соединения через него откроются заново. Прямой выход на эти секунды закрыт.' : '',
+    lost.length ? `С этим ядром не заработают серверы: ${lost.slice(0, 5).map((s) => s.name).join(', ')}${lost.length > 5 ? ` и ещё ${lost.length - 5}` : ''}. Они останутся в списке.` : ''].filter(Boolean).join('\n\n');
+  if ((on || lost.length) && !(await ask(text))) return;
+  coreBusy = x.id; draw();
+  try { coreList = await call('setCoreProfile', x.id); core = await call('coreStatus'); toast(`Работает ${x.name}`); } finally { coreBusy = ''; draw(); }
+}
+function coreCard() {
+  if (!coreAsked) loadCores();
+  const c = coreList;
+  const head = h('h2', {}, 'Ядро');
+  if (!c) return h('div', { class: 'card' }, head, h('div', { class: 'sub' }, 'Читаю сведения о ядрах…'));
+  if (c.single) return h('div', { class: 'card' }, head, Row('UniConnect Core', c.version ? `Версия ${c.version}` : 'Файл ядра не найден. Переустановите программу.', null));
+  return h('div', { class: 'card' }, head,
+    h('div', { class: 'sub', style: 'margin-bottom:8px' }, `UniConnect Core ${c.version} · ${c.arch}. Собственное ядро UniConnect в трёх сборках. Подписки, маршруты и настройки при переходе не меняются.`),
+    h('div', { class: 'corelist' }, c.list.map((x) => {
+      const open = coreOpen === x.id;
+      return h('div', { class: 'corerow' + (x.current ? ' on' : '') },
+        h('div', { class: 'flex' },
+          h('div', { class: 'grow' }, h('div', { class: 'title' }, x.name, x.current && h('span', { class: 'tag hi', style: 'margin-left:8px' }, 'Работает')),
+            h('div', { class: 'sub' }, x.about),
+            x.here && h('div', { class: 'meta', style: 'margin-top:4px' }, `Занимает ${mbText(x.size)}` + (x.packed ? ` · при скачивании ${mbText(x.packed)}` : '')),
+            !x.here && h('div', { class: 'meta', style: 'margin-top:4px' }, 'Этой сборки рядом с программой нет'),
+            x.error && h('div', { class: 'meta', style: 'margin-top:4px;color:var(--err)' }, x.error),
+            x.missing?.length > 0 && h('div', { class: 'meta', style: 'margin-top:4px;color:var(--warn)', title: x.missing.map((s) => `${s.name}: ${s.why}`).join('\n') }, `Не заработают серверы: ${x.missing.length}`)),
+          x.protocols?.length > 0 && h('button', { class: 'btn small', onclick: () => { coreOpen = open ? '' : x.id; draw(); } }, open ? 'Скрыть' : 'Что умеет'),
+          !x.current && x.here && !x.error && h('button', { class: 'btn small primary', disabled: !!coreBusy, onclick: safe(() => chooseCore(x)) }, coreBusy === x.id ? 'Перехожу…' : 'Выбрать')),
+        open && h('div', { class: 'coremore' },
+          h('div', { class: 'meta' }, 'Протоколы'), h('div', { class: 'flex wrap' }, x.protocols.map((p) => h('span', { class: 'tag' }, p))),
+          h('div', { class: 'meta', style: 'margin-top:8px' }, 'Транспорты'), h('div', { class: 'flex wrap' }, x.features.map((p) => h('span', { class: 'tag' }, p))),
+          x.missing?.length > 0 && [h('div', { class: 'meta', style: 'margin-top:8px' }, 'Ваши серверы, которые с этим ядром не заработают'), x.missing.map((s) => h('div', { class: 'sub' }, `${s.name}: ${s.why}`))]));
+    })));
+}
+
+/* ================= Подробный замер: каждая цифра говорит, что она значит ================= */
+let measured = null, measuring = '', measureSite = '';
+const timeText = (x) => `${x.median < 10 ? x.median.toFixed(1).replace('.', ',') : Math.round(x.median)} мс`;
+const spreadText = (x) => (x.count > 1 ? `от ${Math.round(x.best)} до ${Math.round(x.worst)}, разброс ${Math.round(x.spread)}` : 'один замер');
+async function runMeasure(id) {
+  measuring = id; measured = null; draw();
+  try { measured = { id, ...(await call('measure', id, measureSite)) }; } finally { measuring = ''; draw(); }
+}
+function measureCard() {
+  const on = S.status?.state === 'on';
+  const list = [['direct', 'Напрямую, без VPN'], ...S.servers.filter((x) => x.supported).map((x) => [x.id, x.name])];
+  const chosen = measureCard.id ?? S.selectedServerId ?? 'direct';
+  const m = measured;
+  const line = (title, about, v, note) => h('div', { class: 'row' }, h('div', { class: 'grow' }, h('div', { class: 'title' }, title), h('div', { class: 'sub' }, about)),
+    h('div', { style: 'text-align:right' }, h('div', { class: 'title' }, v ? timeText(v) : '—'), h('div', { class: 'meta' }, v ? spreadText(v) : note ?? 'не измерено')));
+  return OPT_SECTION('ПОДРОБНЫЙ ЗАМЕР',
+    h('div', { class: 'sub', style: 'margin-bottom:8px' }, 'Одно число «пинг» мало о чём говорит: путь до сервера, до сайта через него и рукопожатие — разные вещи. Здесь они по отдельности. Идёт через работающее ядро, другие соединения не трогает. Задержка внутри игры может отличаться: у игры свои серверы.'),
+    h('div', { class: 'flex' },
+      h('select', { style: 'max-width:260px', onchange: (e) => { measureCard.id = e.target.value; } }, list.map(([v, l]) => h('option', { value: v, selected: v === chosen }, l))),
+      h('input', { type: 'text', class: 'grow', placeholder: 'Сайт: www.gstatic.com (если пусто)', value: measureSite, oninput: (e) => { measureSite = e.target.value.trim(); } }),
+      h('button', { class: 'btn primary', disabled: !on || !!measuring, title: on ? '' : 'Сначала подключитесь', onclick: safe(() => runMeasure(measureCard.id ?? chosen)) }, measuring ? 'Измеряю…' : 'Измерить')),
+    m && h('div', { style: 'margin-top:10px' },
+      line('До VPN-сервера', m.server ? `TCP-соединение с ${m.server}, мимо VPN` : 'Путь идёт без сервера', m.server_connect, m.server_note && /UDP/.test(m.server_note) ? 'сервер работает по UDP: соединения нет' : undefined),
+      line('Путь до сайта', 'Пока через выбранный путь не открылось соединение с сайтом', m.open),
+      line('Рукопожатие TLS', 'Шифрование с самим сайтом', m.tls, /^http:/.test(m.link) ? 'сайт без шифрования' : undefined),
+      line('Ответ сайта', 'Запрос и ответ по уже открытому соединению: это и есть задержка до сервиса', m.answer),
+      line('Всё вместе', 'От нуля до первого ответа', m.total),
+      h('div', { class: 'meta', style: 'margin-top:8px' }, `${m.link} · путь: ${m.way}${m.leaf !== m.way ? ` → ${m.leaf}` : ''} · попыток ${m.attempts}, без ответа ${m.failures} · ${new Date(m.at).toLocaleTimeString()}`),
+      m.error && h('div', { class: 'meta', style: 'color:var(--warn)' }, `Последняя ошибка: ${m.error}`)));
+}
+
 /* ================= Проверка серверов: настройки (отдельная страница) ================= */
 const PING_METHOD_INFO = {
   uni: 'Быстрый TCP до сервера. Работает честно и при включённом TUN: замер идёт мимо туннеля, а не до локального адаптера.',
@@ -1206,6 +1281,7 @@ function pageSettingsPing() {
       stepper('Замеров на сервер', 'Берётся лучший результат', p.attempts, String(p.attempts), () => set({ attempts: Math.max(1, p.attempts - 1) }), () => set({ attempts: Math.min(5, p.attempts + 1) }))),
     h('div', { class: 'flex', style: 'margin-top:18px' }, pingBtn('all', 'Проверить все серверы сейчас', 'btn primary')),
     pingResults(),
+    measureCard(),
   ];
 }
 // результаты по каждому серверу отдельно: значение, способ и исход. Группы «Авто» сюда не входят: у них нет своего отклика
@@ -1774,7 +1850,8 @@ function pageRouting() {
         ['AsIs', 'IPIfNonMatch', 'IPOnDemand'].map((o) => h('option', { value: o, selected: o === p.domainStrategy }, o))))),
     h('div', { class: 'card' }, h('h2', {}, 'DNS'),
       dns('remoteDns', 'Удалённый DNS', 'Для сайтов через VPN: запросы идут через сервер и шифруются'),
-      dns('localDns', 'Локальный DNS', 'Для сайтов напрямую. Если сайты открываются долго — выберите другой')),
+      dns('localDns', 'Локальный DNS', 'Для сайтов напрямую. Если сайты открываются долго — выберите другой'),
+      Row('Адреса сайтов ищет VPN-сервер', 'Remote DNS: через VPN серверу передаётся имя сайта, и адрес он находит сам, у себя. Если сервер не ответит, сайт не откроется: напрямую имя не спрашивается. Прямых сайтов это не касается. WireGuard и WARP имён не передают, для них адрес ищет «Удалённый DNS» через туннель', Switch(!!S.settings.remoteDns, (v) => patchSettings({ remoteDns: v })))),
     h('div', { class: 'card stack' }, h('h2', {}, 'Списки'),
       h('div', { class: 'flex' }, ['direct', 'proxy', 'block'].map((g) => Chip(`${ORDER_NAMES[g]} (${p.rules[g].domains.length + p.rules[g].ips.length})`, routeTab === g, () => { routeTab = g; draw(); }))),
       ['direct', 'proxy', 'block'].map(listBox),
@@ -1793,11 +1870,10 @@ function pageRouting() {
 
 /* ================= Логи ================= */
 let logFilter = 'all', logQuery = '', hideAccess = true;
-// Откуда строка журнала: ядро Xray, ядро sing-box или сам UniConnect (и чем он занят)
-const LOG_SRC = [['all', 'Все'], ['conn', 'Подключение'], ['xray', 'Xray'], ['singbox', 'sing-box'], ['zapret', 'Zapret'], ['warp', 'WARP'], ['subs', 'Подписки и серверы'], ['app', 'UniConnect']];
+// Откуда строка журнала: ядро или сам UniConnect (и чем он занят)
+const LOG_SRC = [['all', 'Все'], ['conn', 'Подключение'], ['core', 'Ядро'], ['zapret', 'Zapret'], ['warp', 'WARP'], ['subs', 'Подписки и серверы'], ['app', 'UniConnect']];
 function logSrc(l) {
-  if (/^\+\d{4} \d{4}-\d\d-\d\d|^(FATAL|ERROR|WARN|INFO|DEBUG)\[|sing-box/.test(l) && !/^\[\d\d:\d\d:\d\d\]/.test(l)) return 'singbox';
-  if (/^\d{4}\/\d\d\/\d\d |^Xray \d|^A unified platform|^Failed to start|app\/proxyman/.test(l)) return 'xray';
+  if (/^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d )?(DEBUG|INFO|WARN|ERROR|FATAL) /.test(l)) return 'core';
   if (/zapret|winws/i.test(l)) return 'zapret';
   if (/WARP|Cloudflare/.test(l)) return 'warp';
   if (/подписк|Подписк|сервер(ы|ов)? добав|Пинг|пинг/.test(l)) return 'subs';
@@ -2092,26 +2168,16 @@ function pageSettingsConn() {
       Row('Игры с античитом напрямую', 'Valorant и другие игры Riot, Fortnite, Apex, Rust, Rainbow Six, Tarkov, PUBG, DayZ, FACEIT и CS2 идут мимо VPN и мимо Zapret: античит может выкинуть из матча, если его соединения меняют или задерживают. Если провайдер блокирует саму игру, выключите. Отдельную игру можно пустить через VPN на вкладке «Приложения»', Switch(s.antiCheatDirect !== false, (v) => patchSettings({ antiCheatDirect: v }))),
       Row('Удалённый доступ напрямую', 'SSH (22), RDP (3389), VNC (5900), AnyDesk, TeamViewer, RustDesk, Parsec, Sunshine идут мимо VPN: без лагов и задержек. Отдельную программу можно пустить через VPN на вкладке «Приложения»', Switch(s.remoteDirect !== false, (v) => patchSettings({ remoteDirect: v }))),
       Row('Не трогать Tailscale, Radmin и рассылки', 'Трафик Tailscale, Radmin VPN, Hamachi и мультикаст всегда идёт мимо VPN, чтобы они не ломались', Switch(s.bypassMesh, (v) => patchSettings({ bypassMesh: v }))),
-      Row('Путь к amneziawg.exe', core?.awg ? 'AmneziaWG for Windows найден' : 'Нужен только для серверов AmneziaWG. Оставьте пустым, если установлен по умолчанию', h('input', { type: 'text', style: 'width:260px', placeholder: 'C:\\Program Files\\AmneziaWG\\amneziawg.exe', value: s.awgPath ?? '', onchange: (e) => patchSettings({ awgPath: e.target.value.trim() }) })),
       Row('Фоновая проверка серверов', 'Раз в пару минут проверяет, какие серверы живы (TCP), чтобы это было видно на главной', Switch(s.autoHealth, (v) => patchSettings({ autoHealth: v })))),
     pingSettings(),
-    h('div', { class: 'card' }, h('h2', {}, 'Ядра'),
-      !(cs?.uni && ['auto', 'uni', '', undefined].includes(s.core)) && Row('Кто держит TUN', (s.tunEngine ?? 'singbox') === 'singbox' ? 'sing-box: надёжнее для игр и голоса (UDP). Серверы, которые умеет только Xray (XHTTP, «авто»), работают за ним локальным мостом' : 'Xray: TUN прямо в Xray. Попробуйте, если с sing-box что-то не работает',
-        Seg([['singbox', 'sing-box'], ['xray', 'Xray']], s.tunEngine ?? 'singbox', (v) => patchSettings({ tunEngine: v }))),
-      cs?.uni && Row('UniConnect Core', `Своё ядро: sing-box + Xray + mihomo (Clash) в одном процессе — TUN, XHTTP, «авто» и остальное работают вместе, без мостов. ${String(cs.uniVersion ?? '').split('\n')[0]}`, null),
-      Row('Какое ядро использовать', cs?.uni ? 'Авто: всё через своё ядро UniConnect Core. Отдельные Xray и sing-box — запасной вариант' : 'Авто: Xray, а для Hysteria2, TUIC и WARP за мостом включается sing-box', h('select', { style: 'width:200px', onchange: (e) => patchSettings({ core: e.target.value }) },
-        [['auto', 'Авто'], ...(cs?.uni ? [['uni', 'UniConnect Core']] : []), ['xray', 'Только Xray'], ['singbox', 'Только sing-box']].map(([v, l]) => h('option', { value: v, selected: (s.core ?? 'auto') === v }, l)))),
-      Row('Xray', cs ? (cs.xray ? cs.version : 'не установлен') : '…', h('button', { class: 'btn small', disabled: !!progress, onclick: safe(() => installCore('xray')) }, cs?.xray ? 'Обновить' : 'Скачать')),
-      Row('sing-box', cs ? (cs.singbox ? cs.singboxVersion : 'не установлен') : '…', h('button', { class: 'btn small', disabled: !!progress, onclick: safe(() => installCore('singbox')) }, cs?.singbox ? 'Обновить' : 'Скачать')),
-      S.platform === 'win32' && Row('wintun.dll (для TUN)', cs ? (cs.uni ? 'встроен в UniConnect Core' : cs.wintun ? 'установлен' : 'не найден') : '…', null),
+    coreCard(),
+    h('div', { class: 'card' }, h('h2', {}, 'Базы правил'),
       Row('Гео-базы и наборы правил', `${cs ? (cs.geo ? 'установлены' : 'не найдены') : '…'}${S.geoUpdatedAt ? ` · обновлены ${new Date(S.geoUpdatedAt).toLocaleDateString()}` : ''}`,
         h('button', { class: 'btn small', disabled: !!progress, onclick: safe(async () => { core = await call('updateGeo'); toast('Гео-базы обновлены'); }) }, 'Обновить сейчас')),
       Row('Обновлять гео-базы', 'Списки доменов и IP (заблокированное, реклама, страны) меняются. Новые базы применяются при следующем подключении',
         Seg([[0, 'Не обновлять'], [1, 'Каждый день'], [7, 'Раз в неделю'], [30, 'Раз в месяц']], Number(S.settings.geoUpdateDays ?? 7), (v) => patchSettings({ geoUpdateDays: v }))),
       progress && h('div', {}, h('div', { class: 'sub' }, progress.text), h('div', { class: 'bar' }, h('i', { style: `width:${Math.round((progress.p || 0) * 100)}%` }))),
       h('div', { class: 'flex', style: 'margin-top:10px' },
-        h('button', { class: 'btn primary', disabled: !!progress, onclick: safe(() => installCore('all')) }, 'Скачать / обновить всё'),
-        h('button', { class: 'btn', disabled: !!progress, onclick: safe(async () => { progress = { text: 'Начинаю…', p: 0 }; draw(); try { core = await call('updateGeo'); toast('Гео-базы обновлены'); } finally { progress = null; draw(); } }) }, 'Обновить гео-базы'),
         h('button', { class: 'btn', onclick: safe(() => call('openDataFolder')) }, 'Открыть папку данных'))),
     webPanelCard(),
   ];

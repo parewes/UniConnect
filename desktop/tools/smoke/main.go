@@ -120,17 +120,35 @@ func exeName(name string) string {
 	return name
 }
 
+// coreFile — ядро, которое запустит программа: стандартный профиль из cores.json или единственное, как раньше.
+func coreFile(dir string) string {
+	raw, err := os.ReadFile(filepath.Join(dir, "bin", "cores.json"))
+	if err == nil {
+		var m struct{ Cores []struct{ Profile, File string } }
+		_ = json.Unmarshal(raw, &m)
+		for _, c := range m.Cores {
+			if c.Profile == "adaptive" {
+				return filepath.Join(dir, "bin", c.File)
+			}
+		}
+	}
+	return filepath.Join(dir, "bin", exeName("uniconnect-core"))
+}
+
 // startServer — тестовый сервер: то же ядро в роли сервера Shadowsocks. Всё, что через него идёт, попадает на один сайт, кроме
 // порта 443: замер задержки в ядре всегда идёт на настоящий www.gstatic.com, подделать его сертификат нельзя.
 // open — на тестовый сайт попадает только порт 80, а остальное идёт куда просили: с включённым адаптером через сервер
 // проходит и DNS самой машины.
 func startServer(dir, tmp string, open bool) (link string, log *journal, stop func(), err error) {
-	coreBin := filepath.Join(dir, "bin", exeName("uniconnect-core"))
+	coreBin := coreFile(dir)
 	out, err := exec.Command(coreBin, "version").CombinedOutput()
 	if err != nil {
 		return "", nil, nil, fmt.Errorf("ядро не запускается: %v: %s", err, out)
 	}
 	fmt.Print(string(out))
+	if s := os.Getenv("SMOKE_SERVER"); s != "" { // собственное ядро — клиент: сервер Shadowsocks изображает прежнее
+		coreBin = s
+	}
 	site, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return "", nil, nil, err

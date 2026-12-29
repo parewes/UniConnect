@@ -691,3 +691,11 @@ textarea.mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px;
 .prov-view { display: flex; gap: 10px; flex-wrap: wrap; padding: 0 4px 12px; }
 .prov-group { flex: 1; min-width: 220px; }
 .prov-group pre.log { max-height: 260px; overflow: auto; user-select: text; margin: 4px 0 0; }
+
+/* Ядро: три сборки */
+.corelist { display: flex; flex-direction: column; gap: 10px; }
+.corerow { border: 1px solid var(--border); border-radius: 11px; padding: 12px 14px; background: var(--panel2); }
+.corerow.on { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
+.coremore { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
+.coremore .wrap, .flex.wrap { flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.src-core { color: var(--accent); }

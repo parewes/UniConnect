@@ -169,7 +169,7 @@ func (p *prober) take() (vpn, failed int, leaks []time.Time) {
 func corePIDs() []int {
 	var out []int
 	if runtime.GOOS == "windows" {
-		b, _ := exec.Command("tasklist", "/FI", "IMAGENAME eq uniconnect-core.exe", "/FO", "CSV", "/NH").Output()
+		b, _ := exec.Command("tasklist", "/FI", "IMAGENAME eq uniconnect-core*", "/FO", "CSV", "/NH").Output()
 		for _, l := range strings.Split(string(b), "\n") {
 			if f := strings.Split(l, `","`); len(f) > 1 {
 				if n, err := strconv.Atoi(f[1]); err == nil {
@@ -178,7 +178,7 @@ func corePIDs() []int {
 			}
 		}
 	} else {
-		b, _ := exec.Command("pgrep", "-x", "uniconnect-core").Output()
+		b, _ := exec.Command("pgrep", "uniconnect-core").Output()
 		for _, f := range strings.Fields(string(b)) {
 			n, _ := strconv.Atoi(f)
 			out = append(out, n)
@@ -205,7 +205,7 @@ func checkLive(dir string) error {
 		return err
 	}
 	defer stop()
-	kinds, _ := exec.Command(filepath.Join(dir, "bin", exeName("uniconnect-core")), "protocols").Output()
+	kinds, _ := exec.Command(coreFile(dir), "protocols").Output()
 	live := strings.Contains(string(kinds), `"reload"`) // прежнее ядро менять правила на ходу не умеет: тогда важно, что нет утечки
 	fmt.Printf("ядро меняет правила на ходу: %v, адаптер VPN: %v\n", live, tun)
 

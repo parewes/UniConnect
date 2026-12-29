@@ -21,7 +21,7 @@ import (
 
 var reANSI = regexp.MustCompile(`\x1b\[[0-9;]*m`)
 
-// Core — процесс UniConnect Core (sing-box + Xray + mihomo в одном файле).
+// Core — процесс UniConnect Core: собственное ядро в одном из трёх профилей (cores.go).
 // Останавливается закрытием stdin: в Windows так адаптер TUN успевает удалиться.
 type Core struct {
 	Dir, RootDir string
@@ -35,6 +35,9 @@ type Core struct {
 	done  chan struct{}
 	ver   string
 	feats map[string]bool // типы выходов, которые знает ядро (uniconnect-core protocols)
+
+	want    string // выбранный профиль ядра (cores.go)
+	checked string // файл ядра, чья контрольная сумма уже сверена
 
 	askN int
 	ask  map[string]chan string // просьбы сменить конфиг, на которые ядро ещё не ответило
@@ -146,6 +149,9 @@ func (c *Core) Bin() string {
 	if p := os.Getenv("UNICONNECT_CORE"); p != "" {
 		return p
 	}
+	if f, _ := c.fileOf(c.Profile()); f != "" {
+		return f
+	}
 	name := exeName("uniconnect-core")
 	for _, p := range []string{filepath.Join(c.RootDir, "bin", name), filepath.Join(c.RootDir, name), filepath.Join(c.RootDir, "app", "bin", name), filepath.Join(c.Dir, name)} {
 		if exists(p) {
@@ -167,7 +173,7 @@ func (c *Core) Version() string {
 	cmd := exec.CommandContext(ctx, c.Bin(), "version")
 	hideWindow(cmd)
 	out, _ := cmd.Output()
-	// «uniconnect-core 1.0.0 (sing-box 1.14.6, Xray 25.10.15, mihomo 1.19.34)» → «1.0.0 (sing-box …)»
+	// «uniconnect-core 2.1.0 (Lite Adaptive)» → «2.1.0 (Lite Adaptive)»
 	first := strings.TrimSpace(strings.SplitN(string(out), "\n", 2)[0])
 	if m := regexp.MustCompile(`(?i)^uniconnect-core\s+v?(.+)$`).FindStringSubmatch(first); m != nil {
 		c.ver = strings.TrimSpace(m[1])
@@ -178,7 +184,7 @@ func (c *Core) Version() string {
 }
 
 func (c *Core) Status() M {
-	return M{"uni": c.Installed(), "uniVersion": c.Version(), "uniPath": c.Bin(), "xray": false, "singbox": false, "awg": false, "wintun": true, "dir": c.Dir}
+	return M{"uni": c.Installed(), "uniVersion": c.Version(), "uniPath": c.Bin(), "profile": c.Profile(), "profileName": coreProfileName(c.Profile()), "xray": false, "singbox": false, "awg": false, "wintun": true, "dir": c.Dir}
 }
 
 func (c *Core) Tail() []string {
@@ -195,12 +201,18 @@ func (c *Core) Test(cfg string) error {
 	hideWindow(cmd)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		why := strings.TrimSpace(reANSI.ReplaceAllString(string(out), ""))
+		if strings.Contains(why, " is only in UniConnect Core Full") {
+			return fmt.Errorf("Выбранный сервер с этим ядром не заработает: %s. Выберите Core Full в настройках («Ядро») или другой сервер.", whyRu(strings.TrimPrefix(why, "FATAL ")))
+		}
 		return fmt.Errorf("UniConnect Core не принял конфиг: %s", OrS(why, err.Error()))
 	}
 	return nil
 }
 
 func (c *Core) Start(cfg string, readyPort int) error {
+	if err := c.Verify(c.Bin()); err != nil {
+		return err
+	}
 	cmd := exec.Command(c.Bin(), "run", "-c", cfg, "-D", c.Dir, "--stop-on-stdin-close")
 	cmd.Dir = c.Dir
 	hideWindow(cmd)
