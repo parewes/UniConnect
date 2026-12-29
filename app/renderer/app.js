@@ -1476,7 +1476,44 @@ function pageApps() {
       // выбор сервера — во второй строке под названием: рядом с режимами он выталкивал название из строки
       extra: (r) => { const kids = [serverPick(r), fixPath(r)].filter(Boolean); return kids.length ? h('div', { class: 'flex appextra' }, kids) : null; },
       folderExtra: (f, sel) => folderServerPick(f, sel),
-    })];
+    }),
+    !simpleUI() && processCard(setMode)];
+}
+
+/* ---- запущенные процессы: кто кого запустил, чей файл и куда идут соединения ---- */
+let procs = null, procQ = '', procNet = false, procBusy = false;
+const PROC_KIND = {
+  system: ['Windows', 'Процесс самой Windows. Правило по его имени задело бы всю систему, поэтому режим для него не выбирается'],
+  shared: ['общая оболочка', 'Под этим именем работают разные программы: правило подействует на все сразу. Лучше выбрать саму программу или её папку'],
+  anticheat: ['античит', 'Процесс античита: UniConnect его не трогает'],
+  own: ['UniConnect', 'Сам UniConnect'],
+};
+const loadProcs = safe(async () => {
+  procBusy = true; draw();
+  try { procs = await call('processes'); } finally { procBusy = false; draw(); }
+  const paths = [...new Set(procs.map((p) => p.path).filter(Boolean))].filter((p) => !(p in procIcons)).slice(0, 200);
+  if (paths.length) { Object.assign(procIcons, await call('appIcons', paths).catch(() => ({}))); if (page === 'apps') draw(); }
+});
+const procIcons = {};
+function processCard(setMode) {
+  const saved = new Map(S.apps.map((a) => [exeKey(a.exe), a]));
+  const q = procQ.toLowerCase();
+  const rows = (procs ?? []).filter((p) => (!procNet || p.conns) && (!q || [p.exe, p.about, p.company, p.path].some((x) => x?.toLowerCase().includes(q))));
+  const ways = (c) => Object.entries(c).map(([way, n]) => `${way === 'direct' ? 'напрямую' : 'через ' + way}: ${n}`).join(', ');
+  return h('div', { class: 'card stack' },
+    h('div', { class: 'flex', style: 'justify-content:space-between' }, h('div', { class: 'grow' }, h('h2', { style: 'margin:0' }, 'Процессы'), h('div', { class: 'sub' }, 'Всё, что сейчас запущено: кто кого запустил, чей это файл и куда идут его соединения.')),
+      h('button', { class: 'btn', disabled: procBusy, onclick: loadProcs }, procBusy ? 'Читаю…' : procs ? 'Обновить' : 'Показать')),
+    procs && h('div', { class: 'flex' },
+      h('input', { type: 'text', placeholder: 'Поиск: имя, издатель, папка…', value: procQ, style: 'max-width:280px', oninput: (e) => { procQ = e.target.value; clearTimeout(processCard.t); processCard.t = setTimeout(draw, 250); } }),
+      Chip('Только с соединениями', procNet, () => { procNet = !procNet; draw(); }), h('span', { class: 'meta' }, `${rows.length} из ${procs.length}`)),
+    procs && h('div', { class: 'procs' }, rows.slice(0, 400).map((p) => {
+      const kind = PROC_KIND[p.kind], img = procIcons[p.path];
+      return h('div', { class: 'row proc', style: `padding-left:${q || procNet ? 0 : Math.min(p.depth, 6) * 18}px`, title: p.path || '' },
+        img ? h('img', { src: img, width: 20, height: 20, alt: '' }) : h('i', { class: 'proc-ico' }),
+        h('div', { class: 'grow' }, h('div', { class: 'ellipsis' }, p.exe, ' ', h('span', { class: 'meta' }, `PID ${p.pid}`), ' ', kind && h('span', { class: 'tag', title: kind[1] }, kind[0])),
+          h('div', { class: 'meta ellipsis' }, [p.about !== p.exe && p.about, p.company, p.parent && `запустил ${p.parent}`, p.conns && ways(p.conns)].filter(Boolean).join(' · '))),
+        ['system', 'anticheat', 'own'].includes(p.kind) ? null : Seg(APP_MODES, saved.get(exeKey(p.exe))?.mode ?? 'default', (m) => setMode(p.exe, m), 'proc:' + p.pid));
+    }), rows.length > 400 && h('div', { class: 'meta' }, `Показаны первые 400 из ${rows.length}: уточните поиск`)));
 }
 
 /* ================= Маршрутизация ================= */
@@ -1895,6 +1932,13 @@ function pageLogs() {
     h('input', { type: 'text', placeholder: 'Поиск по логам…', value: logQuery, style: 'max-width:220px', oninput: (e) => { logQuery = e.target.value; clearTimeout(pageLogs.t); pageLogs.t = setTimeout(draw, 250); } }),
     Chip('Без лога соединений', hideAccess, () => { hideAccess = !hideAccess; draw(); }),
     h('button', { class: 'btn', onclick: () => { call('copy', (logSrcF === 'all' ? logs : logs.filter((l) => logSrc(l) === logSrcF)).join('\n')); toast('Логи скопированы'); } }, 'Копировать'),
+    h('button', { class: 'btn', title: 'Ссылки, пароли, ключи и адреса ваших серверов в файл не попадут', onclick: safe(async () => {
+      const text = await call('logReport'), name = `uniconnect-log-${new Date().toISOString().slice(0, 10)}.txt`;
+      const r = await call('saveTextFile', { title: 'Журнал UniConnect', name, text });
+      if (r?.canceled) return;
+      if (!r?.path) downloadText(name, text);
+      toast('Журнал сохранён без секретов');
+    }) }, 'Сохранить для разработчика'),
     h('button', { class: 'btn', onclick: () => { logs = []; draw(); } }, 'Очистить'),
     h('span', { class: 'sub' }, 'Если что-то не работает, скопируйте логи и покажите их разработчику.')), srcChips, pre];
 }

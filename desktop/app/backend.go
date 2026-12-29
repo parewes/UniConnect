@@ -122,7 +122,7 @@ func normalizePing(p M) M {
 	return m
 }
 
-var udpProtocols = map[string]bool{"hysteria2": true, "tuic": true, "wireguard": true, "amneziawg": true, "hysteria": true, "masque": true, "shadowquic": true, "openvpn": true}
+var udpProtocols = map[string]bool{"hysteria2": true, "tuic": true, "wireguard": true, "amneziawg": true, "hysteria": true, "masque": true, "shadowquic": true, "openvpn": true, "ikev2": true, "l2tp": true}
 
 var tunNames = []string{"tun_uniconnect", "tun_uniconnect2", "tun_uniconnect3"}
 

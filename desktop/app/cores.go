@@ -35,7 +35,7 @@ var errSwap = &errRestart{"core"}
 var coreProfiles = []struct{ ID, Name, About string }{
 	{coreLite, "Core Lite", "Самое лёгкое: современные протоколы, TUN, правила, DNS и группы. Без адаптивного модуля."},
 	{coreAdaptive, "Core Lite Adaptive", "Стандартное: всё, что в Lite, и собственный адаптивный модуль, который подбирает, как открыть сервис без сервера."},
-	{coreFull, "Core Full", "Всё из Lite Adaptive и редкие протоколы: Snell, ShadowsocksR, Hysteria 1, Mieru, Sudoku, gost relay, restls."},
+	{coreFull, "Core Full", "Всё из Lite Adaptive, рабочие VPN (OpenVPN, OpenConnect, IKEv2, L2TP/IPsec) и редкие протоколы: Snell, ShadowsocksR, Hysteria 1, Mieru, Sudoku, gost relay, restls."},
 }
 
 func coreProfileName(id string) string {

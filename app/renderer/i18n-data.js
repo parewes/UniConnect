@@ -3,6 +3,23 @@
 // Собирается tools/build_i18n.py; недостающие строки берутся из английского.
 const I18N = {
 "en": {
+"Сохранить для разработчика": "Save for the developer",
+"Ссылки, пароли, ключи и адреса ваших серверов в файл не попадут": "Links, passwords, keys and addresses of your servers do not get into the file",
+"Журнал сохранён без секретов": "The log is saved without secrets",
+"Процессы": "Processes",
+"Всё, что сейчас запущено: кто кого запустил, чей это файл и куда идут его соединения.": "Everything that is running now: who has started whom, whose file it is and where its connections go.",
+"Читаю…": "Reading…",
+"Поиск: имя, издатель, папка…": "Search: name, publisher, folder…",
+"Только с соединениями": "Only with connections",
+"общая оболочка": "a shared shell",
+"античит": "anti-cheat",
+"Процесс самой Windows. Правило по его имени задело бы всю систему, поэтому режим для него не выбирается": "A process of Windows itself. A rule by its name would touch the whole system, so it has no mode",
+"Под этим именем работают разные программы: правило подействует на все сразу. Лучше выбрать саму программу или её папку": "Different programs work under this name: a rule would act on all of them. Better choose the program itself or its folder",
+"Процесс античита: UniConnect его не трогает": "A process of an anti-cheat: UniConnect does not touch it",
+"Сам UniConnect": "UniConnect itself",
+"запустил {0}": "started by {0}",
+"Показаны первые 400 из {0}: уточните поиск": "The first 400 of {0} are shown: narrow the search",
+"Всё из Lite Adaptive, рабочие VPN (OpenVPN, OpenConnect, IKEv2, L2TP/IPsec) и редкие протоколы: Snell, ShadowsocksR, Hysteria 1, Mieru, Sudoku, gost relay, restls.": "Everything in Lite Adaptive, office VPNs (OpenVPN, OpenConnect, IKEv2, L2TP/IPsec) and rare protocols: Snell, ShadowsocksR, Hysteria 1, Mieru, Sudoku, gost relay, restls.",
 "Способ обхода UniConnect подбирает сам: проверяет, что открывается, пробует приёмы по очереди, а если ни один не помог, составляет свои. Удачный запоминается для каждой сети. Правки применяются на ходу, VPN не прерывается.": "UniConnect finds the way by itself: it checks what opens, tries its methods one after another, and makes new ones if none of them helps. What works is remembered for every network. Changes apply on the fly, the VPN is not interrupted.",
 "Что открывается": "What opens",
 "Подобрать всё заново": "Search again for all",

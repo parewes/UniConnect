@@ -182,7 +182,11 @@ var errNoDialog = errors.New("нет системного окна")
 
 // SaveTextFile — экспорт настроек через системное окно «Сохранить как» (а не через загрузки браузера).
 func (b *Backend) SaveTextFile(o M) (any, error) {
-	p, err := saveFileDialog(OrS(Str(o["name"]), "UniConnect.json"), OrS(Str(o["title"]), "Сохранить"), "JSON (*.json)|*.json|Все файлы (*.*)|*.*")
+	name, kind := OrS(Str(o["name"]), "UniConnect.json"), "JSON (*.json)|*.json"
+	if strings.HasSuffix(strings.ToLower(name), ".txt") {
+		kind = "Текст (*.txt)|*.txt"
+	}
+	p, err := saveFileDialog(name, OrS(Str(o["title"]), "Сохранить"), kind+"|Все файлы (*.*)|*.*")
 	if err == errNoDialog {
 		return nil, nil // окно скачает файл само
 	}

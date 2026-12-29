@@ -176,6 +176,8 @@ func (s *Server) api() map[string]apiFn {
 		"zapretOwnChange": func(a L) (any, error) { return nil, b.zapret.OwnChange(sarg(a, 0), marg(a, 1)) },
 		"zapretOwnDrop":   func(a L) (any, error) { return nil, b.zapret.OwnDrop(sarg(a, 0)) },
 		"zapretUpdate":  func(L) (any, error) { return b.ZapretUpdate() },
+		"processes":     func(L) (any, error) { return b.Processes(), nil },
+		"logReport":     func(L) (any, error) { return b.LogReport(), nil },
 		"zapretCommand": func(L) (any, error) { return b.zapret.Describe() },
 	}
 }

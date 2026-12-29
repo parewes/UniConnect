@@ -13,14 +13,16 @@ import (
 var clashProto = map[string]string{"ss": "shadowsocks", "ssr": "ssr", "socks5": "socks", "http": "http", "vmess": "vmess", "vless": "vless", "trojan": "trojan",
 	"snell": "snell", "hysteria": "hysteria", "hysteria2": "hysteria2", "wireguard": "wireguard", "tuic": "tuic", "ssh": "ssh", "mieru": "mieru",
 	"anytls": "anytls", "sudoku": "sudoku", "masque": "masque", "trusttunnel": "trusttunnel", "openvpn": "openvpn", "shadowquic": "shadowquic",
+	"openconnect": "openconnect", "ikev2": "ikev2", "l2tp": "l2tp", // только в UniConnect Core Full
 	"gost-relay": "gost", "tailscale": "tailscale", "zerotier": "zerotier", "easytier": "easytier"}
 var clashService = map[string]bool{"direct": true, "dns": true, "reject": true, "rematch": true, "pass": true, "compatible": true}
 
 // UDPClash — протоколы mihomo поверх UDP.
-var UDPClash = map[string]bool{"hysteria": true, "hysteria2": true, "tuic": true, "wireguard": true, "amneziawg": true, "masque": true, "shadowquic": true, "openvpn": true}
+var UDPClash = map[string]bool{"hysteria": true, "hysteria2": true, "tuic": true, "wireguard": true, "amneziawg": true, "masque": true, "shadowquic": true, "openvpn": true, "ikev2": true, "l2tp": true}
 
 // ClashLinkSchemes — ссылки на протоколы, которые есть только в mihomo.
-var ClashLinkSchemes = map[string]bool{"hysteria": true, "hy": true, "anytls": true, "ssr": true, "ssh": true, "mieru": true, "mierus": true, "trusttunnel": true, "tt": true}
+var ClashLinkSchemes = map[string]bool{"hysteria": true, "hy": true, "anytls": true, "ssr": true, "ssh": true, "mieru": true, "mierus": true, "trusttunnel": true, "tt": true,
+	"openconnect": true, "anyconnect": true, "ikev2": true, "l2tp": true}
 
 var reClash = regexp.MustCompile(`(?m)^(proxies|proxy-groups|proxy-providers|mixed-port|port|socks-port|rules):`)
 
@@ -339,6 +341,18 @@ func ParseClashLink(raw string) (M, error) {
 	case "trusttunnel", "tt":
 		p = M{"name": nameOf(u, "TrustTunnel "+host), "type": "trusttunnel", "server": host, "port": port, "username": user, "password": pass,
 			"sni": orNil(q["sni"]), "skip-cert-verify": truthyQ(q["insecure"]), "udp": true}
+	case "openconnect", "anyconnect": // openconnect://имя:пароль@сервер/группа?group=…
+		if port == 0 {
+			port = 443
+		}
+		p = M{"name": nameOf(u, "OpenConnect "+host), "type": "openconnect", "server": host, "port": port, "username": user, "password": pass, "group": orNil(q["group"]),
+			"path": orNil(strings.TrimSuffix(u.u.Path, "/")), "sni": orNil(q["sni"]), "skip-cert-verify": truthyQ(q["insecure"]), "tls": true, "udp": true}
+	case "ikev2", "l2tp": // ikev2://имя:пароль@сервер?psk=…&remote-id=…
+		if port == 0 {
+			port = 500
+		}
+		p = M{"name": nameOf(u, map[string]string{"ikev2": "IKEv2 ", "l2tp": "L2TP "}[scheme]+host), "type": scheme, "server": host, "port": port, "username": orNil(user), "password": orNil(pass),
+			"psk": orNil(q["psk"]), "local-id": orNil(q["local-id"]), "remote-id": orNil(q["remote-id"]), "skip-cert-verify": truthyQ(q["insecure"]), "udp": true}
 	default:
 		return nil, nil
 	}
@@ -382,6 +396,11 @@ func ParseOvpn(text, nameHint string) (M, error) {
 	} else if v := opt("proto"); v != "" {
 		proto = v
 	}
+	login, _ := inline("auth-user-pass").(string)
+	user, pass, _ := strings.Cut(strings.ReplaceAll(login, "\r", ""), "\n")
+	if user == "" && inline("cert") == nil {
+		return nil, fmt.Errorf("Сервер спрашивает имя и пароль. Впишите их в файл, каждое на своей строке: <auth-user-pass>, имя, пароль, </auth-user-pass>.")
+	}
 	proto = strings.TrimSuffix(strings.ToLower(proto), "-client")
 	pr := "udp"
 	if strings.HasPrefix(proto, "tcp") {
@@ -400,7 +419,7 @@ func ParseOvpn(text, nameHint string) (M, error) {
 	p := M{"name": OrS(nameHint, "OpenVPN "+remote[0]), "type": "openvpn", "server": remote[0], "port": Int(port),
 		"proto": pr, "dev": OrS(opt("dev"), "tun"), "cipher": orNil(opt("cipher")), "data-ciphers": dc, "auth": orNil(opt("auth")), "comp-lzo": orNil(opt("comp-lzo")),
 		"ca": inline("ca"), "cert": inline("cert"), "key": inline("key"), "tls-auth": inline("tls-auth"), "tls-crypt": inline("tls-crypt"), "tls-crypt-v2": inline("tls-crypt-v2"),
-		"key-direction": orNil(opt("key-direction")), "udp": true}
+		"key-direction": orNil(opt("key-direction")), "username": orNil(strings.TrimSpace(user)), "password": orNil(strings.TrimSpace(pass)), "udp": true}
 	for k, v := range p {
 		if v == nil {
 			delete(p, k)
