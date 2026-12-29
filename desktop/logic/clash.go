@@ -366,6 +366,7 @@ func ParseClashLink(raw string) (M, error) {
 
 var reOvpnRemote = regexp.MustCompile(`(?m)^\s*remote\s+\S+`)
 var reOvpnCA = regexp.MustCompile(`(?i)<ca>`)
+var reOvpnLogin = regexp.MustCompile(`(?mi)^\s*auth-user-pass\b`)
 
 // LooksLikeOvpn — текст похож на .ovpn.
 func LooksLikeOvpn(t string) bool { return reOvpnRemote.MatchString(t) && reOvpnCA.MatchString(t) }
@@ -398,7 +399,7 @@ func ParseOvpn(text, nameHint string) (M, error) {
 	}
 	login, _ := inline("auth-user-pass").(string)
 	user, pass, _ := strings.Cut(strings.ReplaceAll(login, "\r", ""), "\n")
-	if user == "" && inline("cert") == nil {
+	if user == "" && reOvpnLogin.MatchString(text) {
 		return nil, fmt.Errorf("Сервер спрашивает имя и пароль. Впишите их в файл, каждое на своей строке: <auth-user-pass>, имя, пароль, </auth-user-pass>.")
 	}
 	proto = strings.TrimSuffix(strings.ToLower(proto), "-client")

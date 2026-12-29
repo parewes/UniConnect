@@ -52,7 +52,7 @@ func TestLogReport(t *testing.T) {
 		b.Log(l)
 	}
 	r := b.LogReport()
-	for _, bad := range []string{"b831381d", "my-home", "203.0.113.77", "hunter2", "TOKEN", "panel.example", "PUBKEY", "abcdef", "Ivan", "mB1Cz0"} {
+	for _, bad := range []string{"b831381d", "my-home", "203.0.113.77", "hunter2", "TOKEN", "panel.example", "PUBKEY", "abcdef", "Ivan", "Petrov", "mB1Cz0"} {
 		if strings.Contains(r, bad) {
 			t.Errorf("в отчёте осталось %q:\n%s", bad, r)
 		}

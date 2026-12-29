@@ -19,7 +19,7 @@ var (
 	reWebLink   = regexp.MustCompile(`(?i)\b(https?://)(?:[^\s"'<>/@]+@)?([^\s"'<>/?#]+)([/?#][^\s"'<>]*)?`)
 	reUUID      = regexp.MustCompile(`(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b`)
 	reLongKey   = regexp.MustCompile(`[A-Za-z0-9+/_-]{42,}={0,2}`)
-	reUserDir   = regexp.MustCompile(`(?i)([a-z]:\\Users\\|/home/|/Users/)[^\\/\s"]+`)
+	reUserDir   = regexp.MustCompile(`(?i)([a-z]:\\Users\\|/home/|/Users/)(?:[^\\/"\r\n]{1,64}([\\/])|[^\\/\s"]+)`)
 	reNamedOnes = regexp.MustCompile(`(?i)\b(password|passwd|token|secret|psk|private[_-]?key|authorization|cookie)(["']?\s*[:=]\s*["']?)(?:Bearer\s+)?[^\s"',;}]+`)
 )
 
@@ -57,8 +57,10 @@ func (b *Backend) redactor() func(string) string {
 	}
 	for i, s := range objs(b.state["subscriptions"]) {
 		walk(s, "")
-		if h := hostOf(Str(s["url"])); len(h) > 3 {
-			hide[h] = fmt.Sprintf("<подписка %d>", i+1)
+		for _, w := range []string{Str(s["url"]), hostOf(Str(s["url"]))} {
+			if len(w) > 3 {
+				hide[w] = fmt.Sprintf("<подписка %d>", i+1)
+			}
 		}
 	}
 	walk(Obj(b.settings()["warp"]), "")
@@ -96,7 +98,7 @@ func (b *Backend) redactor() func(string) string {
 		s = reNamedOnes.ReplaceAllString(s, "$1$2<скрыто>")
 		s = reUUID.ReplaceAllString(s, "<uuid>")
 		s = reLongKey.ReplaceAllString(s, "<ключ>")
-		return reUserDir.ReplaceAllString(s, "$1…")
+		return reUserDir.ReplaceAllString(s, "$1…$2")
 	}
 }
 

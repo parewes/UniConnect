@@ -95,7 +95,7 @@ func (b *Backend) Processes() L {
 	for _, p := range list {
 		own := pathInside(p.path, b.RootDir, b.RuntimeDir)
 		about, company := fileAbout(p.path)
-		m := M{"pid": p.pid, "exe": p.exe, "path": p.path, "depth": depth[p.pid], "kind": procKind(p.exe, own), "about": about, "company": company}
+		m := M{"pid": int(p.pid), "exe": p.exe, "path": p.path, "depth": depth[p.pid], "kind": procKind(p.exe, own), "about": about, "company": company}
 		if depth[p.pid] > 0 {
 			m["parent"] = names[p.parent]
 		}

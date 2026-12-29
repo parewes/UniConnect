@@ -53,7 +53,7 @@ jobs:
           cat t.log
           short() { cut -c1-420 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}'; }
           echo "::notice title=go $RUNNER_OS::passed $(grep -cE '^--- PASS' t.log || true), failed $(grep -cE '^--- FAIL' t.log || true), skipped $(grep -cE '^--- SKIP' t.log || true)%0A$(grep -E '^--- SKIP|AntiCheat|Exclusions|EditsKeep|TestGap|^ok|^FAIL' t.log | grep -v '=== RUN' | short)"
-          if [ $bad != 0 ]; then echo "::error title=go $RUNNER_OS::$(grep -E '_test\.go:[0-9]+:|^ *--- FAIL|^FAIL|^panic|\.go:[0-9]+:[0-9]+:|cannot|undefined' t.log | head -n 70 | short)"; fi
+          if [ $bad != 0 ]; then echo "::error title=go $RUNNER_OS::$( (awk '/^=== RUN +[^\/]+$/ {b=""} {b=b $0 "\n"} /^--- FAIL/ {printf "%s", b; b=""}' t.log | grep -vE '^=== '; grep -E '^panic|\.go:[0-9]+:[0-9]+:|cannot|undefined' t.log) | head -n 70 | short)"; fi
           exit $bad
 
       # Отдельно от остальных тестов: фильтры на несколько секунд закрывают интернет всей машине.
