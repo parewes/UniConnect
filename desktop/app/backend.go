@@ -33,7 +33,7 @@ func defaultSettings() M {
 		"subs":      M{"autoUpdate": true, "intervalMin": 120, "onStart": true, "pingOnStart": false, "notify": false, "expiryNotify": true, "expiryDays": 3},
 		"onboarded": false, "geoUpdateDays": 7, "remoteDirect": true, "launcherDirect": true, "antiCheatDirect": true, "blockQuic": true, "gameMode": true, "toasts": "all", "serviceSets": M{}, "setExtras": M{}, "sendHwid": true, "tlsFingerprint": "auto",
 		"logLevel": "warning", "sniffQuic": false, "socksPort": 10808, "httpPort": 10809, "userAgent": "auto", "lan": false,
-		"autoHealth": true, "accessLog": false, "bypassMesh": true, "checkUpdates": true, 
+		"autoHealth": true, "accessLog": false, "bypassMesh": true, "checkUpdates": true,
 		"autostart": false, "bootStart": false, "lang": "system", "appIcon": "classic", "uiMode": "advanced", "mainOff": false, "routesKeep": true, "warmCore": true, "tunnelV": 2, "routesOff": L{}, "autoProto": false, "autoProtoMode": "together", "autoPick": false, "smartSwitch": true, "svc": M{"server": ""}, "killSwitch": false, "sealed": true, "updates": M{"auto": true, "autoInstall": false}, "webPanel": "uniconnect",
 		"trayOnClose": true, "trayOnMinimize": false,
 		"auto": M{"mode": "selected", "ids": L{}, "failover": false}, "warp": M{"on": false, "mode": "chain"},
@@ -261,7 +261,7 @@ func New(dataDir, runtimeDir, rootDir string, emit func(string, any)) *Backend {
 				b.state["killSaved"] = v
 			}
 			b.mu.Unlock()
-			b.saveAndPush()
+			b.save()
 		}}
 	b.stats = &Stats{getInfo: b.statsInfo, emit: emit}
 	b.quality, b.smart = newQualityBook(filepath.Join(dataDir, "quality.json")), newSmartCtl()

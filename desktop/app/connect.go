@@ -522,25 +522,26 @@ func (b *Backend) onCoreExit(code int, tail []string) {
 	if uint32(code) == coreEndedByWindows {
 		pause = 20 * time.Second
 	}
-	if pause == 0 && b.gapMatters(wasTun, mainOff) {
-		b.holdGap() // первым делом: адаптера уже нет, и программы пошли бы напрямую
+	// Первым делом закрываем прямой выход: адаптера уже нет, и программы пошли бы напрямую. Фильтры встают сразу, а брандмауэру
+	// «Аварийного отключения» нужна секунда, поэтому он вступает, только если VPN не поднялся или фильтры не встали.
+	protect := pause == 0 && !b.quitting.Load() && (b.gapMatters(wasTun, mainOff) || ks && isWindows && !mainOff)
+	closed := protect && b.holdGap()
+	block := func() {
+		if !ks || !protect {
+			return
+		}
+		if err := b.kill.Engage("ядро VPN остановилось"); err != nil {
+			b.Log("Аварийное отключение не сработало: " + err.Error())
+		}
+		b.pushState()
+	}
+	if !closed {
+		block()
 	}
 	byLive := pause == 0 && time.Since(time.UnixMilli(b.liveAt.Load())) < liveCrash
 	if byLive {
 		b.liveOff.Store(true)
 		b.Log("Ядро остановилось сразу после смены настроек на ходу: до перезапуска программы буду менять их с перезапуском ядра.")
-	}
-	blocked := make(chan struct{})
-	if ks && pause == 0 && !b.quitting.Load() {
-		go func() {
-			defer close(blocked)
-			if err := b.kill.Engage("ядро VPN остановилось"); err != nil {
-				b.Log("Аварийное отключение не сработало: " + err.Error())
-			}
-			b.pushState()
-		}()
-	} else {
-		close(blocked)
 	}
 	t := strings.Join(tail[max(0, len(tail)-6):], "\n")
 	msg := fmt.Sprintf("Ядро UniConnect Core остановилось, код %d.", code)
@@ -585,15 +586,13 @@ func (b *Backend) onCoreExit(code int, tail []string) {
 	if t != "" {
 		e += "\n\nПоследние строки лога:\n" + t
 	}
-	if ks { // брандмауэр «Аварийного отключения» встаёт не сразу, а с состоянием «error» снимутся наши фильтры
-		b.setStatus("connecting", nil)
+	if ks && protect { // с состоянием «error» фильтры снимутся: к этому времени должен стоять брандмауэр
 		run := b.autoRun.Load()
-		select {
-		case <-blocked:
-		case <-time.After(20 * time.Second):
-		}
-		if b.quitting.Load() || b.autoRun.Load() != run || b.statusState() != "connecting" {
-			return // тем временем пользователь отключил VPN или подключился сам
+		b.setStatus("connecting", nil)
+		block()
+		if b.quitting.Load() || b.autoRun.Load() != run || b.statusState() != "connecting" { // пользователь отключил VPN или подключился сам
+			b.releaseKill()
+			return
 		}
 	}
 	b.setStatus("error", M{"error": e + "\n\nОткройте «Диагностику» на главной: она покажет, что именно мешает."})
@@ -724,6 +723,7 @@ func (b *Backend) connectTry(manual bool, depth int) (err error) {
 			if e := b.kill.Engage("VPN не подключился"); e != nil {
 				b.Log("Аварийное отключение не сработало: " + e.Error())
 			}
+			b.pushState()
 		}
 		b.setStatus("error", M{"error": err.Error()})
 	}()

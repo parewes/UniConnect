@@ -244,8 +244,8 @@ func pack(core, to string, targets []string) error {
 			if err != nil {
 				return err
 			}
-			if goos, _, _ := strings.Cut(t, "/"); len(targets) > 1 && goos != "windows" {
-				p.name += " (" + goos + ")"
+			if goos, _, _ := strings.Cut(t, "/"); len(targets) > 1 {
+				p.name += map[string]string{"windows": " для Windows", "linux": " для Linux"}[goos]
 			}
 			collect(libs, list, p.name)
 		}

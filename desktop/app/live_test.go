@@ -395,34 +395,101 @@ func TestSeal(t *testing.T) {
 	}
 }
 
-// Третье падение подряд при включённом «Аварийном отключении»: выход открывается не раньше, чем встанет брандмауэр.
-func TestCrashKillSwitch(t *testing.T) {
+// «Аварийное отключение»: пока VPN поднимается, выход держат фильтры, а брандмауэр вступает, когда программа сдалась, и раньше, чем
+// они снимутся. Окно всё это время отвечает.
+func TestKillSwitch(t *testing.T) {
 	if !isWindows {
 		t.Skip("только Windows")
 	}
-	defer func(h func([]string, []netip.Prefix) (func(), error), a func() bool) { openHold, guardAdmin = h, a }(openHold, guardAdmin)
+	defer func(h func([]string, []netip.Prefix) (func(), error), a func() bool, n func(...string) (string, error)) {
+		openHold, guardAdmin, killNet = h, a, n
+	}(openHold, guardAdmin, killNet)
 	guardAdmin = func() bool { return true }
-	var opened atomic.Bool
-	openHold = func([]string, []netip.Prefix) (func(), error) { return func() { opened.Store(true) }, nil }
-	b := testBackend(t, nil)
-	b.settings()["killSwitch"] = true
-	b.live = &prepared{tun: true}
-	b.setStatus("on", M{"tun": true})
-	b.launchedAt.Store(time.Now().UnixMilli())
-	b.autoRetries = 2
-	b.kill.mu.Lock() // брандмауэр ещё занят
-	done := make(chan struct{})
-	go func() { b.onCoreExit(1, nil); close(done) }()
-	time.Sleep(500 * time.Millisecond)
-	if opened.Load() || b.statusState() == "error" {
-		t.Error("прямой выход открылся раньше, чем встал брандмауэр")
+	var mu sync.Mutex
+	var steps []string
+	var broken atomic.Bool
+	add := func(s string) { mu.Lock(); defer mu.Unlock(); steps = append(steps, s) }
+	openHold = func([]string, []netip.Prefix) (func(), error) {
+		if broken.Load() {
+			return nil, errors.New("занято")
+		}
+		add("фильтры")
+		return func() { add("фильтры сняты") }, nil
 	}
-	b.kill.active = true // «уже стоит»: настоящий брандмауэр тест не трогает
-	b.kill.mu.Unlock()
-	<-done
-	if !opened.Load() || b.statusState() != "error" {
-		t.Errorf("состояние %s, фильтры сняты: %v", b.statusState(), opened.Load())
+	killNet = func(args ...string) (string, error) {
+		time.Sleep(20 * time.Millisecond) // настоящий ещё медленнее
+		if args[1] == "set" && args[2] == ksProfiles[2] {
+			add(args[4])
+		}
+		return "BlockInbound,AllowOutbound BlockInbound,AllowOutbound BlockInbound,AllowOutbound", nil
 	}
+	crash := func(retries int, ks, mainOff bool) (*Backend, string) {
+		t.Helper()
+		mu.Lock()
+		steps = nil
+		mu.Unlock()
+		b := testBackend(t, nil)
+		b.settings()["killSwitch"] = ks
+		b.live = &prepared{tun: true}
+		b.launchedAt.Store(time.Now().UnixMilli())
+		b.autoRetries, b.killArmed = retries, true
+		b.status = M{"state": "on", "tun": true, "mainOff": mainOff}
+		b.op.Lock() // само переподключение здесь не нужно
+		done := make(chan struct{})
+		go func() { b.onCoreExit(1, nil); close(done) }()
+		for {
+			answered := make(chan struct{})
+			go func() { b.PublicState(); close(answered) }()
+			select {
+			case <-answered:
+			case <-time.After(5 * time.Second):
+				t.Fatal("окно не отвечает: программа зависла")
+			}
+			select {
+			case <-done:
+				mu.Lock()
+				defer mu.Unlock()
+				return b, strings.Join(steps, ", ")
+			case <-time.After(5 * time.Millisecond):
+			}
+		}
+	}
+	end := func(b *Backend) { b.quitting.Store(true); b.openGap(); b.op.Unlock() }
+
+	b, got := crash(0, true, false)
+	if got != "фильтры" || b.kill.Active() || b.statusState() != "connecting" {
+		t.Errorf("первое падение: %q, %s", got, b.statusState())
+	}
+	end(b)
+	b, got = crash(2, true, false)
+	if got != "фильтры, BlockInbound,BlockOutbound, фильтры сняты" || !b.kill.Active() || b.statusState() != "error" || len(Arr(b.state["killSaved"])) != 3 {
+		t.Errorf("третье падение: %q, %s", got, b.statusState())
+	}
+	b.op.Unlock()
+	b.Disconnect()
+	b.op.Lock()
+	mu.Lock()
+	if last := steps[len(steps)-1]; last != "BlockInbound,AllowOutbound" || b.kill.Active() || b.state["killSaved"] != nil {
+		t.Errorf("отключили сами: %q", steps)
+	}
+	mu.Unlock()
+	end(b)
+	b, got = crash(2, false, false)
+	if got != "фильтры, фильтры сняты" || b.kill.Active() {
+		t.Errorf("настройка выключена: %q", got)
+	}
+	end(b)
+	b, got = crash(2, true, true)
+	if got != "" || b.kill.Active() {
+		t.Errorf("VPN выключен кнопкой, скрывать нечего: %q", got)
+	}
+	end(b)
+	broken.Store(true)
+	b, got = crash(0, true, false)
+	if got != "BlockInbound,BlockOutbound" || !b.kill.Active() {
+		t.Errorf("фильтры не встали: %q", got)
+	}
+	end(b)
 }
 
 // Третье падение подряд — программа сдаётся, но падения, между которыми ядро долго работало, не складываются. С «Аварийным
@@ -444,7 +511,7 @@ func TestCrashCount(t *testing.T) {
 	} {
 		b := testBackend(t, nil)
 		b.settings()["killSwitch"] = x.ks
-		b.kill.active = true // «уже стоит»: настоящий брандмауэр тест не трогает
+		b.kill.set(true, "") // «уже стоит»: настоящий брандмауэр тест не трогает
 		b.launchedAt.Store(time.Now().Add(-x.worked).UnixMilli())
 		b.autoRetries = x.retries
 		b.status = M{"state": "on", "tun": true}

@@ -170,11 +170,25 @@ func (b *Backend) holdGap() bool {
 		limit = gapPinned
 	}
 	b.gapTimer = time.AfterFunc(limit, func() {
-		if b.statusState() != "on" {
-			b.unseal()
+		if b.statusState() == "on" {
+			b.openGap()
+			return
 		}
+		note := "прямой выход снова открыт."
+		b.mu.Lock()
+		ks := Truthy(b.settings()["killSwitch"]) && b.killArmed
+		b.mu.Unlock()
+		if ks {
+			if err := b.kill.Engage("VPN долго не поднимается"); err != nil {
+				b.Log("Аварийное отключение не сработало: " + err.Error())
+			} else {
+				note = "дальше интернет закрыт «Аварийным отключением»."
+			}
+			b.pushState()
+		}
+		b.unseal()
 		if b.openGap() {
-			b.Log("VPN долго не поднимается: прямой выход снова открыт.")
+			b.Log("VPN долго не поднимается: " + note)
 		}
 	})
 	return true

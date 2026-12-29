@@ -25,15 +25,27 @@ type KillSwitch struct {
 	GetSaved func() L
 	Persist  func(L)
 
-	mu     sync.Mutex
+	mu sync.Mutex // блокировку ставит и снимает кто-то один
+
+	// Состояние — под своим замком: его спрашивает окно, держа общий замок программы, а Engage и Release тем временем сами ждут
+	// этот общий замок. С одним замком на всё программа при первом же сбое ядра зависала навсегда.
+	st     sync.Mutex
 	active bool
 	reason string
 }
 
-func (k *KillSwitch) Active() bool { k.mu.Lock(); defer k.mu.Unlock(); return k.active }
+var killNet = netsh // в тестах подменяется: настоящий брандмауэр они не трогают
+
+func (k *KillSwitch) set(active bool, reason string) {
+	k.st.Lock()
+	defer k.st.Unlock()
+	k.active, k.reason = active, reason
+}
+
+func (k *KillSwitch) Active() bool { k.st.Lock(); defer k.st.Unlock(); return k.active }
 func (k *KillSwitch) Reason() any {
-	k.mu.Lock()
-	defer k.mu.Unlock()
+	k.st.Lock()
+	defer k.st.Unlock()
 	if k.reason == "" {
 		return nil
 	}
@@ -58,18 +70,18 @@ func parsePolicies(text string) L {
 func (k *KillSwitch) Engage(reason string) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	if !isWindows || k.active {
+	if !isWindows || k.Active() {
 		return nil
 	}
 	saved := k.GetSaved()
 	if len(saved) != 3 {
-		out, _ := netsh("advfirewall", "show", "allprofiles", "firewallpolicy")
+		out, _ := killNet("advfirewall", "show", "allprofiles", "firewallpolicy")
 		saved = parsePolicies(out)
 	}
 	k.Persist(saved) // сначала запоминаем, что вернуть
-	_, _ = netsh("advfirewall", "firewall", "delete", "rule", "name="+ksRule)
+	_, _ = killNet("advfirewall", "firewall", "delete", "rule", "name="+ksRule)
 	add := func(extra ...string) error {
-		_, err := netsh(append([]string{"advfirewall", "firewall", "add", "rule", "name=" + ksRule, "dir=out", "action=allow", "enable=yes"}, extra...)...)
+		_, err := killNet(append([]string{"advfirewall", "firewall", "add", "rule", "name=" + ksRule, "dir=out", "action=allow", "enable=yes"}, extra...)...)
 		return err
 	}
 	for _, p := range uniqStr(k.Programs()) {
@@ -89,11 +101,11 @@ func (k *KillSwitch) Engage(reason string) error {
 	_ = add("remoteip=LocalSubnet")
 	_ = add("protocol=UDP", "localport=68", "remoteport=67") // DHCP: адрес в сети не пропадёт
 	for i, p := range ksProfiles {
-		if _, err := netsh("advfirewall", "set", p, "firewallpolicy", reOutbound.ReplaceAllString(Str(saved[i]), "BlockOutbound")); err != nil {
+		if _, err := killNet("advfirewall", "set", p, "firewallpolicy", reOutbound.ReplaceAllString(Str(saved[i]), "BlockOutbound")); err != nil {
 			return err
 		}
 	}
-	k.active, k.reason = true, reason
+	k.set(true, reason)
 	msg := "Аварийное отключение: интернет заблокирован"
 	if reason != "" {
 		msg += " (" + reason + ")"
@@ -106,21 +118,21 @@ func (k *KillSwitch) Release(quiet bool) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	saved := k.GetSaved()
-	if !isWindows || (!k.active && saved == nil) {
+	if !isWindows || (!k.Active() && saved == nil) {
 		return nil
 	}
 	if len(saved) != 3 {
 		saved = L{ksDefault, ksDefault, ksDefault}
 	}
 	for i, p := range ksProfiles {
-		if _, err := netsh("advfirewall", "set", p, "firewallpolicy", Str(saved[i])); err != nil {
+		if _, err := killNet("advfirewall", "set", p, "firewallpolicy", Str(saved[i])); err != nil {
 			k.Log("Аварийное отключение: " + err.Error())
 		}
 	}
-	_, _ = netsh("advfirewall", "firewall", "delete", "rule", "name="+ksRule)
+	_, _ = killNet("advfirewall", "firewall", "delete", "rule", "name="+ksRule)
 	k.Persist(nil)
-	was := k.active
-	k.active, k.reason = false, ""
+	was := k.Active()
+	k.set(false, "")
 	if !quiet && was {
 		k.Log("Аварийное отключение: блокировка снята.")
 	}
