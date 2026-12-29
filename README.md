@@ -25,7 +25,9 @@
 
 ---
 
-**UniConnect** — клиент для VPN-серверов: вставили подписку, нажали кнопку — работает. Внутри своё ядро **[UniConnect Core](https://github.com/parewes/uniconnect-core)**: sing-box, Xray и mihomo в одном процессе, поэтому любой сервер из 3x-ui, Remnawave, Marzban, Happ, INCY или Clash подключается одной кнопкой — без мостов между программами.
+**UniConnect** — клиент для VPN-серверов: вставили подписку, нажали кнопку — работает. Внутри собственное ядро **[UniConnect Core](https://github.com/parewes/uniconnect-core)** на Go: сервер из 3x-ui, Remnawave, Marzban, Happ, INCY или Clash подключается одной кнопкой — без мостов между программами.
+
+> Это ветка `native-2.1`: UniConnect 2.1.0 с новым ядром, в котором нет sing-box, Xray и mihomo. Выпуска ещё не было, ссылки на скачивание ниже ведут на прежнюю сборку 2.1.0. Что изменилось — в [CHANGELOG.md](CHANGELOG.md), как поставить и вернуться назад — в [docs/UPDATE.md](docs/UPDATE.md).
 
 ## ✨ Что умеет
 
@@ -34,7 +36,7 @@
 <td width="50%" valign="top">
 
 **🔌 Любые серверы и подписки**<br>
-VLESS (Reality, Vision, XHTTP, gRPC, WS), VMess, Trojan, Shadowsocks, Hysteria 1/2, TUIC, WireGuard, **AmneziaWG**, AnyTLS, NaiveProxy, SSH и другие. Подписки любого формата в одном поле: ссылки, base64, Clash YAML, JSON Xray и sing-box, ключи `vpn://`.
+VLESS (Reality, Vision, XHTTP, gRPC, WS), VMess, Trojan, Shadowsocks, Hysteria 2, TUIC, WireGuard, **AmneziaWG**, AnyTLS, NaiveProxy, SSH; в Core Full ещё OpenVPN, OpenConnect, IKEv2, L2TP и редкие протоколы. Подписки любого формата в одном поле: ссылки, base64, Clash YAML, JSON Xray и sing-box, ключи `vpn://`, файлы `.ovpn`.
 
 </td>
 <td width="50%" valign="top">
@@ -76,13 +78,13 @@ VLESS (Reality, Vision, XHTTP, gRPC, WS), VMess, Trojan, Shadowsocks, Hysteria 1
 <td valign="top">
 
 **🎮 Программы и игры**<br>
-Любая программа или папка с игрой — через VPN, напрямую или через свой сервер (Valorant, Discord, Roblox, Steam…).
+Любая программа или папка с игрой — через VPN, напрямую или через свой сервер (Valorant, Discord, Roblox, Steam…). Список процессов показывает, кто кого запустил, чей это файл и куда идут его соединения. Античиты всегда идут мимо VPN и Zapret.
 
 </td>
 <td valign="top">
 
 **☁️ WARP и Zapret**<br>
-Cloudflare WARP поверх вашего сервера или отдельно — ключи создаются в программе. Zapret обходит блокировки Discord и YouTube без сервера, стратегия подбирается сама. Telegram работает через WebSocket: прокси в самом Telegram не нужен.
+Cloudflare WARP поверх вашего сервера или отдельно — ключи создаются в программе. Zapret открывает Discord, YouTube и другие сервисы без сервера: собственный модуль ядра сам подбирает способ, запоминает его для каждой сети и при неудаче составляет новый. Telegram работает через WebSocket: прокси в самом Telegram не нужен.
 
 </td>
 </tr>
@@ -94,6 +96,9 @@ Cloudflare WARP поверх вашего сервера или отдельно
 
 </td>
 <td valign="top">
+
+**🧠 Три ядра на выбор**<br>
+Core Lite, Core Lite Adaptive (стандартное) и Core Full переключаются в настройках: видно размер, возможности и то, какие серверы в каком работают. Файл проверяется по сумме, а если новое ядро не запустилось, остаётся прежнее.
 
 **📊 Панель и обновления**<br>
 Скорость, соединения и правила в реальном времени, веб-панель. Новые версии ставятся из программы с проверкой контрольной суммы.
@@ -178,10 +183,10 @@ DNS каждого маршрута идёт тем же путём, что и �
 ```bash
 cd desktop && go test ./...                          # тесты
 cd ../installer && CORE_SRC=../../uniconnect-core ./build-go.sh
-# → dist/uniconnect-windows-setup.exe
+# → dist/: установщик, архив, manifest.json, SHA256SUMS
 ```
 
-Перед полной сборкой положите сборку Zapret в `zapret/` (см. [zapret/README.md](zapret/README.md)).
+Сценарий собирает программу, три ядра, архив, установщик, `manifest.json` и `SHA256SUMS`; драйвер WinDivert он берёт из выпуска автора и сверяет суммы.
 
 ```
 desktop/       программа на Go: app/ (подключение, подписки, маршруты, WARP, Zapret), logic/ (конфиги ядра), cmd/ (окно)
@@ -202,7 +207,7 @@ UniConnect — это клиент, серверов он не предоста�
 
 ## English
 
-**UniConnect** is a client for VPN servers: paste a subscription, press the button, done. It runs its own core, **[UniConnect Core](https://github.com/parewes/uniconnect-core)** — sing-box, Xray and mihomo in one process — so any server from 3x-ui, Remnawave, Marzban, Happ, INCY or Clash connects with one button.
+**UniConnect** is a client for VPN servers: paste a subscription, press the button, done. It runs its own core, **[UniConnect Core](https://github.com/parewes/uniconnect-core)**, an engine written in Go without sing-box, Xray or mihomo inside (this is the branch `native-2.1`, not released yet; the downloads below are the build before), so any server from 3x-ui, Remnawave, Marzban, Happ, INCY or Clash connects with one button.
 
 **Highlights**
 
@@ -229,4 +234,4 @@ UniConnect is a client and doesn't provide VPN servers. Use it in line with the 
 
 [sing-box](https://github.com/SagerNet/sing-box) · [Xray-core](https://github.com/XTLS/Xray-core) · [mihomo](https://github.com/MetaCubeX/mihomo) · [Zapret](https://github.com/bol-van/zapret) and the [Flowseal bundle](https://github.com/Flowseal/zapret-discord-youtube) · [TG WS Proxy](https://github.com/Flowseal/tg-ws-proxy) · [Wintun](https://www.wintun.net/) · [go-webview2](https://github.com/jchv/go-webview2) · [zashboard](https://github.com/Zephyruso/zashboard) · [MetaCubeXD](https://github.com/MetaCubeX/metacubexd) · flags from [Noto Color Emoji](https://github.com/googlefonts/noto-emoji) (OFL).
 
-UniConnect Core is built from these projects' sources and keeps their licenses (sing-box, Xray-core and mihomo: GPL-3.0). The app itself is [MIT](LICENSE). The bindings of the Windows Filtering Platform in `desktop/wfp` come from [WireGuard for Windows](https://git.zx2c4.com/wireguard-windows/) (MIT).
+UniConnect Core is an engine of its own under GPL-3.0; whose work it is built on is in its [NOTICE](https://github.com/parewes/uniconnect-core/blob/native-2.1/NOTICE). The driver [WinDivert](https://github.com/basil00/WinDivert) (LGPL-3.0 or GPL-2.0) lies next to it unchanged. The app itself is [MIT](LICENSE). The bindings of the Windows Filtering Platform in `desktop/wfp` come from [WireGuard for Windows](https://git.zx2c4.com/wireguard-windows/) (MIT).
