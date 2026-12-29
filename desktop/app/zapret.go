@@ -1,6 +1,8 @@
 package app
 
-// Zapret (winws + WinDivert) внутри UniConnect — перенос app/src/zapret.js.
+// Zapret внутри UniConnect. Обычно сервисы открывает собственный модуль ядра, см. zapret_own.go. Здесь — общие для него и
+// прежнего движка списки программ и сайтов и сам прежний движок (winws + WinDivert): он работает, только если его сборка лежит
+// у пользователя и выбран вручную.
 // Стратегии берутся из general*.bat сборки Flowseal: из .bat берётся строка запуска winws.exe, пути и списки
 // подставляются наши, а списки UniConnect пишет сам (по выбранным приложениям и своим доменам).
 
@@ -235,7 +237,7 @@ func normalizeZapret(raw M) M {
 	tcp := zValidRange(raw["tcpRange"])
 	udp := zValidRange(raw["udpRange"])
 	return M{
-		"enabled": Truthy(raw["enabled"]), "strategy": strat,
+		"enabled": Truthy(raw["enabled"]), "strategy": strat, "engine": zPick(raw["engine"], []string{engineOwn, engineOld}, engineOwn),
 		"scope": zPick(raw["scope"], []string{"apps", "all"}, "apps"), "ipset": zPick(raw["ipset"], []string{"none", "any", "loaded"}, "none"),
 		"game":     zPick(raw["game"], []string{"off", "tcp", "udp", "all"}, "off"),
 		"tcpRange": OrS(tcp, "1024-65535"), "udpRange": OrS(udp, "1024-65535"),
@@ -750,6 +752,12 @@ type Zapret struct {
 	netKey    string
 	netAt     time.Time
 	waitsGame bool // подбор отложен до закрытия игры, об этом уже сказано в журнале
+	// собственный модуль (zapret_own.go)
+	solo    *zSolo
+	own     M         // последний ответ модуля
+	asleep  bool      // «только пока программа открыта», и она закрыта
+	asking  bool      // уже назначен следующий вопрос модулю
+	applied time.Time // когда основное ядро просили подхватить модуль
 }
 
 func newZapret(b *Backend) *Zapret {
@@ -803,9 +811,9 @@ func (z *Zapret) resolveBundle() string {
 
 func (z *Zapret) Info() M {
 	dir := z.resolveBundle()
-	info := M{"dir": nil, "version": nil, "strategies": L{}}
+	info := M{"dir": nil, "version": nil, "strategies": L{}, "driver": z.driverDir() != ""}
 	if dir != "" {
-		info = M{"dir": dir, "version": zBundleVersion(dir), "strategies": zStrategies(dir)}
+		info = M{"dir": dir, "version": zBundleVersion(dir), "strategies": zStrategies(dir), "driver": info["driver"]}
 	}
 	z.mu.Lock()
 	z.bundle = info
@@ -860,12 +868,12 @@ func (z *Zapret) Describe() (string, error) {
 }
 
 func (z *Zapret) refreshLists(cfg M) {
-	dir := z.resolveBundle()
-	if dir == "" {
-		return
-	}
 	if cfg == nil {
 		cfg = z.cfg()
+	}
+	dir := z.resolveBundle()
+	if dir == "" || zOwnEngine(cfg) {
+		return
 	}
 	bl := zLoadBundleLists(dir)
 	d, _, ips, notes := zWriteLists(z.listsDir(), cfg, zActiveApps(cfg, bl), bl)
@@ -884,7 +892,7 @@ func (z *Zapret) DirectSet() (exes, domains, ips []string) {
 		return nil, nil, nil
 	}
 	var bl zBundleLists
-	if dir := z.resolveBundle(); dir != "" {
+	if dir := z.resolveBundle(); dir != "" && !zOwnEngine(cfg) {
 		bl = zLoadBundleLists(dir)
 	}
 	for _, a := range zActiveApps(cfg, bl) {
@@ -956,6 +964,16 @@ func zMissing(exe string) string {
 }
 
 func (z *Zapret) Start(strategy string, override M) error {
+	if zOwnEngine(z.cfg()) {
+		z.mu.Lock()
+		z.failed = time.Time{}
+		z.mu.Unlock()
+		z.tick()
+		if e := Str(z.Status()["error"]); e != "" {
+			return errors.New(e)
+		}
+		return nil
+	}
 	z.Stop(true)
 	z.set(M{"starting": true, "error": nil, "ready": false})
 	err := z.start(strategy, override)
@@ -1106,10 +1124,19 @@ func (z *Zapret) Stop(quiet bool) {
 			z.b.Log("Zapret остановлен.")
 		}
 	}
+	if z.stopSolo() && !quiet {
+		z.b.Log("Zapret выключен.")
+	}
+	z.setOwn(nil)
 	z.set(M{"running": false, "starting": false, "ready": false, "pid": nil, "since": nil})
 }
 
-func (z *Zapret) running() bool { z.mu.Lock(); defer z.mu.Unlock(); return z.cmd != nil }
+func (z *Zapret) running() bool {
+	own := zOwnEngine(z.cfg())
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	return z.cmd != nil || own && Truthy(z.status["running"])
+}
 
 // Драйвер WinDivert ещё выгружается после прошлого winws (так бывает сразу после обновления программы): это проходит
 // само, поэтому такой запуск повторяем через минуту, а не ждём, пока пользователь переключит Zapret вручную.
@@ -1180,6 +1207,16 @@ func (z *Zapret) tick() {
 	if changed {
 		z.b.pushZapret()
 	}
+	if zOwnEngine(cfg) {
+		if z.old() { // движок только что сменили
+			z.Stop(true)
+		}
+		z.tickOwn(cfg, active, allHaveExe)
+		return
+	}
+	if z.stopSolo() || z.b.ownInCore() {
+		z.setOwn(nil)
+	}
 	retryOK := failed.IsZero() || time.Since(failed) > time.Minute
 	if Truthy(cfg["watch"]) && allHaveExe { // «по требованию»: только пока запущено выбранное приложение
 		if active {
@@ -1223,6 +1260,9 @@ func (z *Zapret) tick() {
 	}
 	z.checkNetwork(cfg)
 }
+
+// old — работает прежний движок, winws.
+func (z *Zapret) old() bool { z.mu.Lock(); defer z.mu.Unlock(); return z.cmd != nil }
 
 // learn — запоминает адреса, к которым подключаются выбранные приложения (без доменов их иначе не поймать).
 func (z *Zapret) learn(apps []zApp, running map[string]bool) {
@@ -1343,7 +1383,12 @@ func (z *Zapret) probeAll(targets []zTarget) int {
 }
 
 // AutoPick — кнопка «Подобрать»: быстрый подбор под выбранные приложения (см. zapret_auto.go).
-func (z *Zapret) AutoPick() (M, error) { return z.quickPick(true) }
+func (z *Zapret) AutoPick() (M, error) {
+	if zOwnEngine(z.cfg()) {
+		return M{"own": true}, z.OwnPick("")
+	}
+	return z.quickPick(true)
+}
 
 func (z *Zapret) Shutdown() {
 	z.mu.Lock()
@@ -1356,6 +1401,7 @@ func (z *Zapret) Shutdown() {
 	if z.running() {
 		z.Stop(false)
 	}
+	z.stopSolo()
 }
 
 // UpdateBundle — свежая сборка Flowseal/zapret-discord-youtube с GitHub в config/zapret-bundle.

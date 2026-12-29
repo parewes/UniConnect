@@ -448,6 +448,7 @@ type prepared struct {
 	hot        *hotSel
 	tg         *tgOpts        // Telegram идёт через WebSocket (nil — нет)
 	past       []netip.Prefix // сети, которые идут мимо адаптера (live.go)
+	adaptive   bool           // в ядре работает и модуль «Запрета» (zapret_own.go)
 }
 
 // liveConn — работающее подключение: к нему возвращаемся, если новая конфигурация не запустилась.
@@ -1296,6 +1297,11 @@ func (b *Backend) prepareCore(tun bool, slot int, eff *effective, set M) (*prepa
 		}
 	}
 	p.autoNames, p.hot = autoNames, hot
+	if b.zapret != nil {
+		if s := b.zapret.forCore(); s != nil {
+			gen.Config["adaptive"], p.adaptive = s, true
+		}
+	}
 	if n := pinServerIPs(gen.Config, resolved); n > 0 {
 		note("Адреса серверов подставлены заранее (%d): ядру не нужен DNS, чтобы их найти.", n)
 	}

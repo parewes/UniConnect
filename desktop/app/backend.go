@@ -423,6 +423,9 @@ func (b *Backend) setStatus(state string, extra M) {
 	if state == "on" { // и без смены состояния: подключение могло перейти с TUN на системный прокси
 		b.guardSync()
 	}
+	if prev != state && state != "connecting" && b.zapret != nil && isWindows && !b.quitting.Load() {
+		go b.safe(b.zapret.tick) // модуль «Запрета» переходит в ядро или выходит из него
+	}
 	if prev != state {
 		switch state {
 		case "connecting":
@@ -615,6 +618,7 @@ func (b *Backend) zapretPublic() M {
 			"live": Truthy(cfg["enabled"]) && slices.ContainsFunc(p.exes, func(e string) bool { return live[strings.ToLower(e)] })})
 	}
 	cfg["presetInfo"] = info
+	cfg["ownState"] = b.zapret.ownPublic(cfg)
 	cfg["antiCheat"] = M{"on": b.gamesDirect(), "services": ToL(AntiCheatServices()), "games": ToL(AntiCheatGames())}
 	cfg["tgState"] = b.tgPublic(Obj(b.state["zapret"]))
 	if key, label := networkKeyCached(); key != "" {
@@ -654,8 +658,12 @@ func (b *Backend) SetZapret(patch M) error {
 	b.save()
 	z := b.zapret
 	picked := func(cfg M) string { return zAppsSig(Merge(cfg, past)) } // без программ, которые Zapret не трогает
-	if Str(next["dir"]) != Str(old["dir"]) {
+	own := zOwnEngine(next)
+	if Str(next["dir"]) != Str(old["dir"]) || own != zOwnEngine(old) {
 		z.Info()
+	}
+	if own != zOwnEngine(old) { // другой движок: прежний отпускает драйвер
+		z.Stop(true)
 	}
 	if Truthy(next["enabled"]) && !Truthy(old["enabled"]) {
 		z.mu.Lock()
@@ -664,10 +672,10 @@ func (b *Backend) SetZapret(patch M) error {
 		z.set(M{"error": nil})
 	}
 	if !Truthy(next["enabled"]) {
-		if z.running() || Truthy(z.Status()["starting"]) {
+		if z.running() || Truthy(z.Status()["starting"]) || z.hasSolo() {
 			z.Stop(false)
 		}
-	} else if z.running() {
+	} else if !own && z.running() {
 		restart := false
 		for _, k := range []string{"strategy", "game", "tcpRange", "udpRange", "dir"} {
 			if Str(next[k]) != Str(old[k]) {
@@ -683,7 +691,7 @@ func (b *Backend) SetZapret(patch M) error {
 		}
 	}
 	z.SyncWatch()
-	if Truthy(next["enabled"]) && Truthy(next["auto"]) {
+	if Truthy(next["enabled"]) && Truthy(next["auto"]) && !own {
 		key, _ := networkKey()
 		switch {
 		case picked(old) != picked(next) && picked(next) != "":
@@ -693,7 +701,7 @@ func (b *Backend) SetZapret(patch M) error {
 		}
 	}
 	sig := func(c M) string {
-		return fmt.Sprint(Truthy(c["enabled"]) && Truthy(c["bypassVpn"]), Truthy(c["tgws"]), jsonStr(c["presets"]), jsonStr(c["custom"]), jsonStr(c["domains"]), jsonStr(c["ips"]))
+		return fmt.Sprint(Truthy(c["enabled"]) && zOwnEngine(c), jsonStr(c["exclude"]), Truthy(c["enabled"]) && Truthy(c["bypassVpn"]), Truthy(c["tgws"]), jsonStr(c["presets"]), jsonStr(c["custom"]), jsonStr(c["domains"]), jsonStr(c["ips"]))
 	}
 	if on && sig(old) != sig(next) {
 		b.scheduleReconnect(600*time.Millisecond, "изменился список Zapret «мимо VPN»")

@@ -172,6 +172,9 @@ func (s *Server) api() map[string]apiFn {
 			b.zapret.mu.Unlock()
 			return nil, nil
 		},
+		"zapretOwnPick":   func(a L) (any, error) { return nil, b.zapret.OwnPick(sarg(a, 0)) },
+		"zapretOwnChange": func(a L) (any, error) { return nil, b.zapret.OwnChange(sarg(a, 0), marg(a, 1)) },
+		"zapretOwnDrop":   func(a L) (any, error) { return nil, b.zapret.OwnDrop(sarg(a, 0)) },
 		"zapretUpdate":  func(L) (any, error) { return b.ZapretUpdate() },
 		"zapretCommand": func(L) (any, error) { return b.zapret.Describe() },
 	}

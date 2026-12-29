@@ -284,6 +284,15 @@ func (c *Core) Start(cfg string, readyPort int) error {
 	}
 }
 
+func (c *Core) cmdPID() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.cmd == nil || c.cmd.Process == nil {
+		return 0
+	}
+	return c.cmd.Process.Pid
+}
+
 func (c *Core) Running() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.cmd != nil }
 
 func (c *Core) Stop() {

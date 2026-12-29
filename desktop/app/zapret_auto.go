@@ -408,7 +408,7 @@ func (z *Zapret) autoPickSoon(why string) {
 	}
 	z.autoTimer = time.AfterFunc(1500*time.Millisecond, func() {
 		cfg := z.cfg()
-		if !Truthy(cfg["enabled"]) || !Truthy(cfg["auto"]) || !isWindows {
+		if !Truthy(cfg["enabled"]) || !Truthy(cfg["auto"]) || !isWindows || zOwnEngine(cfg) { // собственный модуль подбирает сам
 			return
 		}
 		if z.b.inGame() { // подбор останавливает Zapret и минуту-две меняет стратегии: посреди матча это вылет

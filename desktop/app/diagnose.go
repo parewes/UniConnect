@@ -237,7 +237,14 @@ func (b *Backend) Diagnose() (L, error) {
 	// Zapret
 	if b.zapret != nil && isWindows && Truthy(Path(b.zapretPublic(), "enabled")) {
 		zs := b.zapret.Status()
+		own := zOwnEngine(b.zapret.cfg())
 		switch {
+		case own && Truthy(zs["running"]):
+			add("zapret", "Zapret", "ok", "работает собственный модуль ядра")
+		case own && zs["error"] != nil:
+			add("zapret", "Zapret", "fail", Str(zs["error"]))
+		case own:
+			add("zapret", "Zapret", "warn", "включён, но сейчас не работает"+OrS(map[bool]string{true: " (ждёт запуска выбранных программ)"}[Truthy(Path(b.zapretPublic(), "watch"))], ""))
 		case Str(Obj(b.zapret.Info())["dir"]) == "":
 			add("zapret", "Zapret", "fail", "сборка zapret не найдена в папке программы. Нажмите «Обновить сборку» на вкладке Zapret.")
 		case !isAdmin():

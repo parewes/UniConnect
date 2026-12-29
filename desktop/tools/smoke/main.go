@@ -51,6 +51,7 @@ func main() {
 	proxy := flag.Bool("proxy", false, "проверить, что прокси не остаётся в параметрах Windows")
 	smart := flag.Bool("smart", false, "проверить умное переключение серверов (около десяти минут)")
 	live := flag.Bool("live", false, "проверить, что правки не прерывают VPN и не показывают настоящий IP")
+	zapret := flag.Bool("zapret", false, "проверить собственный Zapret с настоящим драйвером (только Windows)")
 	flag.Parse()
 	check, done := run, "программа и ядро работают, сайт открылся через сервер"
 	if *proxy {
@@ -61,6 +62,9 @@ func main() {
 	}
 	if *live {
 		check, done = checkLive, "правки не прерывают VPN, мимо него ничего не уходит"
+	}
+	if *zapret {
+		check, done = checkZapret, "Zapret работает и без VPN, и вместе с ним"
 	}
 	if err := check(*dir); err != nil {
 		// строка «::error::» видна в GitHub Actions как пометка у шага
@@ -331,6 +335,104 @@ func (p *program) addServer(link string) error {
 	if _, err := p.call("selectServer", servers[0].(map[string]any)["id"]); err != nil {
 		return p.fail("сервер не выбран", err)
 	}
+	return nil
+}
+
+// checkZapret — «Zapret» с настоящим драйвером: без VPN его ведёт отдельное ядро, с VPN — основное, и обратно. Сайты сервиса здесь
+// никто не блокирует, поэтому проверяется, что модуль работает, видит это и ничего не портит.
+func checkZapret(dir string) error {
+	tmp, err := os.MkdirTemp("", "uc-zapret-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	link, _, stop, err := startServer(dir, tmp, false)
+	if err != nil {
+		return err
+	}
+	defer stop()
+	p, err := startProgram(dir, tmp, map[string]any{"mode": "rules"})
+	if err != nil {
+		return err
+	}
+	defer p.kill()
+	zapret := func() (z map[string]any) {
+		st, err := p.call("getState")
+		if err == nil {
+			z, _ = st.(map[string]any)["zapret"].(map[string]any)
+		}
+		return
+	}
+	at := func(v any, path ...string) any {
+		for _, k := range path {
+			m, _ := v.(map[string]any)
+			v = m[k]
+		}
+		return v
+	}
+	ready := func(what string, alone bool) error {
+		t0 := time.Now()
+		if err := wait(60*time.Second, func() error {
+			z := zapret()
+			if at(z, "runtime", "error") != nil {
+				return fmt.Errorf("%v", at(z, "runtime", "error"))
+			}
+			if at(z, "runtime", "running") != true || (at(z, "runtime", "pid") != nil) != alone {
+				return fmt.Errorf("не работает: %v", z["runtime"])
+			}
+			list, _ := at(z, "ownState", "services").([]any)
+			for _, s := range list {
+				if state := at(s, "parts", "web", "state"); at(s, "service") == "discord" && (state == "free" || state == "found") {
+					return nil
+				}
+			}
+			return fmt.Errorf("о Discord ничего не известно: %v", z["ownState"])
+		}); err != nil {
+			return p.fail(what, err)
+		}
+		fmt.Printf("OK %s (%.1f с)\n", what, time.Since(t0).Seconds())
+		return nil
+	}
+	if _, err := p.call("zapretToggle", true); err != nil {
+		return p.fail("Zapret не включился", err)
+	}
+	if err := ready("без VPN: отдельное ядро с драйвером, Discord открывается", true); err != nil {
+		return err
+	}
+	if _, err := p.call("setZapret", map[string]any{"presets": map[string]any{"spotify": true}, "custom": []any{map[string]any{"name": "Игра", "exe": "game.exe"}}}); err != nil {
+		return p.fail("настройки не сохранились", err)
+	}
+	if err := wait(40*time.Second, func() error {
+		if list, _ := at(zapret(), "ownState", "services").([]any); len(list) != 3 {
+			return fmt.Errorf("сервисов: %d", len(list))
+		}
+		return nil
+	}); err != nil {
+		return p.fail("новые сервисы", err)
+	}
+	fmt.Println("OK сервис и игра добавлены на ходу")
+	if err := p.addServer(link); err != nil {
+		return err
+	}
+	if err := p.connect(); err != nil {
+		return err
+	}
+	if err := ready("с VPN: модуль внутри основного ядра", false); err != nil {
+		return err
+	}
+	if _, err := p.call("disconnect"); err != nil {
+		return p.fail("VPN не выключился", err)
+	}
+	if err := ready("VPN выключен: снова отдельное ядро", true); err != nil {
+		return err
+	}
+	if _, err := p.call("zapretToggle", false); err != nil {
+		return p.fail("Zapret не выключился", err)
+	}
+	if z := zapret(); at(z, "runtime", "running") == true {
+		return p.fail("Zapret не выключился", errors.New("всё ещё работает"))
+	}
+	fmt.Println("OK выключен")
 	return nil
 }
 

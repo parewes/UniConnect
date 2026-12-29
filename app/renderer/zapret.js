@@ -1,7 +1,8 @@
 'use strict';
 /* =====================================================================
-   Вкладка «Zapret»: обход блокировок Discord, YouTube и других сервисов
-   (движок winws из сборки zapret-discord-youtube).
+   Вкладка «Zapret»: обход блокировок Discord, YouTube и других сервисов.
+   Обычно работает собственный модуль ядра (engine: own). Прежний движок,
+   winws из внешней сборки, остаётся запасным, если эта сборка есть на ПК.
    Хелперы (h, call, toast, safe, Row, Seg, Switch, icon …) — из app.js.
    ===================================================================== */
 
@@ -17,8 +18,16 @@ const ZAP_SCOPE = [['apps', 'Только выбранное'], ['all', 'Все 
 const ZAP_IPSET = [['none', 'Не нужен'], ['loaded', 'Список адресов'], ['any', 'Любые адреса']];
 const ZAP_GAME = [['off', 'Выкл'], ['tcp', 'TCP'], ['udp', 'UDP'], ['all', 'TCP и UDP']];
 
+const zapOwn = (z) => z.engine === 'own';
 function zapState(z) {
   const r = z.runtime;
+  if (zapOwn(z)) {
+    const names = (z.ownState?.services ?? []).map((s) => s.name);
+    if (r.running) return ['on', names.length ? `Работает · ${names.join(', ')}` : 'Работает'];
+    if (z.ownState?.asleep && z.enabled) return ['connecting', 'Включён · запустится, когда откроете выбранное приложение'];
+    if (r.error) return ['error', 'Не запущен'];
+    return z.enabled ? ['connecting', r.starting ? 'Запускается…' : 'Включается…'] : ['off', 'Выключен'];
+  }
   if (r.testing) return ['connecting', 'Идёт подбор стратегии…'];
   if (r.starting) return ['connecting', 'Запускается…'];
   if (r.running) return ['on', `Работает · ${zapName(z, r.strategy ?? z.strategy)}${r.pid ? ` · PID ${r.pid}` : ''}`];
@@ -33,7 +42,7 @@ function zapMaster(z) {
   const banners = [];
   if (!win) banners.push(h('div', { class: 'banner warn' }, 'Zapret работает только в Windows (драйвер WinDivert). Здесь можно посмотреть и подготовить настройки.'));
   else if (!S.admin) banners.push(h('div', { class: 'banner warn' }, 'Нет прав администратора: драйвер WinDivert не загрузится. Закройте UniConnect и запустите его через UniConnect.exe или «Запустить.bat», они сами запросят права.'));
-  if (!z.bundle?.dir) banners.push(h('div', { class: 'banner warn' }, h('div', { class: 'title' }, 'Сборка Zapret не найдена'),
+  if (!zapOwn(z) && !z.bundle?.dir) banners.push(h('div', { class: 'banner warn' }, h('div', { class: 'title' }, 'Сборка Zapret не найдена'),
     h('div', { class: 'sub' }, 'Положите папку zapret рядом с программой или скачайте свежую сборку: ниже, в блоке «Сборка Zapret».')));
   if (r.running && r.note) banners.push(h('div', { class: 'banner warn small' }, r.note));
   if (r.error) banners.push(h('div', { class: 'banner err' }, r.error,
@@ -43,7 +52,8 @@ function zapMaster(z) {
       h('div', { class: 'zap-ico ' + cls }, icon('bolt', 26)),
       h('div', { class: 'grow' }, h('div', { class: 'title zap-title' }, 'Zapret'), h('div', { class: 'sub state-text ' + cls }, text)),
       Switch(z.enabled, safe(async (v) => { await call('zapretToggle', v); }))),
-    h('div', { class: 'sub', style: 'margin-top:8px' }, 'Zapret обходит блокировки Discord, YouTube и других сервисов прямо на вашем компьютере, без VPN-сервера. Он работает вместе с VPN: выбранные приложения идут напрямую, а Zapret снимает блокировку на месте.')),
+    h('div', { class: 'sub', style: 'margin-top:8px' }, 'Zapret обходит блокировки Discord, YouTube и других сервисов прямо на вашем компьютере, без VPN-сервера. Он работает вместе с VPN: выбранные приложения идут напрямую, а Zapret снимает блокировку на месте.'),
+    zapOwn(z) && h('div', { class: 'sub', style: 'margin-top:6px' }, 'Способ обхода UniConnect подбирает сам: проверяет, что открывается, пробует приёмы по очереди, а если ни один не помог, составляет свои. Удачный запоминается для каждой сети. Правки применяются на ходу, VPN не прерывается.')),
   ...banners];
 }
 
@@ -64,6 +74,69 @@ async function zapAutoPickRun() {
     else if (r.best && r.best.score > Math.max(0, r.baseline)) toast(`Выбрана «${zapName(S.zapret, r.best.id)}»: открывается ${r.best.score} из ${r.total}`);
     else toast('Ни одна стратегия не открыла выбранные приложения. Возможно, их блокируют по адресам: попробуйте «Список адресов»', true);
   } finally { zapBusy = ''; draw(); }
+}
+
+/* ---- собственный модуль: что с каждым сервисом и какие приёмы он составил ---- */
+const ZAP_PART = { web: 'Сайт', quic: 'QUIC', voice: 'Голос' };
+function zapPart(id, p) {
+  const how = p.name ? `«${p.name}»` : '';
+  switch (p.state) {
+    case 'free': return ['ok', 'открывается и без изменений'];
+    case 'found': return ['ok', p.of ? `${how} · открывается ${p.open} из ${p.of}` : how];
+    case 'partial': return ['warn', `${how} · открывается ${p.open} из ${p.of}, без него ${p.before}`];
+    case 'set': return ['ok', id === 'voice' ? how : `${how} · проверить нечем: у программы нет сайта`];
+    case 'offline': return ['warn', 'нет интернета, подбор отложен'];
+    case 'nothing': return ['bad', 'ни один приём не помог. Возможно, сервис закрыт по адресам: тогда нужен VPN'];
+    default: return ['', ''];
+  }
+}
+const zapOwnPick = (id) => safe(async () => {
+  zapBusy = 'pick:' + id; draw();
+  try { await call('zapretOwnPick', id); toast('Подбор закончен'); } finally { zapBusy = ''; draw(); }
+})();
+function zapOwnServices(z) {
+  const list = z.ownState?.services ?? [];
+  if (!z.enabled || !list.length) return null;
+  const busy = zapBusy.startsWith('pick') || list.some((s) => s.searching);
+  return h('div', { class: 'card stack' },
+    h('div', { class: 'flex', style: 'justify-content:space-between' }, h('h2', { style: 'margin:0' }, 'Что открывается'),
+      h('button', { class: 'btn small', disabled: busy, onclick: () => zapOwnPick('') }, 'Подобрать всё заново')),
+    list.map((s) => h('div', { class: 'row zap-own' },
+      h('div', { class: 'grow' }, h('div', { class: 'title' }, s.name, ' ', s.searching && h('span', { class: 'tag run' }, 'идёт подбор…'), s.treated > 0 && h('span', { class: 'tag', title: 'Соединений, начало которых изменено' }, `соединений: ${s.treated}`)),
+        Object.entries(s.parts ?? {}).sort(([a], [b]) => Object.keys(ZAP_PART).indexOf(a) - Object.keys(ZAP_PART).indexOf(b)).map(([id, p]) => {
+          const [cls, text] = zapPart(id, p);
+          return text && h('div', { class: 'sub zap-part ' + cls }, `${ZAP_PART[id] ?? id}: `, text,
+            p.attempts > 1 && h('span', { class: 'meta' }, ` · попыток: ${p.attempts}, ${Math.max(1, Math.round(p.seconds ?? 0))} с`), p.new && h('span', { class: 'tag hi' }, 'приём составлен сейчас'));
+        })),
+      h('button', { class: 'btn small', disabled: busy, title: 'Проверить этот сервис и подобрать способ заново', onclick: () => zapOwnPick(s.service) }, 'Подобрать'))));
+}
+function zapOwnMade(z) {
+  const list = z.ownState?.made ?? [];
+  if (!list.length) return null;
+  const change = (id, patch, note) => safe(async () => { await call('zapretOwnChange', id, patch); if (note) toast(note); })();
+  return h('div', { class: 'card stack' }, h('h2', {}, 'Приёмы, которые составил UniConnect'),
+    h('div', { class: 'sub' }, 'Они появляются, когда готовые приёмы не помогли, и пробуются первыми, если уже помогали. Каждый можно назвать по-своему, выключить или удалить.'),
+    list.map((o) => h('div', { class: 'row' },
+      h('div', { class: 'grow' },
+        h('input', { type: 'text', class: 'zap-tag', maxlength: 60, value: o.tag ?? '', placeholder: o.name, title: 'Своё название', onchange: (e) => change(o.id, { tag: e.target.value }, 'Название сохранено') }),
+        h('div', { class: 'meta' }, [o.name, `для «${o.forName}»`, ZAP_PART[o.part], o.made && new Date(o.made).toLocaleDateString('ru-RU')].filter(Boolean).join(' · '))),
+      Switch(!o.off, (v) => change(o.id, { off: !v })),
+      h('button', { class: 'ibtn', title: 'Удалить', onclick: safe(async () => {
+        if (!await ask(`Удалить приём «${o.tag || o.name}»? Сервису подберётся другой.`)) return;
+        await call('zapretOwnDrop', o.id); toast('Приём удалён');
+      }) }, icon('trash', 16)))));
+}
+function zapOwnMode(z) {
+  return h('div', { class: 'card' }, h('h2', {}, 'Как применять'),
+    Row('Работать, только пока программа открыта', 'Zapret запускается вместе с выбранным приложением и выключается примерно через 25 секунд после его закрытия', Switch(z.watch, (v) => setZ({ watch: v }))),
+    Row('Выбранное пускать мимо VPN', 'Когда VPN включён, выбранные программы и домены идут напрямую, а Zapret снимает блокировку. Выключите, чтобы они шли через VPN', Switch(z.bypassVpn, (v) => setZ({ bypassVpn: v }))));
+}
+// прежний движок предлагается, только если его сборка есть на компьютере
+function zapEngine(z) {
+  if (z.engine === undefined || zapOwn(z) && !z.bundle?.dir) return null;
+  return h('div', { class: 'card' }, h('h2', {}, 'Движок'),
+    Row('Чем обходить блокировки', zapOwn(z) ? 'Собственный модуль ядра UniConnect: сам подбирает и запоминает способ. Если он не справился, можно вернуться к прежнему движку' : 'Прежний движок: winws из отдельно скачанной сборки. UniConnect его больше не обновляет сам',
+      Seg([['own', 'Собственный'], ['winws', 'Прежний (winws)']], z.engine, (v) => setZ({ engine: v }))));
 }
 
 function zapStrategy(z) {
@@ -264,5 +337,6 @@ function zapLog(z) {
 function pageZapret() {
   const z = S.zapret;
   if (!z) return [h('h1', {}, 'Zapret'), h('div', { class: 'sub' }, 'Загрузка…')];
-  return [h('h1', {}, 'Zapret'), ...zapMaster(z), zapStrategy(z), zapMode(z), zapPresets(z), zapPicker(z), zapLists(z), zapBundle(z), zapLog(z)];
+  if (zapOwn(z)) return [h('h1', {}, 'Zapret'), ...zapMaster(z), zapOwnServices(z), zapPresets(z), zapPicker(z), zapOwnMade(z), zapOwnMode(z), zapLists(z), zapEngine(z), zapLog(z)];
+  return [h('h1', {}, 'Zapret'), ...zapMaster(z), zapEngine(z), zapStrategy(z), zapMode(z), zapPresets(z), zapPicker(z), zapLists(z), zapBundle(z), zapLog(z)];
 }

@@ -315,7 +315,8 @@ func (b *Backend) SetCoreProfile(id string) (M, error) {
 	b.mu.Lock()
 	servers := withoutGroups(b.servers())
 	selected := Str(b.state["selectedServerId"])
-	own := Truthy(Path(b.state, "zapret", "own"))
+	z := Obj(b.state["zapret"])
+	own := isWindows && Truthy(z["enabled"]) && zOwnEngine(z)
 	b.mu.Unlock()
 	missing, err := b.unusable(file, servers)
 	if err != nil {
@@ -325,7 +326,7 @@ func (b *Backend) SetCoreProfile(id string) (M, error) {
 		return nil, fmt.Errorf("Выбранный сервер в %s не заработает: %s. Выберите другой сервер или оставьте нынешнее ядро.", coreProfileName(id), whyRu(why))
 	}
 	if own && id == coreLite {
-		return nil, errors.New("Сейчас сервисы открывает собственный адаптивный модуль, а в Core Lite его нет. Выключите его в разделе Zapret или выберите Core Lite Adaptive.")
+		return nil, errors.New("Сейчас сервисы открывает собственный адаптивный модуль, а в Core Lite его нет. Выключите Zapret или выберите Core Lite Adaptive.")
 	}
 	b.keepProfile(id)
 	b.Log(fmt.Sprintf("Ядро: %s вместо %s.", coreProfileName(id), coreProfileName(before)))

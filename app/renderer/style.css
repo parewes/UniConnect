@@ -699,3 +699,11 @@ textarea.mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px;
 .coremore { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
 .coremore .wrap, .flex.wrap { flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .src-core { color: var(--accent); }
+
+/* Zapret: собственный модуль */
+.zap-own { align-items: flex-start; }
+.zap-part.ok { color: var(--ok, #3fb950); }
+.zap-part.warn { color: var(--warn, #d29922); }
+.zap-part.bad { color: var(--bad, #f85149); }
+.zap-part .tag { margin-left: 6px; }
+.zap-tag { width: 100%; max-width: 420px; }
