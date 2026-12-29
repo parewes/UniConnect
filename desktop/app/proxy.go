@@ -296,3 +296,46 @@ func (b *Backend) setSystemProxyNow(on bool) error {
 	b.Log("Системный прокси " + map[bool]string{true: "включён", false: "выключен"}[on] + " без переподключения.")
 	return nil
 }
+
+// proxyReport — что стоит в настройках прокси Windows и не ведёт ли это в никуда. Сценарий автонастройки и служебный прокси (WinHTTP,
+// им пользуются службы Windows) программа не меняет, а только говорит о них. Адрес сценария не показываем: в нём бывает имя или ключ.
+func proxyReport(cur M, winhttp, ours string) (level, detail string) {
+	dead := func(server string) string {
+		for _, a := range loopbackProxies(server) {
+			if !proxyAnswers(a) {
+				return a
+			}
+		}
+		return ""
+	}
+	level = "ok"
+	var out []string
+	say := func(l, s string) {
+		if l == "fail" || l == "warn" && level == "ok" {
+			level = l
+		}
+		out = append(out, s)
+	}
+	server := Str(cur["server"])
+	switch a := dead(server); {
+	case !Truthy(cur["enable"]) || server == "":
+		say("ok", "не включён")
+	case a != "" && strings.EqualFold(server, ours):
+		say("fail", "включён наш адрес "+a+", но он не отвечает: через несколько секунд программа вернёт прежние настройки сама")
+	case a != "":
+		say("fail", "включён адрес "+a+", но на нём никто не отвечает: программы, которые берут прокси из Windows, остались без интернета. Его поставила не эта программа. Выключите его в «Параметры → Сеть и Интернет → Прокси-сервер»")
+	case strings.EqualFold(server, ours):
+		say("ok", "включён наш, отвечает")
+	default:
+		say("ok", "включён другой, поставлен не этой программой")
+	}
+	if Str(cur["pac"]) != "" {
+		say("warn", "есть сценарий автонастройки: часть программ может идти по нему, а не через UniConnect")
+	}
+	if a := dead(winhttp); a != "" {
+		say("fail", "служебный прокси Windows (WinHTTP) указывает на "+a+", где никто не отвечает: обновления и службы Windows могут не работать. Сбросить: netsh winhttp reset proxy от имени администратора")
+	} else if winhttp != "" {
+		say("ok", "у служб Windows свой прокси (WinHTTP)")
+	}
+	return level, strings.Join(out, "; ")
+}

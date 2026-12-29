@@ -30,7 +30,7 @@ func (b *Backend) Diagnose() (L, error) {
 		mu.Unlock()
 	}
 	// порядок строк — как здесь, даже если проверки закончатся в другом порядке
-	for _, id := range []string{"core", "admin", "ports", "server", "direct", "dns", "vpn", "speed", "zapret", "warp", "unblock"} {
+	for _, id := range []string{"core", "admin", "ports", "proxy", "server", "direct", "dns", "vpn", "speed", "zapret", "warp", "unblock"} {
 		order = append(order, id)
 	}
 
@@ -86,6 +86,19 @@ func (b *Backend) Diagnose() (L, error) {
 	var wg sync.WaitGroup
 	run := func(f func()) { wg.Add(1); go func() { defer wg.Done(); f() }() }
 
+	// прокси Windows: только читаем
+	if isWindows {
+		run(func() {
+			cur, err := winProxy.read()
+			if err != nil {
+				add("proxy", "Прокси Windows", "warn", "не удалось прочитать настройки: "+err.Error())
+				return
+			}
+			_, _, ours := b.proxyState()
+			level, detail := proxyReport(cur, readWinHTTP(), Str(ours["server"]))
+			add("proxy", "Прокси Windows", level, detail)
+		})
+	}
 	// сервер
 	run(func() {
 		switch {

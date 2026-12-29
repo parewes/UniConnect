@@ -96,3 +96,36 @@ func TestNoProxyWhileQuitting(t *testing.T) {
 		t.Errorf("при выходе прокси включился: %v %v", reg, err)
 	}
 }
+
+// Диагностика говорит о прокси, который ведёт в никуда, но адрес сценария автонастройки не показывает.
+func TestProxyReport(t *testing.T) {
+	defer func(f func(string) bool) { proxyAnswers = f }(proxyAnswers)
+	proxyAnswers = func(a string) bool { return a == "127.0.0.1:10809" || a == "127.0.0.1:3128" }
+	const secret = "http://pac.example.com/u/secret-name.pac"
+	for name, x := range map[string]struct {
+		cur           M
+		winhttp       string
+		level, detail string
+	}{
+		"выключен":                        {M{"enable": false, "server": "127.0.0.1:1"}, "", "ok", "не включён"},
+		"наш работает":                    {M{"enable": true, "server": "127.0.0.1:10809"}, "", "ok", "включён наш"},
+		"чужой местный работает":          {M{"enable": true, "server": "127.0.0.1:3128"}, "", "ok", "включён другой"},
+		"чужой местный молчит":            {M{"enable": true, "server": "http=127.0.0.1:3128;https=127.0.0.1:8888"}, "", "fail", "127.0.0.1:8888"},
+		"чужой в сети: не проверяем":      {M{"enable": true, "server": "proxy.example.com:3128"}, "", "ok", "включён другой"},
+		"сценарий":                        {M{"enable": false, "pac": secret}, "", "warn", "сценарий автонастройки"},
+		"WinHTTP молчит":                  {M{"enable": false}, "127.0.0.1:8888", "fail", "WinHTTP"},
+		"WinHTTP молчит, сценарий есть":   {M{"enable": false, "pac": secret}, "127.0.0.1:8888", "fail", "netsh winhttp reset proxy"},
+		"WinHTTP чужой, никого не пугаем": {M{"enable": false}, "proxy.example.com:3128", "ok", "свой прокси"},
+	} {
+		level, detail := proxyReport(x.cur, x.winhttp, "127.0.0.1:10809")
+		if level != x.level || !strings.Contains(detail, x.detail) {
+			t.Errorf("%s: %s %q", name, level, detail)
+		}
+		if strings.Contains(detail, "secret-name") {
+			t.Errorf("%s: виден адрес сценария", name)
+		}
+	}
+	if level, detail := proxyReport(M{"enable": true, "server": "127.0.0.1:9999"}, "", "127.0.0.1:9999"); level != "fail" || !strings.Contains(detail, "вернёт прежние") {
+		t.Errorf("наш порт молчит: %s %q", level, detail)
+	}
+}

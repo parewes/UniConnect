@@ -65,6 +65,35 @@ func readSystemProxy() (M, error) {
 	return out, nil
 }
 
+var (
+	winhttpDefault = windows.NewLazySystemDLL("winhttp.dll").NewProc("WinHttpGetDefaultProxyConfiguration")
+	globalFree     = windows.NewLazySystemDLL("kernel32.dll").NewProc("GlobalFree")
+)
+
+// readWinHTTP — прокси служб Windows; пусто — его нет. Программа его только читает.
+func readWinHTTP() string {
+	var info struct {
+		access        uint32
+		proxy, bypass *uint16
+	}
+	if winhttpDefault.Find() != nil {
+		return ""
+	}
+	if r, _, _ := winhttpDefault.Call(uintptr(unsafe.Pointer(&info))); r == 0 {
+		return ""
+	}
+	out := ""
+	if info.access == 3 && info.proxy != nil { // WINHTTP_ACCESS_TYPE_NAMED_PROXY
+		out = windows.UTF16PtrToString(info.proxy)
+	}
+	for _, p := range []*uint16{info.proxy, info.bypass} {
+		if p != nil {
+			globalFree.Call(uintptr(unsafe.Pointer(p)))
+		}
+	}
+	return out
+}
+
 // writeSystemProxy — записать состояние прокси; сценарий автонастройки (AutoConfigURL) не трогаем.
 // Выключаем раньше, чем меняем адрес, а включаем после: программы не увидят половину настройки.
 func writeSystemProxy(st M) error {

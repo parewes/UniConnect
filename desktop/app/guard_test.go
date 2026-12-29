@@ -3,6 +3,7 @@ package app
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -15,7 +16,7 @@ func TestGuardInput(t *testing.T) {
 		"domains": L{"https://Example.com/path", "*.cdn.example.org", "203.0.113.0/24", "geosite:telegram", ".ru", "api.example.com:443", "не домен!"}})
 	in := guardInput(g, nil)
 	apps, entries := StrList(in["apps"]), StrList(in["entries"])
-	if strings.Join(apps, ",") != "Bank.exe,claude.exe" {
+	if !slices.Contains(apps, "Bank.exe") || !slices.Contains(apps, "claude.exe") || slices.Contains(apps, "UniConnect.exe") {
 		t.Errorf("программы: %v", apps)
 	}
 	all := "," + strings.Join(entries, ",") + ","

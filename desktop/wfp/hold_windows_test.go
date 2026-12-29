@@ -205,6 +205,12 @@ func TestCards(t *testing.T) {
 		if err := windows.GetIfEntry2Ex(windows.MibIfEntryNormal, &row); err != nil {
 			t.Fatal(err)
 		}
+		if row.Type == 53 { // включён VPN: выход идёт через его адаптер, а в списке его быть и не должно
+			if slices.Contains(cards, row.InterfaceLuid) {
+				t.Errorf("%s: туннель попал в список карт, которые закрываются", i.Name)
+			}
+			t.Skip("включён VPN: ", i.Name)
+		}
 		if !slices.Contains(cards, row.InterfaceLuid) {
 			t.Errorf("%s (тип %d, флаги %x) не в списке", i.Name, row.Type, row.InterfaceAndOperStatusFlags)
 		}
