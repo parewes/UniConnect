@@ -52,7 +52,7 @@ jobs:
           { go vet ./... && go test -count=1 -v ./...; } > t.log 2>&1 || bad=1
           cat t.log
           short() { cut -c1-420 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}'; }
-          echo "::notice title=go $RUNNER_OS::passed $(grep -cE '^--- PASS' t.log || true), failed $(grep -cE '^--- FAIL' t.log || true), skipped $(grep -cE '^--- SKIP' t.log || true)%0A$(grep -E '^--- SKIP|AntiCheat|Exclusions|EditsKeep|TestGap|^ok|^FAIL' t.log | grep -v '=== RUN' | short)"
+          echo "::notice title=go $RUNNER_OS::passed $(grep -cE '^--- PASS' t.log || true), failed $(grep -cE '^--- FAIL' t.log || true), skipped $(grep -cE '^--- SKIP' t.log || true)%0A$(grep -E '^--- SKIP|AntiCheat|Exclusions|EditsKeep|TestGap|TestSeal|TestCrash|^ok|^FAIL' t.log | grep -v '=== RUN' | short)"
           if [ $bad != 0 ]; then echo "::error title=go $RUNNER_OS::$( (awk '/^=== RUN +[^\/]+$/ {b=""} {b=b $0 "\n"} /^--- FAIL/ {printf "%s", b; b=""}' t.log | grep -vE '^=== '; grep -E '^panic|\.go:[0-9]+:[0-9]+:|cannot|undefined' t.log) | head -n 70 | short)"; fi
           exit $bad
 
@@ -65,7 +65,7 @@ jobs:
           UNICONNECT_WFP=1 go test -count=1 -v ./wfp > w.log 2>&1 || bad=1
           cat w.log
           kind=notice; if [ $bad != 0 ]; then kind=error; fi
-          echo "::$kind title=filters of Windows::$(grep -E '_test\.go:[0-9]+:|^--- (PASS|FAIL): Test(Hold|Rules|Conditions)|^ok|^FAIL|^panic|\.go:[0-9]+:[0-9]+:' w.log | head -n 30 | cut -c1-400 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+          echo "::$kind title=filters of Windows::$(grep -E '_test\.go:[0-9]+:|^--- (PASS|FAIL): Test|^ok|^FAIL|^panic|\.go:[0-9]+:[0-9]+:' w.log | head -n 30 | cut -c1-400 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
           exit $bad
       - name: Installer
         if: (success() || failure()) && runner.os == 'Windows'
@@ -88,7 +88,7 @@ jobs:
         core: [native-2.1]
     name: program ${{ matrix.os }}, core ${{ matrix.core }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     defaults:
       run:
         shell: bash
@@ -170,6 +170,16 @@ jobs:
           cat l.log
           kind=notice; if [ $bad != 0 ]; then kind=error; fi
           echo "::$kind title=changes $RUNNER_OS, core ${{ matrix.core }}::$(grep -v '^go: ' l.log | tail -n 45 | cut -c1-2500 | sed 's/^::error:://; s/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+          exit $bad
+      # Через VPN идёт весь трафик машины, а ядро падает раз за разом. Утечку ловит и захват пакетов на самой сетевой карте.
+      - name: Crashes of the core
+        if: (success() || failure()) && runner.os == 'Windows'
+        run: |
+          bad=0; top="$PWD"
+          (cd app/desktop && go run ./tools/smoke -dir "$top/pkg/UniConnect" -crash) > x.log 2>&1 || bad=1
+          cat x.log
+          kind=notice; if [ $bad != 0 ]; then kind=error; fi
+          echo "::$kind title=crashes of the core::$(grep -v '^go: ' x.log | tail -n 45 | cut -c1-3000 | sed 's/^::error:://; s/%/%25/g' | awk '{printf "%s%%0A", $0}')"
           exit $bad
       # Около десяти минут, поэтому с одним ядром: оно здесь только выполняет команды программы.
       - name: Smart switching

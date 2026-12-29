@@ -34,7 +34,7 @@ func defaultSettings() M {
 		"onboarded": false, "geoUpdateDays": 7, "remoteDirect": true, "launcherDirect": true, "antiCheatDirect": true, "blockQuic": true, "gameMode": true, "toasts": "all", "serviceSets": M{}, "setExtras": M{}, "sendHwid": true, "tlsFingerprint": "auto",
 		"logLevel": "warning", "sniffQuic": false, "socksPort": 10808, "httpPort": 10809, "userAgent": "auto", "lan": false,
 		"autoHealth": true, "accessLog": false, "bypassMesh": true, "checkUpdates": true, 
-		"autostart": false, "bootStart": false, "lang": "system", "appIcon": "classic", "uiMode": "advanced", "mainOff": false, "routesKeep": true, "warmCore": true, "tunnelV": 2, "routesOff": L{}, "autoProto": false, "autoProtoMode": "together", "autoPick": false, "smartSwitch": true, "svc": M{"server": ""}, "killSwitch": false, "updates": M{"auto": true, "autoInstall": false}, "webPanel": "uniconnect",
+		"autostart": false, "bootStart": false, "lang": "system", "appIcon": "classic", "uiMode": "advanced", "mainOff": false, "routesKeep": true, "warmCore": true, "tunnelV": 2, "routesOff": L{}, "autoProto": false, "autoProtoMode": "together", "autoPick": false, "smartSwitch": true, "svc": M{"server": ""}, "killSwitch": false, "sealed": true, "updates": M{"auto": true, "autoInstall": false}, "webPanel": "uniconnect",
 		"trayOnClose": true, "trayOnMinimize": false,
 		"auto": M{"mode": "selected", "ids": L{}, "failover": false}, "warp": M{"on": false, "mode": "chain"},
 		"ping":  Copy(defaultPing),
@@ -230,6 +230,10 @@ type Backend struct {
 	gapFree                          func() // снять фильтры, закрывающие прямой выход; nil — не стоят
 	gapTimer                         *time.Timer
 	gapPin                           atomic.Bool  // прямой выход закрыт до конца проверки, а не до смены состояния
+	sealMu                           sync.Mutex   // сетевые карты закрыты, пока VPN работает (live.go)
+	sealFree                         func()       // открыть их; nil — не закрыты
+	sealSign, sealFail               string       // для кого и какие карты закрыты; последняя ошибка, чтобы не писать её каждый раз
+	sealSeen                         time.Time    // когда VPN последний раз работал
 	proxyMu                          sync.Mutex   // прокси Windows ставит и снимает кто-то один
 	proxyGuard                       sync.Once    // сторож прокси запущен (proxyguard.go)
 	guardLast                        *guardJob    // под mu
@@ -413,6 +417,7 @@ func (b *Backend) setStatus(state string, extra M) {
 	st := Copy(b.status)
 	b.mu.Unlock()
 	if state == "on" || state == "error" { // «off» бывает и посреди восстановления после сбоя: там прямой выход ещё закрыт
+		b.syncSeal()
 		b.releaseGap()
 	}
 	// Только событие status: полное состояние шлём отдельно при реальных изменениях.
@@ -876,6 +881,9 @@ func (b *Backend) SetSettings(patch M) error {
 				b.Log("Аварийное отключение включено: если VPN упадёт сам, интернет будет заблокирован до переподключения.")
 			}
 		}
+	}
+	if v, ok := patch["sealed"]; ok && Truthy(v) != (old["sealed"] != false) {
+		b.syncSeal()
 	}
 	if patch["auto"] != nil && on {
 		b.startWatchdog()
@@ -1481,6 +1489,7 @@ func (b *Backend) ResetAll(o M) bool {
 	b.op.Lock()
 	b.disconnectLocked()
 	b.op.Unlock()
+	b.unseal()
 	b.releaseGap()
 	waitGuard(b.guardFirewall(false))
 	_ = b.kill.Release(true)
@@ -1537,6 +1546,7 @@ func (b *Backend) Shutdown() {
 	b.op.Lock()
 	b.disconnectLocked()
 	b.op.Unlock()
+	b.unseal()
 	b.tg.close()
 	_ = b.kill.Release(true)
 }

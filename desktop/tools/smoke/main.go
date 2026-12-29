@@ -7,6 +7,7 @@
 //	go run ./tools/smoke -dir <папка> -proxy    # Windows, только тестовая машина: остаётся ли прокси в параметрах (proxy_windows.go)
 //	go run ./tools/smoke -dir <папка> -smart    # умное переключение: серверы с задержкой, потерями и сбоями (smart.go)
 //	go run ./tools/smoke -dir <папка> -live     # правки во время работы: VPN не прерывается, утечек нет (live.go; Windows — только тестовая машина)
+//	go run ./tools/smoke -dir <папка> -crash    # ядро падает раз за разом: мимо VPN не уходит ни одного пакета (crash.go; только тестовая машина с Windows)
 package main
 
 import (
@@ -51,6 +52,7 @@ func main() {
 	proxy := flag.Bool("proxy", false, "проверить, что прокси не остаётся в параметрах Windows")
 	smart := flag.Bool("smart", false, "проверить умное переключение серверов (около десяти минут)")
 	live := flag.Bool("live", false, "проверить, что правки не прерывают VPN и не показывают настоящий IP")
+	crash := flag.Bool("crash", false, "проверить, что при падении ядра мимо VPN ничего не уходит (только Windows)")
 	zapret := flag.Bool("zapret", false, "проверить собственный Zapret с настоящим драйвером (только Windows)")
 	flag.Parse()
 	check, done := run, "программа и ядро работают, сайт открылся через сервер"
@@ -62,6 +64,9 @@ func main() {
 	}
 	if *live {
 		check, done = checkLive, "правки не прерывают VPN, мимо него ничего не уходит"
+	}
+	if *crash {
+		check, done = checkCrash, "при падении ядра мимо VPN не ушло ни одного пакета"
 	}
 	if *zapret {
 		check, done = checkZapret, "Zapret работает и без VPN, и вместе с ним"
@@ -128,7 +133,9 @@ func exeName(name string) string {
 func coreFile(dir string) string {
 	raw, err := os.ReadFile(filepath.Join(dir, "bin", "cores.json"))
 	if err == nil {
-		var m struct{ Cores []struct{ Profile, File string } }
+		var m struct {
+			Cores []struct{ Profile, File string }
+		}
 		_ = json.Unmarshal(raw, &m)
 		for _, c := range m.Cores {
 			if c.Profile == "adaptive" {
@@ -139,11 +146,17 @@ func coreFile(dir string) string {
 	return filepath.Join(dir, "bin", exeName("uniconnect-core"))
 }
 
-// startServer — тестовый сервер: то же ядро в роли сервера Shadowsocks. Всё, что через него идёт, попадает на один сайт, кроме
-// порта 443: замер задержки в ядре всегда идёт на настоящий www.gstatic.com, подделать его сертификат нельзя.
-// open — на тестовый сайт попадает только порт 80, а остальное идёт куда просили: с включённым адаптером через сервер
-// проходит и DNS самой машины.
-func startServer(dir, tmp string, open bool) (link string, log *journal, stop func(), err error) {
+// fake — что подменяет тестовый сервер.
+type fake int
+
+const (
+	everything fake = iota // всё попадает на один сайт, кроме порта 443: замер задержки в ядре всегда идёт на настоящий www.gstatic.com, подделать его сертификат нельзя
+	somePorts              // порт 80 и время по UDP, остальное идёт куда просили: с включённым адаптером через сервер проходит и DNS самой машины
+	twoHosts               // только leakAddr и leakUDP. Через адаптер идёт весь трафик машины, поэтому сам сервер ходит мимо туннеля, прямо через сетевую карту, как Tailscale, и назван его именем
+)
+
+// startServer — тестовый сервер: то же ядро в роли сервера Shadowsocks.
+func startServer(dir, tmp string, what fake) (link string, log *journal, stop func(), err error) {
 	coreBin := coreFile(dir)
 	out, err := exec.Command(coreBin, "version").CombinedOutput()
 	if err != nil {
@@ -174,7 +187,7 @@ func startServer(dir, tmp string, open bool) (link string, log *journal, stop fu
 	port := freePort()
 	file := filepath.Join(tmp, "server.json")
 	cfg := fmt.Sprintf(`{"log":{"level":"info"},"inbounds":[{"type":"shadowsocks","tag":"in","listen":"127.0.0.1","listen_port":%d,"method":"aes-128-gcm","password":"smoke-test"}],"outbounds":[{"type":"direct","tag":"direct"}],"route":{"rules":[{"port":443,"network":"tcp","action":"route","outbound":"direct","override_address":"127.0.0.1","override_port":%d},{"action":"route-options","override_address":"127.0.0.1","override_port":%d}],"final":"direct"}}`, port, probe.l.Addr().(*net.TCPAddr).Port, site.Addr().(*net.TCPAddr).Port)
-	if open {
+	if what != everything {
 		clock, err := net.ListenPacket("udp4", "127.0.0.1:0")
 		if err != nil {
 			return "", nil, nil, err
@@ -191,7 +204,20 @@ func startServer(dir, tmp string, open bool) (link string, log *journal, stop fu
 				}
 			}
 		}()
-		cfg = fmt.Sprintf(`{"log":{"level":"info"},"inbounds":[{"type":"shadowsocks","tag":"in","listen":"127.0.0.1","listen_port":%d,"method":"aes-128-gcm","password":"smoke-test"}],"outbounds":[{"type":"direct","tag":"direct"}],"route":{"rules":[{"port":80,"network":"tcp","action":"route","outbound":"direct","override_address":"127.0.0.1","override_port":%d},{"port":123,"network":"udp","action":"route","outbound":"direct","override_address":"127.0.0.1","override_port":%d}],"final":"direct"}}`, port, site.Addr().(*net.TCPAddr).Port, clock.LocalAddr().(*net.UDPAddr).Port)
+		toSite, toClock, card := "", "", ""
+		if what == twoHosts {
+			toSite, toClock, card = fmt.Sprintf(`"ip_cidr":["%s/32"],`, leakAddr), fmt.Sprintf(`"ip_cidr":["%s/32"],`, leakUDP), `"auto_detect_interface":true,`
+			data, err := os.ReadFile(coreBin)
+			if err != nil {
+				return "", nil, nil, err
+			}
+			coreBin = filepath.Join(tmp, exeName("tailscaled"))
+			if err := os.WriteFile(coreBin, data, 0o755); err != nil {
+				return "", nil, nil, err
+			}
+		}
+		cfg = fmt.Sprintf(`{"log":{"level":"info"},"inbounds":[{"type":"shadowsocks","tag":"in","listen":"127.0.0.1","listen_port":%d,"method":"aes-128-gcm","password":"smoke-test"}],"outbounds":[{"type":"direct","tag":"direct"}],"route":{%s"rules":[{%s"port":80,"network":"tcp","action":"route","outbound":"direct","override_address":"127.0.0.1","override_port":%d},{%s"port":123,"network":"udp","action":"route","outbound":"direct","override_address":"127.0.0.1","override_port":%d}],"final":"direct"}}`,
+			port, card, toSite, site.Addr().(*net.TCPAddr).Port, toClock, clock.LocalAddr().(*net.UDPAddr).Port)
 	}
 	if err := os.WriteFile(file, []byte(cfg), 0o600); err != nil {
 		return "", nil, nil, err
@@ -346,7 +372,7 @@ func checkZapret(dir string) error {
 		return err
 	}
 	defer os.RemoveAll(tmp)
-	link, _, stop, err := startServer(dir, tmp, false)
+	link, _, stop, err := startServer(dir, tmp, everything)
 	if err != nil {
 		return err
 	}
@@ -457,7 +483,7 @@ func run(dir string) error {
 		return err
 	}
 	defer os.RemoveAll(tmp)
-	link, serverLog, stop, err := startServer(dir, tmp, false)
+	link, serverLog, stop, err := startServer(dir, tmp, everything)
 	if err != nil {
 		return err
 	}

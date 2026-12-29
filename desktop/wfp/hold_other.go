@@ -10,6 +10,12 @@ import (
 // Hold — только для Windows.
 type Hold struct{}
 
-func Open([]string, []netip.Prefix) (*Hold, error) { return nil, errors.New("Windows only") }
+var errWindows = errors.New("Windows only")
+
+func Open([]string, []netip.Prefix) (*Hold, error) { return nil, errWindows }
+
+func Seal([]string, []netip.Prefix, []netip.Prefix, []uint64) (*Hold, error) { return nil, errWindows }
+
+func Cards() ([]uint64, []netip.Prefix, error) { return nil, nil, errWindows }
 
 func (*Hold) Close() {}

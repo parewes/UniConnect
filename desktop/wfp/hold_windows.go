@@ -5,7 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"unsafe"
@@ -24,7 +27,34 @@ func Open(allow []string, past []netip.Prefix) (*Hold, error) {
 	if len(allow) == 0 {
 		return nil, errors.New("no programs to allow")
 	}
-	name, err := label("UniConnect", "Closed while the VPN core restarts")
+	return open("Closed while the VPN core restarts", rulesFor(allow, past))
+}
+
+// Seal закрывает сетевые карты cards всем, кроме программ allow, пока VPN работает: см. sealRules. Домашняя сеть, сети past и near
+// остаются открыты.
+func Seal(allow []string, past, near []netip.Prefix, cards []uint64) (*Hold, error) {
+	if len(allow) == 0 {
+		return nil, errors.New("no programs to allow")
+	}
+	if len(cards) == 0 {
+		return nil, errors.New("no network cards")
+	}
+	ping := ""
+	if dir, err := windows.GetSystemDirectory(); err == nil {
+		if p := filepath.Join(dir, "PING.EXE"); fileThere(p) {
+			ping = p
+		}
+	}
+	return open("Network cards are closed while the VPN works", sealRules(allow, ping, past, near, cards))
+}
+
+func fileThere(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && !st.IsDir()
+}
+
+func open(about string, rules []rule) (*Hold, error) {
+	name, err := label("UniConnect", about)
 	if err != nil {
 		return nil, err
 	}
@@ -33,7 +63,7 @@ func Open(allow []string, past []netip.Prefix) (*Hold, error) {
 	if err := fwpmEngineOpen0(nil, cRPC_C_AUTHN_WINNT, nil, &opts, unsafe.Pointer(&h.session)); err != nil {
 		return nil, fmt.Errorf("FwpmEngineOpen0: %w", err)
 	}
-	if err := h.install(rulesFor(allow, past)); err != nil {
+	if err := h.install(rules); err != nil {
 		h.Close()
 		return nil, err
 	}
@@ -97,8 +127,11 @@ func (h *Hold) add(layer windows.GUID, r rule, v6 bool) error {
 	if err != nil {
 		return err
 	}
-	if len(r.nets) > 0 && len(conds) == 0 {
+	if len(r.nets) > 0 && !slices.ContainsFunc(r.nets, func(n netip.Prefix) bool { return n.Addr().Is6() == v6 }) {
 		return nil // в этом правиле нет адресов этой версии IP
+	}
+	if r.cards != nil && len(r.cards) == 0 {
+		return errors.New("no network cards") // без них правило закрыло бы всё
 	}
 	name, err := label("UniConnect: "+r.name, "")
 	if err != nil {
@@ -157,6 +190,17 @@ func conditions(r rule, v6 bool) (conds []wtFwpmFilterCondition0, keep []any, fr
 		conds = append(conds, wtFwpmFilterCondition0{fieldKey: cFWPM_CONDITION_FLAGS, matchType: cFWP_MATCH_FLAGS_ALL_SET,
 			conditionValue: wtFwpConditionValue0{_type: cFWP_UINT32, value: uintptr(cFWP_CONDITION_FLAG_IS_LOOPBACK)}})
 	}
+	if r.again {
+		conds = append(conds, wtFwpmFilterCondition0{fieldKey: cFWPM_CONDITION_FLAGS, matchType: cFWP_MATCH_FLAGS_ALL_SET,
+			conditionValue: wtFwpConditionValue0{_type: cFWP_UINT32, value: uintptr(cFWP_CONDITION_FLAG_IS_REAUTHORIZE)}})
+	}
+	for _, luid := range r.cards {
+		id := new(uint64)
+		*id = luid
+		keep = append(keep, id)
+		conds = append(conds, wtFwpmFilterCondition0{fieldKey: cFWPM_CONDITION_IP_LOCAL_INTERFACE, matchType: cFWP_MATCH_EQUAL,
+			conditionValue: wtFwpConditionValue0{_type: cFWP_UINT64, value: uintptr(unsafe.Pointer(id))}})
+	}
 	if r.app != "" {
 		path, err := windows.UTF16PtrFromString(imagePath(r.app))
 		if err != nil {
@@ -173,10 +217,10 @@ func conditions(r rule, v6 bool) (conds []wtFwpmFilterCondition0, keep []any, fr
 	if r.port != 0 {
 		conds = append(conds, wtFwpmFilterCondition0{fieldKey: cFWPM_CONDITION_IP_REMOTE_PORT, matchType: cFWP_MATCH_EQUAL,
 			conditionValue: wtFwpConditionValue0{_type: cFWP_UINT16, value: uintptr(r.port)}})
-		for _, proto := range []wtIPProto{cIPPROTO_UDP, cIPPROTO_TCP} {
-			conds = append(conds, wtFwpmFilterCondition0{fieldKey: cFWPM_CONDITION_IP_PROTOCOL, matchType: cFWP_MATCH_EQUAL,
-				conditionValue: wtFwpConditionValue0{_type: cFWP_UINT8, value: uintptr(proto)}})
-		}
+	}
+	for _, proto := range r.protos {
+		conds = append(conds, wtFwpmFilterCondition0{fieldKey: cFWPM_CONDITION_IP_PROTOCOL, matchType: cFWP_MATCH_EQUAL,
+			conditionValue: wtFwpConditionValue0{_type: cFWP_UINT8, value: uintptr(proto)}})
 	}
 	for _, n := range r.nets {
 		if n.Addr().Is6() != v6 {

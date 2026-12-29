@@ -174,7 +174,10 @@ var cFWPM_CONDITION_FLAGS = windows.GUID{
 
 type wtFwpmFlags uint32
 
-const cFWP_CONDITION_FLAG_IS_LOOPBACK wtFwpmFlags = 0x00000001
+const (
+	cFWP_CONDITION_FLAG_IS_LOOPBACK    wtFwpmFlags = 0x00000001
+	cFWP_CONDITION_FLAG_IS_REAUTHORIZE wtFwpmFlags = 0x00000004
+)
 
 // Defined in fwpmtypes.h
 type wtFwpmFilterFlags uint32

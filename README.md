@@ -70,7 +70,7 @@ VLESS (Reality, Vision, XHTTP, gRPC, WS), VMess, Trojan, Shadowsocks, Hysteria 2
 <td valign="top">
 
 **🛡 Без утечек**<br>
-Выбранным сервисам можно запретить выходить в интернет мимо VPN — даже на секунду при переподключении. DNS при блокировке порта 53 сам переходит на DoT/DoH того же провайдера.
+Пока VPN включён, выйти в интернет прямо через сетевую карту программы не могут: внезапное падение ядра не покажет настоящий IP. Выбранным сервисам можно запретить прямой выход и при выключенном VPN. DNS при блокировке порта 53 сам переходит на DoT/DoH того же провайдера.
 
 </td>
 </tr>
@@ -216,7 +216,7 @@ UniConnect — это клиент, серверов он не предоста�
 - **Custom “Auto” protocol**: group any servers and protocols — *all together* (load is shared, a failed one is replaced instantly) or *fastest*.
 - **Per-service routing**: AI, games, video, social, messengers, countries, ads — each direct, via VPN, via a specific server or blocked, independent of the main VPN.
 - **Provider rules** *(new)*: add your provider's routing rules — `happ://routing/…`, Xray or sing-box JSON, Clash rules or plain lists; they layer on top of your profile and update themselves.
-- **No leaks**: chosen services can be blocked from ever bypassing the VPN; DNS falls back to DoT/DoH when port 53 is blocked.
+- **No leaks**: while the VPN is on, programs cannot go out through the network card itself, so even a sudden crash of the core does not show your real IP (Windows); chosen services can be blocked from ever bypassing the VPN; DNS falls back to DoT/DoH when port 53 is blocked.
 - **Apps and games** through their own route, **Cloudflare WARP** (over your server or alone), **Zapret** for Discord and YouTube without a server, and Telegram over WebSocket with no proxy set in Telegram itself.
 - **Look**: 11 themes, live backgrounds, effects and three presets for your computer's power; live traffic panel; in-app updates with SHA256 check; 8 UI languages.
 

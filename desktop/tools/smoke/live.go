@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -116,14 +117,23 @@ type prober struct {
 	wg     sync.WaitGroup
 }
 
-func startProber(link string, proxy *url.URL) *prober {
+func startProber(link string, proxy *url.URL, count int, pause time.Duration) *prober {
 	p := &prober{stop: make(chan struct{})}
 	t := &http.Transport{DisableKeepAlives: true}
+	if count > 8 { // так много соединений заняли бы все порты машины: закрываем их сразу, без ожидания
+		t.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			c, err := (&net.Dialer{Timeout: 2 * time.Second}).DialContext(ctx, network, addr)
+			if tcp, ok := c.(*net.TCPConn); ok && err == nil {
+				_ = tcp.SetLinger(0)
+			}
+			return c, err
+		}
+	}
 	if proxy != nil {
 		t.Proxy = http.ProxyURL(proxy)
 	}
 	c := &http.Client{Timeout: 2 * time.Second, Transport: t, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	for i := 0; i < 8; i++ {
+	for i := range count {
 		p.wg.Add(1)
 		go func() {
 			defer p.wg.Done()
@@ -132,7 +142,7 @@ func startProber(link string, proxy *url.URL) *prober {
 				select {
 				case <-p.stop:
 					return
-				case <-time.After(50 * time.Millisecond):
+				case <-time.After(pause):
 				}
 				res, err := c.Get(link)
 				var body []byte
@@ -200,7 +210,7 @@ func checkLive(dir string) error {
 	if err != nil {
 		return err
 	}
-	link, serverLog, stop, err := startServer(dir, tmp, true)
+	link, serverLog, stop, err := startServer(dir, tmp, somePorts)
 	if err != nil {
 		return err
 	}
@@ -274,7 +284,7 @@ func checkLive(dir string) error {
 		return p.fail("ядро", fmt.Errorf("процессов %v, а должен быть один", core))
 	}
 
-	pr := startProber(page, proxy)
+	pr := startProber(page, proxy, 8, 50*time.Millisecond)
 	defer func() { close(pr.stop); pr.wg.Wait() }()
 	udp := &udpProber{}
 	if tun {
@@ -420,10 +430,9 @@ func checkLive(dir string) error {
 	packets, bare := udp.take()
 	for _, at := range append(leaks, bare...) {
 		fmt.Printf("мимо VPN через %d мс после падения ядра\n", at.Sub(killed).Milliseconds())
-		// закрыть выход раньше, чем Windows сообщит о падении, нельзя, а ответ приходит ещё позже
-		if at.Sub(killed) > 1500*time.Millisecond {
-			return p.fail("ядро упало", errors.New("УТЕЧКА: прямой выход не закрылся"))
-		}
+	}
+	if n := len(leaks) + len(bare); n > 0 { // сетевые карты закрыты заранее: уйти не должно ничего
+		return p.fail("ядро упало", fmt.Errorf("УТЕЧКА: мимо VPN %d", n))
 	}
 	if err := wait(10*time.Second, outside); err != nil {
 		return p.fail("ядро упало: прямой выход остался закрытым", err)
@@ -431,7 +440,7 @@ func checkLive(dir string) error {
 	if n := corePIDs(); len(n) != 1 || n[0] == core[0] {
 		return p.fail("ядро упало", fmt.Errorf("процессы %v", n))
 	}
-	fmt.Printf("OK ядро упало: VPN снова работает через %.1f с, через VPN %d и %d UDP, не открылось %d, мимо VPN %d и %d UDP\n", took.Seconds(), vpn, packets, failed, len(leaks), len(bare))
+	fmt.Printf("OK ядро упало: VPN снова работает через %.1f с, через VPN %d и %d UDP, не открылось %d, мимо VPN 0\n", took.Seconds(), vpn, packets, failed)
 
 	// Отключили сами: выход открыт. Заодно видно, что утечку эта проверка заметила бы: теперь всё идёт мимо VPN
 	pr.take()

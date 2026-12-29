@@ -4,11 +4,14 @@ import (
 	"bufio"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/netip"
+	"os"
 	"os/exec"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -277,6 +280,181 @@ func TestGap(t *testing.T) {
 	b.quitting.Store(true)
 	if b.gapMatters(true, false) {
 		t.Error("программа закрывается: блокировать нечего")
+	}
+}
+
+// Настоящие фильтры тесты не ставят никогда: они закрыли бы интернет всей машине.
+func init() {
+	openHold = func([]string, []netip.Prefix) (func(), error) { return func() {}, nil }
+	openSeal = func([]string, []netip.Prefix, []netip.Prefix, []uint64) (func(), error) { return func() {}, nil }
+	sealCards = func() ([]uint64, []netip.Prefix, error) { return []uint64{1}, nil, nil }
+}
+
+// Сетевые карты закрыты, пока VPN работает и пока ядро поднимается после сбоя; отключили, не подключился — открыты.
+func TestSeal(t *testing.T) {
+	if !isWindows {
+		t.Skip("только Windows")
+	}
+	defer func(s func([]string, []netip.Prefix, []netip.Prefix, []uint64) (func(), error), c func() ([]uint64, []netip.Prefix, error),
+		h func([]string, []netip.Prefix) (func(), error), a func() bool) {
+		openSeal, sealCards, openHold, guardAdmin = s, c, h, a
+	}(openSeal, sealCards, openHold, guardAdmin)
+	guardAdmin = func() bool { return true }
+	openHold = func([]string, []netip.Prefix) (func(), error) { return func() {}, nil }
+	cards := []uint64{2, 3}
+	sealCards = func() ([]uint64, []netip.Prefix, error) {
+		return cards, []netip.Prefix{netip.MustParsePrefix("203.0.113.0/28")}, nil
+	}
+	var mu sync.Mutex
+	var steps []string
+	var fail error
+	n := 0
+	openSeal = func(allow []string, past, near []netip.Prefix, got []uint64) (func(), error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if fail != nil {
+			return nil, fail
+		}
+		if exe, _ := os.Executable(); !slices.Contains(allow, exe) {
+			t.Errorf("кому можно выходить: %v", allow)
+		}
+		if len(near) != 1 || !slices.Equal(got, cards) || len(past) != 1 {
+			t.Errorf("%v %v %v", past, near, got)
+		}
+		n++
+		id := n
+		steps = append(steps, fmt.Sprint("+", id))
+		return func() { mu.Lock(); defer mu.Unlock(); steps = append(steps, fmt.Sprint("-", id)) }, nil
+	}
+	b := testBackend(t, nil)
+	b.core.RootDir = t.TempDir()
+	b.live = &prepared{tun: true, past: []netip.Prefix{netip.MustParsePrefix("198.51.100.0/24")}}
+	want := func(name, s string) {
+		t.Helper()
+		mu.Lock()
+		defer mu.Unlock()
+		if got := strings.Join(steps, " "); got != s {
+			t.Errorf("%s: %q, а должно быть %q", name, got, s)
+		}
+	}
+	b.syncSeal()
+	want("VPN ещё не включали", "")
+	b.setStatus("on", M{"tun": false})
+	want("без адаптера закрывать нельзя: программы ходят напрямую", "")
+	b.setStatus("on", M{"tun": true})
+	b.setStatus("on", M{"tun": true})
+	b.syncSeal()
+	want("VPN работает", "+1")
+	cards = []uint64{2, 3, 4}
+	b.syncSeal()
+	want("вставили модем: новые фильтры раньше, чем снимаются прежние", "+1 +2 -1")
+	b.setStatus("on", M{"tun": true, "mainOff": true})
+	want("VPN выключен кнопкой, маршрутов нет", "+1 +2 -1 -2")
+	b.setStatus("on", M{"tun": true})
+	want("и включён", "+1 +2 -1 -2 +3")
+	_ = b.SetSettings(M{"sealed": false})
+	want("выключено в настройках", "+1 +2 -1 -2 +3 -3")
+	b.setStatus("on", M{"tun": true})
+	want("и остаётся выключенным", "+1 +2 -1 -2 +3 -3")
+	_ = b.SetSettings(M{"sealed": true})
+	want("включено", "+1 +2 -1 -2 +3 -3 +4")
+
+	// ядро упало: карты закрыты до тех пор, пока не станет ясно, что VPN не поднять
+	b.setStatus("connecting", nil)
+	b.setStatus("off", nil)
+	b.syncSeal()
+	want("идёт восстановление", "+1 +2 -1 -2 +3 -3 +4")
+	b.setStatus("on", M{"tun": true})
+	want("восстановилось", "+1 +2 -1 -2 +3 -3 +4")
+	b.setStatus("error", nil)
+	want("не поднялся", "+1 +2 -1 -2 +3 -3 +4 -4")
+	b.setStatus("on", M{"tun": true})
+	b.setStatus("connecting", nil)
+	b.sealSeen = time.Now().Add(-gapLimit - time.Second)
+	b.syncSeal()
+	want("подключается слишком долго: без интернета не оставляем", "+1 +2 -1 -2 +3 -3 +4 -4 +5 -5")
+	b.setStatus("on", M{"tun": true})
+	b.Disconnect()
+	want("отключил пользователь", "+1 +2 -1 -2 +3 -3 +4 -4 +5 -5 +6 -6")
+
+	steps = nil
+	b.live = &prepared{tun: true, past: []netip.Prefix{netip.MustParsePrefix("198.51.100.0/24")}}
+	b.setStatus("on", M{"tun": true})
+	fail = errors.New("занято")
+	cards = []uint64{2}
+	b.syncSeal()
+	b.syncSeal()
+	want("новые не встали: прежние остаются", "+7")
+	mu.Lock()
+	fail, cards = nil, nil
+	mu.Unlock()
+	b.syncSeal()
+	want("карт нет", "+7 -7")
+	if said := strings.Count(strings.Join(b.logs, "\n"), "занято"); said != 1 {
+		t.Errorf("об ошибке написано %d раз", said)
+	}
+}
+
+// Третье падение подряд при включённом «Аварийном отключении»: выход открывается не раньше, чем встанет брандмауэр.
+func TestCrashKillSwitch(t *testing.T) {
+	if !isWindows {
+		t.Skip("только Windows")
+	}
+	defer func(h func([]string, []netip.Prefix) (func(), error), a func() bool) { openHold, guardAdmin = h, a }(openHold, guardAdmin)
+	guardAdmin = func() bool { return true }
+	var opened atomic.Bool
+	openHold = func([]string, []netip.Prefix) (func(), error) { return func() { opened.Store(true) }, nil }
+	b := testBackend(t, nil)
+	b.settings()["killSwitch"] = true
+	b.live = &prepared{tun: true}
+	b.setStatus("on", M{"tun": true})
+	b.launchedAt.Store(time.Now().UnixMilli())
+	b.autoRetries = 2
+	b.kill.mu.Lock() // брандмауэр ещё занят
+	done := make(chan struct{})
+	go func() { b.onCoreExit(1, nil); close(done) }()
+	time.Sleep(500 * time.Millisecond)
+	if opened.Load() || b.statusState() == "error" {
+		t.Error("прямой выход открылся раньше, чем встал брандмауэр")
+	}
+	b.kill.active = true // «уже стоит»: настоящий брандмауэр тест не трогает
+	b.kill.mu.Unlock()
+	<-done
+	if !opened.Load() || b.statusState() != "error" {
+		t.Errorf("состояние %s, фильтры сняты: %v", b.statusState(), opened.Load())
+	}
+}
+
+// Третье падение подряд — программа сдаётся, но падения, между которыми ядро долго работало, не складываются. С «Аварийным
+// отключением» от адаптера не отказываемся и после второго: без него программы вышли бы напрямую.
+func TestCrashCount(t *testing.T) {
+	for _, x := range []struct {
+		worked  time.Duration
+		ks      bool
+		retries int // сколько падений было до этого
+		state   string
+		broken  bool
+	}{
+		{time.Second, false, 0, "connecting", false},
+		{time.Second, false, 1, "connecting", true},
+		{time.Second, true, 1, "connecting", false},
+		{2 * time.Minute, false, 1, "connecting", false},
+		{time.Second, false, 2, "error", false},
+		{2 * steady, false, 2, "connecting", false},
+	} {
+		b := testBackend(t, nil)
+		b.settings()["killSwitch"] = x.ks
+		b.kill.active = true // «уже стоит»: настоящий брандмауэр тест не трогает
+		b.launchedAt.Store(time.Now().Add(-x.worked).UnixMilli())
+		b.autoRetries = x.retries
+		b.status = M{"state": "on", "tun": true}
+		b.op.Lock() // само переподключение здесь не нужно
+		b.onCoreExit(1, nil)
+		if got := b.statusState(); got != x.state || b.tunBroken != x.broken {
+			t.Errorf("%+v: состояние %s, адаптер отключён: %v", x, got, b.tunBroken)
+		}
+		b.quitting.Store(true)
+		b.op.Unlock()
 	}
 }
 

@@ -248,6 +248,7 @@ func (b *Backend) Disconnect() {
 	b.op.Lock()
 	defer b.op.Unlock()
 	b.disconnectLocked()
+	b.unseal()
 	b.releaseGap()
 	b.releaseKill()
 }
@@ -529,13 +530,17 @@ func (b *Backend) onCoreExit(code int, tail []string) {
 		b.liveOff.Store(true)
 		b.Log("Ядро остановилось сразу после смены настроек на ходу: до перезапуска программы буду менять их с перезапуском ядра.")
 	}
+	blocked := make(chan struct{})
 	if ks && pause == 0 && !b.quitting.Load() {
 		go func() {
+			defer close(blocked)
 			if err := b.kill.Engage("ядро VPN остановилось"); err != nil {
 				b.Log("Аварийное отключение не сработало: " + err.Error())
 			}
 			b.pushState()
 		}()
+	} else {
+		close(blocked)
 	}
 	t := strings.Join(tail[max(0, len(tail)-6):], "\n")
 	msg := fmt.Sprintf("Ядро UniConnect Core остановилось, код %d.", code)
@@ -547,14 +552,19 @@ func (b *Backend) onCoreExit(code int, tail []string) {
 	if b.quitting.Load() {
 		return
 	}
+	if time.Since(time.UnixMilli(b.launchedAt.Load())) > steady { // иначе третье падение за неделю работы оставило бы без VPN
+		b.autoRetries, b.tunRetries = 0, 0
+	}
 	if b.autoRetries < 2 {
 		b.autoRetries++
 		if wasTun && reAdapterBusy.MatchString(strings.Join(tail, "\n")) && b.tunRetries < 2 {
 			b.tunRetries++
 			b.tunSlot = (b.tunSlot + 1) % len(tunNames)
 			b.Log("Адрес или имя адаптера TUN заняты: переподключаюсь с другим адресом и именем адаптера, TUN остаётся включённым.")
-		} else if wasTun && pause == 0 && b.autoRetries > 1 && time.Since(time.UnixMilli(b.launchedAt.Load())) < tunProved && !byLive {
-			b.tunBroken = true // второй раз подряд сразу после запуска. С первого раза не отказываемся: без TUN программы показали бы настоящий IP
+		} else if wasTun && pause == 0 && b.autoRetries > 1 && time.Since(time.UnixMilli(b.launchedAt.Load())) < tunProved && !byLive && !ks {
+			// второй раз подряд сразу после запуска. С первого раза не отказываемся: без TUN программы показали бы настоящий IP,
+			// а «Аварийное отключение» обещает, что его не покажут вовсе
+			b.tunBroken = true
 		}
 		b.Log(fmt.Sprintf("Пробую восстановить подключение автоматически (попытка %d из 2)…", b.autoRetries))
 		b.setStatus("connecting", nil)
@@ -574,6 +584,17 @@ func (b *Backend) onCoreExit(code int, tail []string) {
 	e := fmt.Sprintf("Ядро UniConnect Core неожиданно остановилось (код %d).", code)
 	if t != "" {
 		e += "\n\nПоследние строки лога:\n" + t
+	}
+	if ks { // брандмауэр «Аварийного отключения» встаёт не сразу, а с состоянием «error» снимутся наши фильтры
+		b.setStatus("connecting", nil)
+		run := b.autoRun.Load()
+		select {
+		case <-blocked:
+		case <-time.After(20 * time.Second):
+		}
+		if b.quitting.Load() || b.autoRun.Load() != run || b.statusState() != "connecting" {
+			return // тем временем пользователь отключил VPN или подключился сам
+		}
 	}
 	b.setStatus("error", M{"error": e + "\n\nОткройте «Диагностику» на главной: она покажет, что именно мешает."})
 }
@@ -746,7 +767,7 @@ func (b *Backend) connectTry(manual bool, depth int) (err error) {
 		for i := 1; i < len(tunNames); i++ {
 			plan = append(plan, step{tun: true, onlyIfBusy: true, fallback: "Адрес или имя адаптера TUN заняты (другим VPN или адаптером после прошлого запуска): пробую другой адрес и имя адаптера."})
 		}
-		if sysProxy {
+		if sysProxy && !(Truthy(set["killSwitch"]) && b.killArmed) { // VPN уже работал, и мимо него ничего уйти не должно: без TUN ушло бы
 			plan = append(plan, step{tun: false, fallback: "TUN не запустился, подключаюсь через системный прокси."})
 		}
 	}

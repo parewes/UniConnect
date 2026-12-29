@@ -143,7 +143,7 @@ func checkSmart(dir string) error {
 	if err != nil {
 		return err
 	}
-	link, _, stop, err := startServer(dir, tmp, false)
+	link, _, stop, err := startServer(dir, tmp, everything)
 	if err != nil {
 		return err
 	}
