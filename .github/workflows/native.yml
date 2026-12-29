@@ -124,7 +124,7 @@ jobs:
           mkdir -p pkg/UniConnect/bin pkg/UniConnect/config pkg/UniConnect/runtime
           (cd core && bash scripts/build.sh ../cores "$(go env GOOS)/$(go env GOARCH)")
           (cd app/desktop && go run ./tools/corepack -from ../../cores -to ../../pkg/UniConnect/bin)
-          if [ "$RUNNER_OS" = Windows ]; then (cd app/desktop && go run ./tools/driverpack -to ../../pkg/UniConnect/bin/windivert && go run ./tools/licpack -core ../../core -to ../../pkg/UniConnect/licenses); fi
+          if [ "$RUNNER_OS" = Windows ]; then (cd app/desktop && go run ./tools/driverpack -to ../../pkg/UniConnect/bin/windivert); fi
           (cd server && go build -trimpath -tags "$(cat BUILD_TAGS)" -ldflags "$(cat BUILD_LDFLAGS)" -o "../smoke-server$ext" .)
           server="$PWD/smoke-server$ext"; if [ "$RUNNER_OS" = Windows ]; then server="$(cygpath -w "$server")"; fi
           echo "SMOKE_SERVER=$server" >> "$GITHUB_ENV"
@@ -138,6 +138,7 @@ jobs:
             (cd app/installer && go run ./tools/winres -arch amd64 -ico ../app/assets/icon.ico -manifest ../desktop/cmd/uniconnect/uniconnect.manifest -desc UniConnect -file UniConnect -version "$ver" -o ../desktop/cmd/uniconnect/rsrc_windows_amd64.syso)
           fi
           (cd app/desktop && go build -trimpath -ldflags "$flags" -o "../../pkg/UniConnect/UniConnect$ext" ./cmd/uniconnect)
+          if [ "$RUNNER_OS" = Windows ]; then (cd app/desktop && go run ./tools/licpack -core ../../core -to ../../pkg/UniConnect/licenses); fi
           printf '{\n  "desktop_commit": "%s",\n  "core_commit": "%s",\n  "go": "%s"\n}\n' "$(git -C app rev-parse HEAD)" "$(git -C core rev-parse HEAD)" "$(go env GOVERSION)" > pkg/UniConnect/build.json
       - name: The core takes the configs
         run: |

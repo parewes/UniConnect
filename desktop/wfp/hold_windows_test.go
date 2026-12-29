@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -13,6 +14,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/parewes/UniConnect/desktop/tools/pktmon"
 )
 
 // Фильтры здесь не ставятся: проверяется, во что превращаются правила.
@@ -249,15 +252,42 @@ func TestSealForReal(t *testing.T) {
 		}
 		return false
 	}
-	ping := func() error { // запрос ICMP, каким программа меряет задержку: ответа облако не пропустит, важно, что он ушёл
+	route, err := net.Dial("udp4", "1.1.1.1:53")
+	if err != nil {
+		t.Fatal(err)
+	}
+	card, err := pktmon.CardOf(route.LocalAddr().(*net.UDPAddr).IP)
+	_ = route.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// sent — сколько пакетов ICMP вышло через карту. Ответа облако не пропустит, а о выброшенном пакете Windows не сообщает
+	sent := func(send func() error) int {
+		t.Helper()
+		c, err := pktmon.Start(t.TempDir(), card, "8.8.4.4")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := send(); err != nil {
+			t.Error(err)
+		}
+		time.Sleep(300 * time.Millisecond)
+		lines, err := c.Stop()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(lines)
+	}
+	raw := func() error { // так задержку меряет UniConnect
 		c, err := net.ListenPacket("ip4:icmp", "0.0.0.0")
 		if err != nil {
 			return err
 		}
 		defer c.Close()
-		_, err = c.WriteTo([]byte{8, 0, 0xf7, 0xfe, 0, 1, 0, 0}, &net.IPAddr{IP: net.IPv4(1, 1, 1, 1)})
+		_, err = c.WriteTo([]byte{8, 0, 0xf7, 0xfe, 0, 1, 0, 0}, &net.IPAddr{IP: net.IPv4(8, 8, 4, 4)})
 		return err
 	}
+	ping := func() error { _ = exec.Command("ping", "-n", "1", "-w", "500", "8.8.4.4").Run(); return nil }
 	old, err := net.DialTimeout("tcp4", "1.1.1.1:80", 4*time.Second)
 	if err != nil {
 		t.Fatalf("интернета нет и без фильтров: %v", err)
@@ -271,8 +301,8 @@ func TestSealForReal(t *testing.T) {
 	if !answers(old) || !clock(call) {
 		t.Fatal("проверочные адреса не отвечают и без фильтров")
 	}
-	if err := ping(); err != nil {
-		t.Fatalf("ICMP: %v", err)
+	if a, b := sent(raw), sent(ping); a == 0 || b == 0 {
+		t.Fatalf("захват не видит ICMP и без фильтров: %d, %d", a, b)
 	}
 	wire := reach("168.63.129.16:80") // служебный адрес Azure: к нему у карты отдельный маршрут
 
@@ -297,9 +327,10 @@ func TestSealForReal(t *testing.T) {
 			t.Errorf("закрыта сеть самой карты: %v", err)
 		}
 	}
-	if ping() == nil {
-		t.Error("ICMP открыт")
+	if n := sent(ping); n > 0 {
+		t.Errorf("команда ping вышла напрямую: %d", n)
 	}
+	t.Logf("запрос ICMP от чужой программы с правами администратора: вышло пакетов %d", sent(raw))
 	l, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -332,8 +363,8 @@ func TestSealForReal(t *testing.T) {
 	if err := reach("1.1.1.1:80"); err != nil {
 		t.Errorf("закрыт выход и программе, которой можно: %v", err)
 	}
-	if err := ping(); err != nil {
-		t.Errorf("ICMP закрыт и программе, которой можно: %v", err)
+	if sent(raw) == 0 {
+		t.Error("ICMP закрыт и программе, которой можно")
 	}
 	h.Close()
 	if h, err = Seal([]string{other}, nets("1.1.1.0/24"), near, cards); err != nil {

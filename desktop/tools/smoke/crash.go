@@ -11,11 +11,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
-	"slices"
 	"strings"
 	"time"
+
+	"github.com/parewes/UniConnect/desktop/tools/pktmon"
 )
 
 // Ядро VPN падает раз за разом, а мимо VPN не должно уйти ничего: пока он работает, сетевые карты закрыты для программ заранее
@@ -67,65 +67,6 @@ func ask(c net.Conn, host string) error {
 	return err
 }
 
-// sniffer — захват пакетов к двум адресам проверки на сетевой карте.
-type sniffer struct{ file string }
-
-func pktmon(args ...string) (string, error) {
-	out, err := exec.Command("pktmon", args...).CombinedOutput()
-	if err != nil {
-		return string(out), fmt.Errorf("pktmon %s: %v: %s", strings.Join(args, " "), err, bytes.TrimSpace(out))
-	}
-	return string(out), nil
-}
-
-var reComp = regexp.MustCompile(`(?m)^\s*(\d+)\s+([0-9A-Fa-f]{2}(?:-[0-9A-Fa-f]{2}){5})\s`)
-
-func sniff(tmp string, mac net.HardwareAddr) (*sniffer, error) {
-	list, err := pktmon("list")
-	if err != nil {
-		return nil, err
-	}
-	var ids []string // у карты в облаке бывает и вторая половина с тем же адресом: нужны обе
-	for _, m := range reComp.FindAllStringSubmatch(list, -1) {
-		if strings.EqualFold(m[2], strings.ReplaceAll(mac.String(), ":", "-")) {
-			ids = append(ids, m[1])
-		}
-	}
-	if len(ids) == 0 {
-		return nil, fmt.Errorf("карты %v нет в списке:\n%s", mac, list)
-	}
-	s := &sniffer{filepath.Join(tmp, fmt.Sprintf("card-%d.etl", time.Now().UnixNano()))}
-	for _, args := range [][]string{{"filter", "remove"}, {"filter", "add", "site", "-i", leakAddr}, {"filter", "add", "clock", "-i", leakUDP},
-		append(append([]string{"start", "--capture", "--comp"}, ids...), "--pkt-size", "96", "--file-name", s.file)} {
-		if _, err := pktmon(args...); err != nil {
-			return nil, err
-		}
-	}
-	return s, nil
-}
-
-// stop — строки о пакетах, которые прошли через карту к этим адресам или от них.
-func (s *sniffer) stop() ([]string, error) {
-	if _, err := pktmon("stop"); err != nil {
-		return nil, err
-	}
-	txt := s.file + ".txt"
-	if _, err := pktmon("etl2txt", s.file, "--out", txt); err != nil {
-		return nil, err
-	}
-	b, err := os.ReadFile(txt)
-	if err != nil {
-		return nil, err
-	}
-	var out []string
-	for _, l := range strings.Split(strings.ReplaceAll(string(b), "\x00", ""), "\n") { // бывает и UTF-16
-		if strings.Contains(l, leakAddr+".") || strings.Contains(l, leakUDP+".") {
-			out = append(out, strings.TrimSpace(l))
-		}
-	}
-	return out, nil
-}
-
 // online — что Windows говорит программам об интернете: значок у часов, почта и магазин верят этому, а не проверяют сами.
 func online() string {
 	out, err := exec.Command("powershell", "-NoProfile", "-Command", `$m=[Activator]::CreateInstance([Type]::GetTypeFromCLSID('DCB00C01-570F-4A9B-8D69-199FDBA5723B'));`+
@@ -156,18 +97,18 @@ func checkCrash(dir string) error {
 	}
 	ip := route.LocalAddr().(*net.UDPAddr).IP
 	_ = route.Close()
-	card, err := cardOf(ip)
+	card, err := pktmon.CardOf(ip)
 	if err != nil {
 		return err
 	}
-	seen, err := sniff(tmp, card.HardwareAddr)
+	seen, err := pktmon.Start(tmp, card, leakAddr, leakUDP)
 	if err != nil {
 		return err
 	}
 	if tcp, udp := hole(ip); tcp != nil || udp != nil {
 		return fmt.Errorf("проверочные адреса не отвечают и без VPN: %v, %v", tcp, udp)
 	}
-	lines, err := seen.stop()
+	lines, err := seen.Stop()
 	if err != nil {
 		return err
 	}
@@ -349,7 +290,7 @@ func checkCrash(dir string) error {
 		return
 	}
 	time.Sleep(2 * time.Second)
-	if seen, err = sniff(tmp, card.HardwareAddr); err != nil {
+	if seen, err = pktmon.Start(tmp, card, leakAddr, leakUDP); err != nil {
 		return err
 	}
 	const times = 10
@@ -357,7 +298,7 @@ func checkCrash(dir string) error {
 	if err != nil {
 		return p.fail("ядро падает", err)
 	}
-	if lines, err = seen.stop(); err != nil {
+	if lines, err = seen.Stop(); err != nil {
 		return err
 	}
 	if len(leaks) > 0 || len(lines) > 0 {
@@ -374,13 +315,13 @@ func checkCrash(dir string) error {
 	}
 	time.Sleep(20 * time.Second)
 	fmt.Println("Windows с VPN, карты открыты:", online())
-	if seen, err = sniff(tmp, card.HardwareAddr); err != nil {
+	if seen, err = pktmon.Start(tmp, card, leakAddr, leakUDP); err != nil {
 		return err
 	}
 	if leaks, _, _, _, err = series(4); err != nil {
 		return p.fail("ядро падает, карты открыты", err)
 	}
-	if lines, err = seen.stop(); err != nil {
+	if lines, err = seen.Stop(); err != nil {
 		return err
 	}
 	fmt.Printf("для сравнения, без этой защиты: за 4 падения ответов мимо VPN %d %v, пакетов на сетевой карте %d\n", len(leaks), leaks, len(lines))
@@ -393,7 +334,7 @@ func checkCrash(dir string) error {
 
 	// Три падения подряд: программа сдаётся, дальше держит «Аварийное отключение»
 	take()
-	if seen, err = sniff(tmp, card.HardwareAddr); err != nil {
+	if seen, err = pktmon.Start(tmp, card, leakAddr, leakUDP); err != nil {
 		return err
 	}
 	for range 2 {
@@ -421,7 +362,7 @@ func checkCrash(dir string) error {
 	time.Sleep(3 * time.Second)
 	tcp, udp := hole(ip)
 	_, _, _, at := take()
-	if lines, err = seen.stop(); err != nil {
+	if lines, err = seen.Stop(); err != nil {
 		return err
 	}
 	if tcp == nil || udp == nil || len(at) > 0 || len(lines) > 0 {
@@ -450,18 +391,4 @@ func checkCrash(dir string) error {
 	fmt.Println("OK отключили сами: интернет работает напрямую, брандмауэр Windows как был")
 	fmt.Println("Windows после отключения:", online())
 	return nil
-}
-
-func cardOf(ip net.IP) (*net.Interface, error) {
-	ifs, err := net.Interfaces()
-	if err != nil {
-		return nil, err
-	}
-	for _, i := range ifs {
-		addrs, _ := i.Addrs()
-		if slices.ContainsFunc(addrs, func(a net.Addr) bool { n, ok := a.(*net.IPNet); return ok && n.IP.Equal(ip) }) {
-			return &i, nil
-		}
-	}
-	return nil, fmt.Errorf("карта с адресом %v не нашлась", ip)
 }
