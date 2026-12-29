@@ -77,15 +77,19 @@ func (c *Capture) Stop() ([]string, error) {
 	}
 	var out []string
 	for _, l := range strings.Split(strings.ReplaceAll(string(b), "\x00", ""), "\n") { // бывает и UTF-16
-		if slices.ContainsFunc(c.ips, func(ip string) bool { return hasAddress(l, ip) }) {
+		if slices.ContainsFunc(c.ips, func(ip string) bool { return isPacket(l, ip) }) {
 			out = append(out, strings.TrimSpace(l))
 		}
 	}
 	return out, nil
 }
 
-// hasAddress — в строке есть этот адрес, а не часть другого. После адреса идёт порт («1.0.0.1.80»), у ICMP — двоеточие или пробел.
-func hasAddress(line, ip string) bool {
+// isPacket — строка о пакете («откуда > куда») с этим адресом, а не с похожим. После адреса идёт порт («1.0.0.1.80»), у ICMP —
+// двоеточие или пробел. Адрес есть и в строке о самом фильтре, но стрелки там нет.
+func isPacket(line, ip string) bool {
+	if !strings.Contains(line, " > ") {
+		return false
+	}
 	for at := 0; ; {
 		i := strings.Index(line[at:], ip)
 		if i < 0 {

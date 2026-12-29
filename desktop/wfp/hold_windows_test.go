@@ -276,6 +276,9 @@ func TestSealForReal(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		for _, l := range lines {
+			t.Log(l)
+		}
 		return len(lines)
 	}
 	raw := func() error { // так задержку меряет UniConnect
