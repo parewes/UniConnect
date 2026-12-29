@@ -143,6 +143,7 @@ func (s *Server) api() map[string]apiFn {
 			return nil, nil
 		},
 		"openDataFolder":    func(L) (any, error) { b.OpenDataFolder(); return nil, nil },
+		"openLicenses":      func(L) (any, error) { return nil, b.OpenLicenses() },
 		"setAppIcon":        func(a L) (any, error) { return nil, b.SetAppIcon(marg(a, 0), s.OnIcons) },
 		"saveAsset":         func(a L) (any, error) { return b.SaveAsset(sarg(a, 0), sarg(a, 1), sarg(a, 2)) },
 		"removeAsset":       func(a L) (any, error) { b.RemoveAsset(sarg(a, 0)); return nil, nil },
@@ -175,10 +176,10 @@ func (s *Server) api() map[string]apiFn {
 		"zapretOwnPick":   func(a L) (any, error) { return nil, b.zapret.OwnPick(sarg(a, 0)) },
 		"zapretOwnChange": func(a L) (any, error) { return nil, b.zapret.OwnChange(sarg(a, 0), marg(a, 1)) },
 		"zapretOwnDrop":   func(a L) (any, error) { return nil, b.zapret.OwnDrop(sarg(a, 0)) },
-		"zapretUpdate":  func(L) (any, error) { return b.ZapretUpdate() },
-		"processes":     func(L) (any, error) { return b.Processes(), nil },
-		"logReport":     func(L) (any, error) { return b.LogReport(), nil },
-		"zapretCommand": func(L) (any, error) { return b.zapret.Describe() },
+		"zapretUpdate":    func(L) (any, error) { return b.ZapretUpdate() },
+		"processes":       func(L) (any, error) { return b.Processes(), nil },
+		"logReport":       func(L) (any, error) { return b.LogReport(), nil },
+		"zapretCommand":   func(L) (any, error) { return b.zapret.Describe() },
 	}
 }
 

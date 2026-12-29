@@ -148,3 +148,28 @@ func TestStrategyKinds(t *testing.T) {
 		t.Errorf("видов стратегий: %d", mains)
 	}
 }
+
+// Собственный ping: запрос с верной контрольной суммой, и ответ на него узнаётся.
+func TestIcmpDirect(t *testing.T) {
+	m, sum := echoRequest(0x1234, 7), uint32(0)
+	for i := 0; i < len(m); i += 2 {
+		sum += uint32(m[i])<<8 | uint32(m[i+1])
+	}
+	if sum = sum>>16 + sum&0xffff; sum != 0xffff || m[0] != 8 || m[4] != 0x12 || m[7] != 7 {
+		t.Errorf("сумма %x, запрос %x", sum, m[:8])
+	}
+	if _, ok := icmpDirect("2001:db8::1", time.Second, "127.0.0.1"); ok {
+		t.Error("IPv6 так не проверяется")
+	}
+	ms, ok := icmpDirect("127.0.0.1", 2*time.Second, "127.0.0.1")
+	if !ok {
+		t.Skip("нужны права администратора")
+	}
+	if ms < 1 || ms > 1000 {
+		t.Errorf("этот компьютер ответил за %d мс", ms)
+	}
+	t0 := time.Now()
+	if ms, ok := icmpDirect("192.0.2.1", 300*time.Millisecond, "0.0.0.0"); ms != -1 || !ok || time.Since(t0) > 2*time.Second {
+		t.Errorf("адрес, которого нет: %d %v за %v", ms, ok, time.Since(t0))
+	}
+}

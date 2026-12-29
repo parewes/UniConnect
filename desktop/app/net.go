@@ -3,17 +3,20 @@ package app
 import (
 	"context"
 	"crypto/tls"
+	"encoding/binary"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptrace"
 	"net/url"
+	"os"
 	"os/exec"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -214,7 +217,64 @@ func parsePingOutput(t string) int {
 	return max(1, int(f+0.5))
 }
 
+var icmpSeq atomic.Uint32
+
+// icmpDirect — ping через сетевую карту с адресом local, мимо туннеля. Пока VPN работает, карты закрыты для всех программ, кроме
+// UniConnect (live.go), а запросы команды ping отправляет сама Windows: разрешить их можно было бы только всем сразу.
+// false — так нельзя (нет прав администратора, IPv6).
+func icmpDirect(host string, timeout time.Duration, local string) (int, bool) {
+	to := net.ParseIP(host).To4()
+	if to == nil {
+		return -1, false
+	}
+	c, err := net.ListenPacket("ip4:icmp", local)
+	if err != nil {
+		return -1, false
+	}
+	defer c.Close()
+	id, seq := uint16(os.Getpid()), uint16(icmpSeq.Add(1))
+	t0 := time.Now()
+	_ = c.SetDeadline(t0.Add(timeout))
+	if _, err := c.WriteTo(echoRequest(id, seq), &net.IPAddr{IP: to}); err != nil {
+		return -1, true
+	}
+	b := make([]byte, 1500)
+	for {
+		n, from, err := c.ReadFrom(b)
+		if err != nil {
+			return -1, true
+		}
+		a, _ := from.(*net.IPAddr)
+		if n >= 8 && b[0] == 0 && binary.BigEndian.Uint16(b[4:]) == id && binary.BigEndian.Uint16(b[6:]) == seq && a != nil && a.IP.Equal(to) {
+			return max(1, int((time.Since(t0) + time.Millisecond/2).Milliseconds())), true
+		}
+	}
+}
+
+// echoRequest — запрос ICMP (RFC 792) с контрольной суммой.
+func echoRequest(id, seq uint16) []byte {
+	m := make([]byte, 40)
+	m[0] = 8
+	binary.BigEndian.PutUint16(m[4:], id)
+	binary.BigEndian.PutUint16(m[6:], seq)
+	copy(m[8:], "abcdefghijklmnopqrstuvwabcdefghi") // как у команды ping
+	sum := uint32(0)
+	for i := 0; i < len(m); i += 2 {
+		sum += uint32(binary.BigEndian.Uint16(m[i:]))
+	}
+	for sum > 0xffff {
+		sum = sum>>16 + sum&0xffff
+	}
+	binary.BigEndian.PutUint16(m[2:], ^uint16(sum))
+	return m
+}
+
 func icmpPing(host string, timeout time.Duration, local string) int {
+	if isWindows && local != "" {
+		if ms, ok := icmpDirect(host, timeout, local); ok {
+			return ms
+		}
+	}
 	ms := strconv.Itoa(int(timeout.Milliseconds()))
 	var args []string
 	if isWindows {

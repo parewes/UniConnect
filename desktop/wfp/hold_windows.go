@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
-	"os"
-	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -39,18 +37,7 @@ func Seal(allow []string, past, near []netip.Prefix, cards []uint64) (*Hold, err
 	if len(cards) == 0 {
 		return nil, errors.New("no network cards")
 	}
-	ping := ""
-	if dir, err := windows.GetSystemDirectory(); err == nil {
-		if p := filepath.Join(dir, "PING.EXE"); fileThere(p) {
-			ping = p
-		}
-	}
-	return open("Network cards are closed while the VPN works", sealRules(allow, ping, past, near, cards))
-}
-
-func fileThere(p string) bool {
-	st, err := os.Stat(p)
-	return err == nil && !st.IsDir()
+	return open("Network cards are closed while the VPN works", sealRules(allow, past, near, cards))
 }
 
 func open(about string, rules []rule) (*Hold, error) {

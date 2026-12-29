@@ -33,7 +33,12 @@ else
   echo "== три ядра и драйвер WinDivert"
   (cd "$CORE_SRC" && bash scripts/build.sh "$TMP/cores" windows/amd64)
   (cd "$ROOT/desktop" && go run ./tools/corepack -from "$TMP/cores" -to "$P/bin" -os windows -arch amd64 && go run ./tools/driverpack -to "$P/bin/windivert")
+  echo "== лицензии"
+  (cd "$ROOT/desktop" && go run ./tools/licpack -core "$CORE_SRC" -to "$P/licenses")
 fi
+for f in GPL-3.0 NOTICE-core libraries README; do # ядро под GPL-3.0: без её текста и ссылки на исходный код раздавать его нельзя
+  [ -s "$P/licenses/$f.txt" ] || { echo "нет licenses/$f.txt" >&2; exit 1; }
+done
 mkdir -p "$P/config" "$P/runtime"
 touch "$P/config/.keep" "$P/runtime/.keep"
 cp "$ROOT/LICENSE" "$P/LICENSE"

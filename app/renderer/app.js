@@ -2335,6 +2335,7 @@ function aboutCard() {
     Row('Ядро', !cs ? 'проверяю…' : !cs.uni ? 'не установлено' : cs.uniVersion ? `UniConnect Core ${String(cs.uniVersion).split('\n')[0]}` : 'UniConnect Core (версию узнать не удалось)', null),
     Row('Канал в Telegram', 'Новости проекта, обновления и помощь — @uniconnect_app', h('button', { class: 'btn small primary', onclick: () => openLink(TG_CHANNEL) }, icon('send', 14), ' Открыть канал')),
     Row('Исходный код', 'Открытый проект на GitHub', h('button', { class: 'btn small', onclick: () => openLink('https://github.com/parewes/UniConnect') }, 'GitHub')),
+    Row('Лицензии', 'Программа — MIT, ядро — GPL-3.0. Тексты и список чужих библиотек лежат в папке licenses', h('button', { class: 'btn small', onclick: safe(() => call('openLicenses')) }, 'Открыть')),
     Row('Связаться и подписаться на разработчика', 'Новости, вопросы и обратная связь', h('button', { class: 'btn small', onclick: () => openLink('https://github.com/parewes/UniConnect/issues') }, 'Написать')),
     h('div', { class: 'sub', style: 'margin-top:8px' }, 'Программа для личного некоммерческого использования. UniConnect не продаёт серверы и не собирает ваши данные: всё хранится только на этом компьютере.'));
 }

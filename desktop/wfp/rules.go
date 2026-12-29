@@ -25,15 +25,13 @@ type rule struct {
 	again    bool     // соединение, которое уже было открыто, когда фильтры поставили или сменили
 	cards    []uint64 // сетевые карты (LUID), через которые оно идёт
 	port     uint16   // порт назначения
-	protos   []uint8  // протоколы: TCP, UDP, ICMP
+	protos   []uint8  // протоколы: TCP, UDP
 	nets     []netip.Prefix
 }
 
 const (
-	icmp4 = 1
-	tcp   = 6
-	udp   = 17
-	icmp6 = 58
+	tcp = 6
+	udp = 17
 )
 
 func nets(list ...string) (out []netip.Prefix) {
@@ -68,14 +66,10 @@ func rulesFor(allow []string, past []netip.Prefix) []rule {
 // виртуальные машины здесь ни при чём. Через карты по-прежнему ходят ядро и UniConnect (allow), домашняя сеть, сети, которые идут
 // мимо туннеля (past) или записаны в маршрутах самих карт (near), и TCP-соединения, открытые до включения VPN: оборвать их значило бы
 // подвесить программы. Настоящий IP они уже показали, а соединение из туннеля на карту перейти не может: у него другой адрес.
-// ping — программа ping: ею UniConnect измеряет задержку до сервера.
-func sealRules(allow []string, ping string, past, near []netip.Prefix, cards []uint64) []rule {
+func sealRules(allow []string, past, near []netip.Prefix, cards []uint64) []rule {
 	out := []rule{{name: "loopback", weight: 15, loopback: true}, {name: "address of the computer", weight: 15, port: 67, protos: []uint8{udp}}}
 	for _, p := range allow {
 		out = append(out, rule{name: "VPN core", weight: 15, app: p})
-	}
-	if ping != "" {
-		out = append(out, rule{name: "ping", weight: 15, app: ping, protos: []uint8{icmp4, icmp6}})
 	}
 	if len(past) > 0 {
 		out = append(out, rule{name: "always past the VPN", weight: 12, nets: past})

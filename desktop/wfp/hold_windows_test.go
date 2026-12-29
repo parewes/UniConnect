@@ -5,7 +5,6 @@ import (
 	"net"
 	"net/netip"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -55,7 +54,7 @@ func TestConditions(t *testing.T) {
 			free()
 		}
 	}
-	for _, r := range sealRules([]string{exe}, exe, nil, nil, []uint64{7, 1 << 40}) {
+	for _, r := range sealRules([]string{exe}, nil, nil, []uint64{7, 1 << 40}) {
 		conds, keep, free, err := conditions(r, false)
 		if err != nil {
 			t.Fatalf("%s: %v", r.name, err)
@@ -250,9 +249,14 @@ func TestSealForReal(t *testing.T) {
 		}
 		return false
 	}
-	ping := func() string {
-		out, _ := exec.Command("ping", "-n", "1", "-w", "800", "1.1.1.1").CombinedOutput()
-		return string(out)
+	ping := func() error { // запрос ICMP, каким программа меряет задержку: ответа облако не пропустит, важно, что он ушёл
+		c, err := net.ListenPacket("ip4:icmp", "0.0.0.0")
+		if err != nil {
+			return err
+		}
+		defer c.Close()
+		_, err = c.WriteTo([]byte{8, 0, 0xf7, 0xfe, 0, 1, 0, 0}, &net.IPAddr{IP: net.IPv4(1, 1, 1, 1)})
+		return err
 	}
 	old, err := net.DialTimeout("tcp4", "1.1.1.1:80", 4*time.Second)
 	if err != nil {
@@ -267,7 +271,9 @@ func TestSealForReal(t *testing.T) {
 	if !answers(old) || !clock(call) {
 		t.Fatal("проверочные адреса не отвечают и без фильтров")
 	}
-	before := ping()
+	if err := ping(); err != nil {
+		t.Fatalf("ICMP: %v", err)
+	}
 	wire := reach("168.63.129.16:80") // служебный адрес Azure: к нему у карты отдельный маршрут
 
 	t0 := time.Now()
@@ -291,9 +297,8 @@ func TestSealForReal(t *testing.T) {
 			t.Errorf("закрыта сеть самой карты: %v", err)
 		}
 	}
-	// «General failure» значит, что пакет не выпустил сам компьютер; без ответа — что ушёл, но облако его не пропустило
-	if after := ping(); strings.Contains(after, "General failure") && !strings.Contains(before, "General failure") {
-		t.Errorf("ping закрыт:\n%s\nа без фильтров:\n%s", after, before)
+	if ping() == nil {
+		t.Error("ICMP открыт")
 	}
 	l, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -326,6 +331,9 @@ func TestSealForReal(t *testing.T) {
 	}
 	if err := reach("1.1.1.1:80"); err != nil {
 		t.Errorf("закрыт выход и программе, которой можно: %v", err)
+	}
+	if err := ping(); err != nil {
+		t.Errorf("ICMP закрыт и программе, которой можно: %v", err)
 	}
 	h.Close()
 	if h, err = Seal([]string{other}, nets("1.1.1.0/24"), near, cards); err != nil {

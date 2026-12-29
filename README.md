@@ -186,7 +186,7 @@ cd ../installer && CORE_SRC=../../uniconnect-core ./build-go.sh
 # → dist/: установщик, архив, manifest.json, SHA256SUMS
 ```
 
-Сценарий собирает программу, три ядра, архив, установщик, `manifest.json` и `SHA256SUMS`; драйвер WinDivert он берёт из выпуска автора и сверяет суммы.
+Сценарий собирает программу, три ядра, архив, установщик, `manifest.json` и `SHA256SUMS`; драйвер WinDivert он берёт из выпуска автора и сверяет суммы. Рядом с программой кладётся папка `licenses`: тексты лицензий ядра и всех библиотек, собранные по самой сборке.
 
 ```
 desktop/       программа на Go: app/ (подключение, подписки, маршруты, WARP, Zapret), logic/ (конфиги ядра), cmd/ (окно)
@@ -234,4 +234,4 @@ UniConnect is a client and doesn't provide VPN servers. Use it in line with the 
 
 [sing-box](https://github.com/SagerNet/sing-box) · [Xray-core](https://github.com/XTLS/Xray-core) · [mihomo](https://github.com/MetaCubeX/mihomo) · [Zapret](https://github.com/bol-van/zapret) and the [Flowseal bundle](https://github.com/Flowseal/zapret-discord-youtube) · [TG WS Proxy](https://github.com/Flowseal/tg-ws-proxy) · [Wintun](https://www.wintun.net/) · [go-webview2](https://github.com/jchv/go-webview2) · [zashboard](https://github.com/Zephyruso/zashboard) · [MetaCubeXD](https://github.com/MetaCubeX/metacubexd) · flags from [Noto Color Emoji](https://github.com/googlefonts/noto-emoji) (OFL).
 
-UniConnect Core is an engine of its own under GPL-3.0; whose work it is built on is in its [NOTICE](https://github.com/parewes/uniconnect-core/blob/native-2.1/NOTICE). The driver [WinDivert](https://github.com/basil00/WinDivert) (LGPL-3.0 or GPL-2.0) lies next to it unchanged. The app itself is [MIT](LICENSE). The bindings of the Windows Filtering Platform in `desktop/wfp` come from [WireGuard for Windows](https://git.zx2c4.com/wireguard-windows/) (MIT).
+UniConnect Core is an engine of its own under GPL-3.0; whose work it is built on is in its [NOTICE](https://github.com/parewes/uniconnect-core/blob/native-2.1/NOTICE). The driver [WinDivert](https://github.com/basil00/WinDivert) (LGPL-3.0 or GPL-2.0) lies next to it unchanged. The app itself is [MIT](LICENSE). The bindings of the Windows Filtering Platform in `desktop/wfp` come from [WireGuard for Windows](https://git.zx2c4.com/wireguard-windows/) (MIT). The texts of all licenses, of every library too, are in the `licenses` folder of the archive and of the installed program; `desktop/tools/licpack` puts them together from the build itself.

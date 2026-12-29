@@ -66,9 +66,9 @@ func TestRules(t *testing.T) {
 
 // Пока VPN работает: через сетевые карты — только своё, через туннель — всё.
 func TestSealRules(t *testing.T) {
-	const browser, mesh, ping = `C:\browser.exe`, `C:\tailscaled.exe`, `C:\Windows\System32\PING.EXE`
+	const browser, mesh, icmp = `C:\browser.exe`, `C:\tailscaled.exe`, 1
 	const tunnel, ethernet, wifi, other = 1, 2, 3, 4
-	rules := sealRules([]string{core, mesh}, ping, nets("198.51.100.0/24"), nets("203.0.113.0/28", "2001:db8:7::/64"), []uint64{ethernet, wifi})
+	rules := sealRules([]string{core, mesh}, nets("198.51.100.0/24"), nets("203.0.113.0/28", "2001:db8:7::/64"), []uint64{ethernet, wifi})
 	for _, c := range []struct {
 		app, dst string
 		port     uint16
@@ -101,9 +101,8 @@ func TestSealRules(t *testing.T) {
 		{core, "93.184.216.34", 443, tcp, ethernet, false, true},
 		{core, "77.88.8.8", 53, udp, ethernet, false, true},
 		{mesh, "93.184.216.34", 41641, udp, wifi, false, true},
-		{ping, "93.184.216.34", 0, icmp4, ethernet, false, true},
-		{ping, "93.184.216.34", 443, tcp, ethernet, false, false},
-		{browser, "93.184.216.34", 0, icmp4, ethernet, false, false},
+		{core, "93.184.216.34", 0, icmp, ethernet, false, true}, // UniConnect меряет задержку до сервера
+		{browser, "93.184.216.34", 0, icmp, ethernet, false, false},
 		{browser, "127.0.0.1", 10809, tcp, ethernet, false, true},
 	} {
 		if got := decide(rules, c.app, c.dst, c.port, c.proto, c.card, c.again); got != c.want {

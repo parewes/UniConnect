@@ -1480,6 +1480,16 @@ func (b *Backend) SetVia(serverID, viaID string) error {
 
 func (b *Backend) OpenDataFolder() { openPath(b.DataDir) }
 
+// OpenLicenses — папка с лицензиями рядом с программой.
+func (b *Backend) OpenLicenses() error {
+	dir := filepath.Join(b.RootDir, "licenses")
+	if !exists(dir) {
+		return errors.New("Папки licenses рядом с программой нет. Лицензия ядра — в его репозитории: https://github.com/parewes/uniconnect-core")
+	}
+	openPath(dir)
+	return nil
+}
+
 // ResetAll — отключиться, убрать всё, что меняли в системе, и стереть настройки (ядро и журнал остаются).
 func (b *Backend) ResetAll(o M) bool {
 	b.stopReconnect()

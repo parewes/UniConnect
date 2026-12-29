@@ -264,10 +264,7 @@ func checkCrash(dir string) error {
 	if err := wait(30*time.Second, real); err != nil {
 		return p.fail("программа с именем Tailscale не вышла через сетевую карту", err)
 	}
-	if out, _ := exec.Command("ping", "-n", "1", "-w", "800", "-S", ip.String(), "1.1.1.1").CombinedOutput(); bytes.Contains(out, []byte("General failure")) {
-		return p.fail("проверка задержки", fmt.Errorf("ping закрыт: %s", out))
-	}
-	fmt.Printf("OK VPN работает: привязаться к карте и выйти мимо него нельзя, соединение, открытое раньше, живо, служебная сеть карты %v, Tailscale и ping работают\n", map[bool]string{true: "открыта", false: "(нет на этой машине)"}[noWire == nil])
+	fmt.Printf("OK VPN работает: привязаться к карте и выйти мимо него нельзя, соединение, открытое раньше, живо, служебная сеть карты %v, Tailscale работает\n", map[bool]string{true: "открыта", false: "(нет на этой машине)"}[noWire == nil])
 	for _, s := range []int{5, 25} {
 		time.Sleep(time.Duration(s) * time.Second)
 		fmt.Printf("Windows с VPN, ещё через %d с: %s\n", s, online())
