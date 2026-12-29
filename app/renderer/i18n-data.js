@@ -3,6 +3,12 @@
 // Собирается tools/build_i18n.py; недостающие строки берутся из английского.
 const I18N = {
 "en": {
+"Что сейчас запущено, по приложениям. Нажмите на строку, чтобы увидеть файлы, номера процессов и их маршрут.": "What is running now, by app. Click a row to see the files, process IDs and their route.",
+"не подтверждено": "not confirmed",
+"маршруты разные": "different routes",
+"по правилам": "by the rules",
+"правило группы не действует": "the group rule does not apply",
+"Windows не показывает путь к этому файлу": "Windows does not show the path of this file",
 "Сохранить для разработчика": "Save for the developer",
 "Ссылки, пароли, ключи и адреса ваших серверов в файл не попадут": "Links, passwords, keys and addresses of your servers do not get into the file",
 "Журнал сохранён без секретов": "The log is saved without secrets",

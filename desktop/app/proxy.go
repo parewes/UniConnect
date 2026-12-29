@@ -2,8 +2,10 @@ package app
 
 import (
 	"fmt"
+	"net"
 	"slices"
 	"strings"
+	"time"
 
 	. "github.com/parewes/UniConnect/desktop/logic"
 )
@@ -22,9 +24,43 @@ type proxyIO struct {
 
 var winProxy = proxyIO{read: readSystemProxy, write: writeSystemProxy, arm: armProxyReset}
 
-func isLoopbackProxy(server string) bool {
-	s := strings.ToLower(strings.TrimSpace(server))
-	return strings.HasPrefix(s, "127.0.0.1:") || strings.HasPrefix(s, "localhost:")
+func isLoopbackProxy(server string) bool { return len(loopbackProxies(server)) > 0 }
+
+// loopbackProxies — адреса этого компьютера в настройке прокси. Она бывает общей («127.0.0.1:8080») и по протоколам
+// («http=127.0.0.1:8080;https=proxy.corp:3128;socks=…»).
+func loopbackProxies(server string) (out []string) {
+	for _, x := range strings.FieldsFunc(strings.ToLower(server), func(r rune) bool { return r == ';' || r == ' ' }) {
+		if _, a, ok := strings.Cut(x, "="); ok {
+			x = a
+		}
+		if _, a, ok := strings.Cut(x, "://"); ok {
+			x = a
+		}
+		x = strings.TrimSuffix(x, "/")
+		host, port, err := net.SplitHostPort(x)
+		if ip := net.ParseIP(host); err == nil && port != "" && (host == "localhost" || ip != nil && ip.IsLoopback()) && !slices.Contains(out, x) {
+			out = append(out, x)
+		}
+	}
+	return
+}
+
+var proxyAnswers = answers // в тестах подменяется
+
+// withoutDead — прежний прокси пользователя тоже мог быть локальным (другой VPN), и его программы может уже не быть. Включить такой
+// адрес — оставить человека без интернета: адрес возвращаем, но выключенным.
+func withoutDead(next M) (M, bool) {
+	if !Truthy(next["enable"]) {
+		return next, false
+	}
+	for _, a := range loopbackProxies(Str(next["server"])) {
+		if !proxyAnswers(a) {
+			next = CopyM(next)
+			next["enable"] = false
+			return next, true
+		}
+	}
+	return next, false
 }
 
 // ourProxy — стоит ли сейчас наш прокси. ours == nil — запись старой версии: она адрес не запоминала,
@@ -107,16 +143,58 @@ func (b *Backend) takeProxy(httpPort, socksPort int) (string, error) {
 	if err := winProxy.write(next); err != nil {
 		return "", err
 	}
-	if winProxy.arm != nil {
-		b.mu.Lock()
-		auto := Truthy(b.settings()["autostart"])
-		b.mu.Unlock()
-		winProxy.arm(!auto && !Truthy(keep["enable"])) // с автозапуском прокси вернёт сама программа, а чужой прокси выключать нельзя
-	}
+	b.armProxy(keep)
 	if Str(cur["pac"]) != "" {
 		return "В Windows включён сценарий автонастройки прокси: программы могут идти по нему, а не через UniConnect. Сценарий не изменён; если сайты идут мимо VPN, включите TUN или отключите сценарий в параметрах прокси Windows.", nil
 	}
 	return "", nil
+}
+
+// armAfter — с автозапуском команда на случай пропажи питания ставится не сразу: при входе в Windows программа и эта команда
+// запускаются почти вместе, и команда выключила бы прокси, который программа только что поставила.
+const armAfter = 3 * time.Minute
+
+// armProxy — если питание пропадёт, прокси выключит сама Windows при следующем входе. Прокси, который был у пользователя до нас,
+// так выключать нельзя: его вернёт программа.
+func (b *Backend) armProxy(keep M) {
+	if winProxy.arm == nil {
+		return
+	}
+	b.mu.Lock()
+	auto := Truthy(b.settings()["autostart"])
+	b.mu.Unlock()
+	on := !Truthy(keep["enable"]) && (!auto || time.Since(b.started) > armAfter)
+	b.proxyArmed = on || Truthy(keep["enable"])
+	winProxy.arm(on)
+}
+
+// proxyTick — раз в несколько секунд: наш прокси включён, а на его порту никто не отвечает. Программы остались бы без интернета, поэтому
+// возвращаем прежние настройки. Две проверки подряд: при перезапуске ядра порт на миг пропадает и без сбоя.
+func (b *Backend) proxyTick() {
+	if !isWindows || b.quitting.Load() {
+		return
+	}
+	owned, prev, ours := b.proxyState()
+	if !owned || ours == nil {
+		b.proxyDead = 0
+		return
+	}
+	if !b.proxyArmed {
+		b.proxyMu.Lock()
+		b.armProxy(prev)
+		b.proxyMu.Unlock()
+	}
+	cur, err := winProxy.read()
+	if err != nil || !Truthy(cur["enable"]) || !ourProxy(cur, ours) || proxyAnswers(Str(ours["server"])) {
+		b.proxyDead = 0
+		return
+	}
+	if b.proxyDead++; b.proxyDead < 2 {
+		return
+	}
+	b.proxyDead = 0
+	b.Log("Системный прокси указывал на порт, который не отвечает: возвращаю прежние настройки Windows.")
+	b.dropProxy()
 }
 
 // dropProxy — вернуть системный прокси таким, каким он был до нас.
@@ -142,11 +220,14 @@ func (b *Backend) dropProxy() {
 	} else if next == nil {
 		b.Log("Системный прокси изменён не нами (пользователем или другой программой): оставляю как есть.")
 	} else {
+		next, dead := withoutDead(next)
 		if err := winProxy.write(next); err != nil {
 			b.Log("Системный прокси: не удалось вернуть прежние настройки: " + err.Error())
 			return
 		}
-		if Truthy(next["enable"]) {
+		if dead {
+			b.Log("Системный прокси: прежний адрес " + Str(next["server"]) + " возвращён выключенным, потому что на нём никто не отвечает.")
+		} else if Truthy(next["enable"]) {
 			b.Log("Системный прокси: возвращён прежний адрес " + Str(next["server"]) + ".")
 		}
 	}

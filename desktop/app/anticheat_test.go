@@ -11,7 +11,7 @@ import (
 	. "github.com/parewes/UniConnect/desktop/logic"
 )
 
-// Античит Zapret не трогает никогда, игру с античитом — пока включена настройка.
+// Античит и игру с ним Zapret не трогает никогда, даже если они в нём отмечены.
 func TestAntiCheatPastZapret(t *testing.T) {
 	state := normalizeZapret(M{"presets": M{"discord": false}, "ips": L{"198.51.100.9"},
 		"custom": L{M{"id": "game", "exe": "VALORANT.exe"}, M{"id": "guard", "exe": "vgc.exe"}, M{"id": "other", "exe": "other.exe"}},
@@ -20,29 +20,25 @@ func TestAntiCheatPastZapret(t *testing.T) {
 	if len(Arr(state["custom"])) != 3 || len(Obj(Path(state, "learned", zAntiCheat))) != 2 {
 		t.Fatalf("старые настройки потеряны: %v", state)
 	}
-	for _, on := range []bool{true, false} {
-		cfg := Merge(state, M{"gamesDirect": on})
+	{
+		cfg := state
 		apps := zActiveApps(cfg, zBundleLists{})
 		var keys []string
 		for _, a := range apps {
 			keys = append(keys, a.key)
 		}
-		want := "game,other"
-		if on {
-			want = "other"
-		}
-		if got := strings.Join(keys, ","); got != want {
-			t.Errorf("on=%v: Zapret обрабатывает %s, а должен %s", on, got, want)
+		if got := strings.Join(keys, ","); got != "other" {
+			t.Errorf("Zapret обрабатывает %s, а должен только other", got)
 		}
 		dir := t.TempDir()
 		zWriteLists(dir, cfg, apps, zBundleLists{})
 		all, not := zReadLines(filepath.Join(dir, "ipset-all.txt")), zReadLines(filepath.Join(dir, "ipset-exclude-user.txt"))
 		for ip, want := range map[string][2]bool{ // в обходе, в исключениях
-			"8.8.4.1": {!on, false}, "8.8.4.2": {false, true}, "8.8.4.3": {false, true}, "8.8.4.4": {true, false}, "8.8.4.5": {false, true},
-			"198.51.100.9": {true, false}, "104.160.128.0/19": {false, on},
+			"8.8.4.1": {false, false}, "8.8.4.2": {false, true}, "8.8.4.3": {false, true}, "8.8.4.4": {true, false}, "8.8.4.5": {false, true},
+			"198.51.100.9": {true, false}, "104.160.128.0/19": {false, true},
 		} {
 			if got := [2]bool{slices.Contains(all, ip), slices.Contains(not, ip)}; got != want {
-				t.Errorf("on=%v %s: %v, а должно быть %v", on, ip, got, want)
+				t.Errorf("%s: %v, а должно быть %v", ip, got, want)
 			}
 		}
 	}
@@ -71,7 +67,7 @@ func TestWinwsAcceptsExclusions(t *testing.T) {
 	dir, _ := filepath.Abs(filepath.Join("..", "..", "zapret"))
 	lists := t.TempDir()
 	bl := zLoadBundleLists(dir)
-	cfg := Merge(normalizeZapret(M{"presets": M{"discord": true, "youtube": true, "roblox": true}, "learned": M{zAntiCheat: M{"8.8.4.5": 1, "2001:db8::5": 1}}}), M{"gamesDirect": true})
+	cfg := normalizeZapret(M{"presets": M{"discord": true, "youtube": true, "roblox": true}, "learned": M{zAntiCheat: M{"8.8.4.5": 1, "2001:db8::5": 1}}})
 	zWriteLists(lists, cfg, zActiveApps(cfg, bl), bl)
 	for _, s := range objs(zStrategies(dir)) {
 		p, err := zBuildPlan(dir, lists, cfg, Str(s["id"]))

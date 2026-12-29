@@ -529,8 +529,9 @@ type zApp struct {
 func zActiveApps(cfg M, bl zBundleLists) []zApp {
 	var out []zApp
 	pre := Obj(cfg["presets"])
+	vpnSets, vpnExes := StrList(cfg["vpnSets"]), StrList(cfg["vpnExes"])
 	for _, p := range zapretPresets {
-		if !Truthy(pre[p.id]) {
+		if !Truthy(pre[p.id]) || slices.Contains(vpnSets, p.id) {
 			continue
 		}
 		d := append([]string{}, p.domains...)
@@ -550,7 +551,7 @@ func zActiveApps(cfg M, bl zBundleLists) []zApp {
 		out = append(out, zApp{key: p.id, name: p.name, exes: p.exes, domains: uniqStr(d), ips: p.ips, google: p.google, preset: true, probes: p.probes})
 	}
 	for _, c := range objs(cfg["custom"]) {
-		if c["enabled"] == false || zPastZapret(cfg, Str(c["exe"])) {
+		if c["enabled"] == false || zPastZapret(Str(c["exe"])) || slices.Contains(vpnExes, strings.ToLower(Str(c["exe"]))) {
 			continue
 		}
 		out = append(out, zApp{key: Str(c["id"]), name: Str(c["name"]), exes: []string{Str(c["exe"])}, domains: StrList(c["domains"])})
@@ -558,11 +559,9 @@ func zActiveApps(cfg M, bl zBundleLists) []zApp {
 	return out
 }
 
-// zPastZapret — программа отмечена в Zapret, но он её не трогает: античит — никогда, игра с античитом — пока включена
-// настройка «Игры с античитом напрямую» (gamesDirect, её добавляет Zapret.cfg).
-func zPastZapret(cfg M, exe string) bool {
-	return IsAntiCheat(exe) || Truthy(cfg["gamesDirect"]) && IsAntiCheatGame(exe)
-}
+// zPastZapret — программа отмечена в Zapret, но он её пакеты не меняет никогда: античит и игра с ним. По какому пути они идут,
+// решают обычные правила маршрутизации.
+func zPastZapret(exe string) bool { return IsAntiCheat(exe) || IsAntiCheatGame(exe) }
 
 // zExcluded — адреса, которых Zapret не касается, даже если ими пользуется и выбранная программа: всё, что запомнено у
 // античитов, и собственные сети игр. Адрес, который человек вписал в список сам, остаётся в обходе.
@@ -579,9 +578,7 @@ func zExcluded(cfg M) []string {
 			learned(Str(c["id"]))
 		}
 	}
-	if Truthy(cfg["gamesDirect"]) {
-		out = append(out, AntiCheatNets()...)
-	}
+	out = append(out, AntiCheatNets()...)
 	own := StrList(cfg["ips"])
 	out = slices.DeleteFunc(uniqStr(out), func(ip string) bool { return slices.Contains(own, ip) })
 	sort.Strings(out)
@@ -769,12 +766,56 @@ func (z *Zapret) cfg() M {
 	z.b.mu.Lock()
 	defer z.b.mu.Unlock()
 	cfg := CopyM(z.b.state["zapret"])
-	cfg["gamesDirect"] = z.b.gamesDirect()
+	sets, exes := z.b.onVPN()
+	cfg["vpnSets"], cfg["vpnExes"] = ToL(sets), ToL(exes)
 	return cfg
 }
 
-// под mu: «Игры с античитом напрямую» — мимо VPN и мимо Zapret
-func (b *Backend) gamesDirect() bool { return Path(b.settings(), "antiCheatDirect") != false }
+// под mu: onVPN — какие наборы и программы человек сам отправил через VPN. Обход блокировок им не нужен, и пакеты их серверов Zapret не
+// трогает. YouTube и Telegram сюда не входят: первым Zapret занимается по отдельному выбору, второму нужен WebSocket.
+func (b *Backend) onVPN() (sets, exes []string) {
+	set := b.settings()
+	off := StrList(set["routesOff"])
+	past := func(to string) bool { return to == "" || to == "direct" || to == "block" || to == "zapret" }
+	chosen := M{}
+	for id, to := range Obj(set["serviceSets"]) {
+		if !past(Str(to)) && !slices.Contains(off, "set:"+id) && id != "youtube" && id != "telegram" {
+			sets = append(sets, id)
+			chosen[id] = "proxy"
+		}
+	}
+	for _, s := range ActiveRuleSets(chosen) {
+		for _, e := range StrList(s["apps"]) {
+			exes = append(exes, strings.ToLower(e))
+		}
+	}
+	for _, a := range objs(b.state["apps"]) {
+		e := strings.ToLower(Str(a["exe"]))
+		switch m := Str(a["mode"]); {
+		case slices.Contains(off, "app:"+e):
+		case m == "vpn" || m == "proxy":
+			exes = append(exes, e)
+		case m == "direct": // свой режим программы важнее набора
+			exes = slices.DeleteFunc(exes, func(x string) bool { return x == e })
+		}
+	}
+	sort.Strings(sets)
+	sort.Strings(exes)
+	return slices.Compact(sets), slices.Compact(exes)
+}
+
+// served — чем Zapret сейчас занимается: одной строкой, чтобы заметить перемену.
+func (z *Zapret) served() string {
+	cfg := z.cfg()
+	if !Truthy(cfg["enabled"]) {
+		return ""
+	}
+	var keys []string
+	for _, a := range zActiveApps(cfg, zBundleLists{}) {
+		keys = append(keys, a.key)
+	}
+	return strings.Join(keys, "|")
+}
 
 // inGame — сейчас идёт игра. Если слежение за играми выключено в настройках, проверяем сами.
 func (b *Backend) inGame() bool {
@@ -901,11 +942,6 @@ func (z *Zapret) DirectSet() (exes, domains, ips []string) {
 			domains = append(domains, strings.TrimPrefix(d, "^"))
 		}
 		ips = append(ips, a.ips...)
-	}
-	for _, c := range objs(cfg["custom"]) { // античит Zapret не трогает, но мимо VPN он идёт по-прежнему
-		if exe := Str(c["exe"]); c["enabled"] != false && IsAntiCheat(exe) {
-			exes = append(exes, exe)
-		}
 	}
 	for _, d := range StrList(cfg["domains"]) {
 		domains = append(domains, strings.TrimPrefix(d, "^"))
@@ -1186,7 +1222,7 @@ func (z *Zapret) tick() {
 		running[strings.ToLower(n)] = true
 	}
 	// отмечены только игры, которые идут мимо Zapret: «по требованию» его запускать незачем
-	past := len(apps)+len(StrList(cfg["domains"]))+len(StrList(cfg["ips"])) == 0 && slices.ContainsFunc(objs(cfg["custom"]), func(c M) bool { return c["enabled"] != false && zPastZapret(cfg, Str(c["exe"])) })
+	past := len(apps)+len(StrList(cfg["domains"]))+len(StrList(cfg["ips"])) == 0 && slices.ContainsFunc(objs(cfg["custom"]), func(c M) bool { return c["enabled"] != false && zPastZapret(Str(c["exe"])) })
 	active, allHaveExe := false, len(apps) > 0 || past
 	live := map[string]bool{}
 	for _, a := range apps {

@@ -1,10 +1,13 @@
 package app
 
 import (
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"regexp"
@@ -337,7 +340,7 @@ var autoUAs = []struct{ ua, name string }{{"v2rayN/7.0", "ссылки v2rayN"},
 
 // fetchSubscriptionAuto — «Авто»: подписка запрашивается во всех форматах сразу. За основу берётся тот, где больше
 // серверов, недостающие добавляются из остальных: AmneziaWG есть только в Clash, балансировщики — только в JSON Xray.
-func fetchSubscriptionAuto(rawURL string, headers map[string]string) (*subFetch, string, error) {
+func fetchSubscriptionAuto(get subGet, rawURL string, headers map[string]string) (*subFetch, string, error) {
 	type res struct {
 		f   *subFetch
 		err error
@@ -348,7 +351,7 @@ func fetchSubscriptionAuto(rawURL string, headers map[string]string) (*subFetch,
 		wg.Add(1)
 		go func(i int, ua string) {
 			defer wg.Done()
-			f, err := fetchSubscription(rawURL, ua, headers)
+			f, err := fetchSubscription(get, rawURL, ua, headers)
 			out[i] = res{f, err}
 		}(i, u.ua)
 	}
@@ -450,18 +453,74 @@ func keepLostKinds(old, fresh []M, now time.Time) []M {
 	return keep
 }
 
-func fetchSubscription(rawURL, ua string, headers map[string]string) (*subFetch, error) {
+// subGet — чем скачивать подписку: обычным запросом (по правилам маршрутизации) или через VPN.
+type subGet func(rawURL string, headers map[string]string, timeout time.Duration) (*http.Response, error)
+
+// maxSub — больше этого подписка быть не может: дальше это не список серверов.
+const maxSub = 32 << 20
+
+// subTrouble — до сайта подписки не добрались: есть смысл попробовать другим путём. Ответ сайта («нет такой страницы») сюда не относится.
+type subTrouble struct{ why string }
+
+func (e *subTrouble) Error() string {
+	return "Подписка не загрузилась: " + e.why + ". Прежний список серверов на месте."
+}
+
+// subReason — понятная причина. Ссылку подписки сюда не берём: в ней ключ, а текст попадает в журнал.
+func subReason(err error) string {
+	var u *url.Error
+	if errors.As(err, &u) {
+		err = u.Err
+	}
+	var dns *net.DNSError
+	var cert *tls.CertificateVerificationError
+	var n net.Error
+	text := err.Error()
+	switch {
+	case errors.As(err, &dns):
+		return "адрес сайта подписки не найден (DNS)"
+	case errors.As(err, &cert):
+		return "у сайта подписки неверный сертификат"
+	case strings.Contains(text, "TLS handshake timeout"), errors.As(err, &n) && n.Timeout():
+		return "сайт подписки не ответил вовремя"
+	case errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, io.EOF), strings.Contains(text, "EOF"), strings.Contains(text, "reset"), strings.Contains(text, "forcibly closed"):
+		return "соединение с сайтом подписки оборвалось"
+	case strings.Contains(text, "refused"):
+		return "сайт подписки не принимает соединения"
+	}
+	return "сайт подписки недоступен"
+}
+
+func subStatus(code int) error {
+	why := map[int]string{401: "сайт требует войти", 402: "подписка не оплачена", 403: "доступ запрещён: ссылка отозвана или устройство не разрешено", 404: "по этой ссылке подписки больше нет",
+		410: "подписка удалена", 429: "слишком много запросов, попробуйте позже"}[code]
+	if why == "" {
+		why = "ошибка на сайте подписки"
+		if code < 500 {
+			why = "сайт отказал"
+		}
+	}
+	return fmt.Errorf("Подписка не обновилась: %s (HTTP %d). Прежний список серверов на месте.", why, code)
+}
+
+func fetchSubscription(fetch subGet, rawURL, ua string, headers map[string]string) (*subFetch, error) {
 	get := func(agent string) (int, string, map[string]string, error) {
 		h := map[string]string{"User-Agent": agent}
 		for k, v := range headers {
 			h[k] = v
 		}
-		res, err := httpGet(rawURL, h, 20*time.Second)
+		res, err := fetch(rawURL, h, 20*time.Second)
 		if err != nil {
 			return 0, "", nil, err
 		}
 		defer res.Body.Close()
-		body, _ := io.ReadAll(io.LimitReader(res.Body, 32<<20))
+		body, err := io.ReadAll(io.LimitReader(res.Body, maxSub+1))
+		if err != nil { // оборвалось посередине: половина списка затёрла бы рабочий
+			return 0, "", nil, err
+		}
+		if len(body) > maxSub {
+			return 0, "", nil, errors.New("too big")
+		}
 		hd := map[string]string{}
 		for _, k := range []string{"profile-title", "subscription-userinfo", "profile-update-interval", "announce", "routing"} {
 			hd[k] = res.Header.Get(k)
@@ -470,10 +529,10 @@ func fetchSubscription(rawURL, ua string, headers map[string]string) (*subFetch,
 	}
 	code, text, hd, err := get(ua)
 	if err != nil {
-		return nil, fmt.Errorf("Подписка не загрузилась: %v", err)
+		return nil, &subTrouble{subReason(err)}
 	}
 	if code < 200 || code > 299 {
-		return nil, fmt.Errorf("Подписка вернула HTTP %d", code)
+		return nil, subStatus(code)
 	}
 	parsed, perr := ParseSubscriptionText(text)
 	if parsed == nil {
@@ -533,7 +592,7 @@ func (b *Backend) AddSubscription(rawURL, name string) (string, error) {
 			if _, err := b.RefreshSubscription(Str(x["id"])); err != nil {
 				return "", err
 			}
-			b.Log(fmt.Sprintf("Подписка «%s» уже добавлена, обновил её.", OrS(Str(x["name"]), Str(x["url"]))))
+			b.Log(fmt.Sprintf("Подписка «%s» уже добавлена, обновил её.", OrS(Str(x["name"]), hostOf(Str(x["url"])))))
 			return Str(x["id"]), nil
 		}
 	}
@@ -564,6 +623,48 @@ func (b *Backend) subByID(id string) M {
 	return nil
 }
 
+// subWays — какими путями скачивать подписку. Сначала как все: по правилам маршрутизации. Если до сайта не добраться (его закрыл
+// провайдер, прямой путь сломан), а VPN работает, — через VPN.
+func (b *Backend) subWays() []subGet {
+	ways := []subGet{httpGet}
+	b.mu.Lock()
+	port := Int(b.apiInfo["probePort"])
+	on := Str(b.status["state"]) == "on" && port > 0
+	b.mu.Unlock()
+	if on {
+		through := &url.URL{Scheme: "http", Host: fmt.Sprintf("127.0.0.1:%d", port)}
+		ways = append(ways, func(rawURL string, headers map[string]string, timeout time.Duration) (*http.Response, error) {
+			return httpGetVia(through, rawURL, headers, timeout)
+		})
+	}
+	return ways
+}
+
+func (b *Backend) loadSubscription(subURL, ua string) (res *subFetch, format string, err error) {
+	for i, get := range b.subWays() {
+		var e error
+		if ua == "auto" {
+			res, format, e = fetchSubscriptionAuto(get, subURL, b.hwidHeaders())
+		} else {
+			res, e = fetchSubscription(get, subURL, ua, b.hwidHeaders())
+		}
+		if e == nil {
+			if i > 0 {
+				b.Log("Подписка загружена через VPN: обычным путём её сайт не ответил.")
+			}
+			return res, format, nil
+		}
+		if err == nil {
+			err = e // показываем первую причину: она про обычный путь
+		}
+		var t *subTrouble
+		if !errors.As(e, &t) {
+			return nil, "", e // сайт ответил, и другой путь ответа не изменит
+		}
+	}
+	return nil, "", err
+}
+
 func (b *Backend) RefreshSubscription(id string) (M, error) {
 	b.mu.Lock()
 	sub := b.subByID(id)
@@ -573,14 +674,7 @@ func (b *Backend) RefreshSubscription(id string) (M, error) {
 	}
 	subURL, ua := Str(sub["url"]), OrS(Str(b.settings()["userAgent"]), "auto")
 	b.mu.Unlock()
-	var res *subFetch
-	var err error
-	format := ""
-	if ua == "auto" {
-		res, format, err = fetchSubscriptionAuto(subURL, b.hwidHeaders())
-	} else {
-		res, err = fetchSubscription(subURL, ua, b.hwidHeaders())
-	}
+	res, format, err := b.loadSubscription(subURL, ua)
 	if err != nil { // рабочий список не трогаем, причину показываем у самой подписки
 		b.mu.Lock()
 		if sub = b.subByID(id); sub != nil {
@@ -979,7 +1073,8 @@ func (b *Backend) stopTimers() {
 
 func (b *Backend) startTimers() {
 	b.every(time.Minute, func() { b.subTick(); b.geoTick() })
-	b.every(5*time.Second, b.syncSeal) // новая сетевая карта, запущенный Tailscale (live.go)
+	b.every(5*time.Second, b.syncSeal)  // новая сетевая карта, запущенный Tailscale (live.go)
+	b.every(5*time.Second, b.proxyTick) // порт нашего прокси перестал отвечать (proxy.go)
 	b.every(2*time.Minute, b.runHealth)
 	time.AfterFunc(1500*time.Millisecond, func() { b.safe(b.runHealth) })
 	c := b.subCfg()

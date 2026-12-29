@@ -86,6 +86,7 @@ function zapPart(id, p) {
     case 'partial': return ['warn', `${how} · открывается ${p.open} из ${p.of}, без него ${p.before}`];
     case 'set': return ['ok', id === 'voice' ? how : `${how} · проверить нечем: у программы нет сайта`];
     case 'offline': return ['warn', 'нет интернета, подбор отложен'];
+    case 'ready': return ['ok', 'без изменений: соединения проходят и так'];
     case 'nothing': return ['bad', 'ни один приём не помог. Возможно, сервис закрыт по адресам: тогда нужен VPN'];
     default: return ['', ''];
   }
@@ -272,9 +273,7 @@ function zapPicker(z) {
     onClear: () => call('setZapret', { custom: [] }),
     exportData: () => S.zapret.custom.map(({ name, exe, path, domains }) => ({ name, exe, path, domains })),
     emptyHint: 'Список пуст. Нажмите «Обновить», чтобы найти установленные игры и программы, или добавьте файл.',
-    folderExtra: (f) => f.exes.some((e) => antiCheatOf(e, true)) && (S.zapret.antiCheat.on
-      ? 'Игра с античитом: идёт мимо Zapret. Меняется в настройках: «Игры с античитом напрямую»'
-      : 'Сам античит идёт мимо Zapret, остальные процессы обрабатываются'),
+    folderExtra: (f) => f.exes.some((e) => antiCheatOf(e, true)) && 'Игра с античитом: Zapret её пакеты не меняет',
     control: (r, sel, ctx) => h('div', { class: 'flex pctl' },
       sel && antiCheatOf(r.exe, true) && h('span', { class: 'tag', title: 'Zapret не меняет соединения этой программы: иначе античит может выкинуть из матча' }, antiCheatOf(r.exe, true) === 'service' ? 'Античит: мимо Zapret' : 'Мимо Zapret'),
       sel && z.learned?.[sel.id] > 0 && h('span', { class: 'tag hi', title: 'Адреса, которые Zapret запомнил у этой программы' }, `IP: ${z.learned[sel.id]}`),

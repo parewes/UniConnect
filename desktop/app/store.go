@@ -66,3 +66,40 @@ func CopyM(v any) M {
 	}
 	return M{}
 }
+
+// writeWhole — заменить файл целиком. Содержимое сначала попадает на диск, а прежний файл остаётся рядом с именем .bak: если питание
+// пропадёт посередине, цел хотя бы один из них.
+func writeWhole(file string, data []byte) error {
+	tmp := file + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	if e := f.Sync(); err == nil {
+		err = e
+	}
+	if e := f.Close(); err == nil {
+		err = e
+	}
+	if err != nil {
+		return err
+	}
+	if old, e := os.ReadFile(file); e == nil && json.Valid(old) {
+		_ = os.Rename(file, file+".bak")
+	}
+	return os.Rename(tmp, file)
+}
+
+// loadWhole — файл или, если он повреждён или пропал, его прежний вид.
+func loadWhole(file string) M {
+	for _, f := range []string{file, file + ".bak"} {
+		if b, err := os.ReadFile(f); err == nil {
+			var m M
+			if json.Unmarshal(b, &m) == nil && m != nil {
+				return m
+			}
+		}
+	}
+	return M{}
+}

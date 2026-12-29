@@ -1,0 +1,3 @@
+vless://00000000-0000-4000-8000-000000000001@server.example.com:443?type=tcp&security=reality&pbk=PUBLIC-KEY-OF-THE-SERVER&sid=ab&sni=www.example.com&fp=chrome&flow=xtls-rprx-vision#Example VLESS
+trojan://password@server.example.org:443?sni=server.example.org#Example Trojan
+hysteria2://password@server.example.net:443?sni=server.example.net#Example Hysteria 2

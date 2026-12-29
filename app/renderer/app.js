@@ -1461,8 +1461,7 @@ function pageApps() {
 
   return [h('h1', {}, 'Приложения'),
     h('div', { class: 'banner warn' }, h('div', { class: 'title' }, 'Как это работает'),
-      h('div', { class: 'sub' }, 'Для каждой программы или игры можно выбрать, как она ходит в сеть. VPN (TUN): весь трафик, включая UDP, идёт через VPN. Прокси: только через системный прокси, всё остальное идёт напрямую. Напрямую: мимо VPN полностью. По правилам: решает профиль маршрутизации. Игры автоматически не трогаются, режим выбираете вы. Для «VPN» и «Прокси» можно выбрать отдельный сервер или протокол: например, игру пустить через WireGuard, а браузер через VLESS. Обход блокировок Discord и YouTube без VPN настраивается на вкладке Zapret.'),
-      S.settings.antiCheatDirect !== false && h('div', { class: 'sub', style: 'margin-top:6px' }, 'Исключение: игры с античитом (Valorant, Fortnite, FACEIT и другие) идут напрямую, пока для них не выбран другой режим. Это меняется в настройках: «Игры с античитом напрямую».')),
+      h('div', { class: 'sub' }, 'Для каждой программы или игры можно выбрать, как она ходит в сеть. VPN (TUN): весь трафик, включая UDP, идёт через VPN. Прокси: только через системный прокси, всё остальное идёт напрямую. Напрямую: мимо VPN полностью. По правилам: решает профиль маршрутизации. Игры автоматически не трогаются, режим выбираете вы. Для «VPN» и «Прокси» можно выбрать отдельный сервер или протокол: например, игру пустить через WireGuard, а браузер через VLESS. Обход блокировок Discord и YouTube без VPN настраивается на вкладке Zapret.'),),
     appPicker({
       id: 'apps', title: 'Программы и игры',
       subtitle: 'Установленные программы и игры, запущенные процессы. Режим выбирается в строке; «Настроенные» показывает только те, для которых он задан.',
@@ -1477,43 +1476,11 @@ function pageApps() {
       extra: (r) => { const kids = [serverPick(r), fixPath(r)].filter(Boolean); return kids.length ? h('div', { class: 'flex appextra' }, kids) : null; },
       folderExtra: (f, sel) => folderServerPick(f, sel),
     }),
-    !simpleUI() && processCard(setMode)];
-}
-
-/* ---- запущенные процессы: кто кого запустил, чей файл и куда идут соединения ---- */
-let procs = null, procQ = '', procNet = false, procBusy = false;
-const PROC_KIND = {
-  system: ['Windows', 'Процесс самой Windows. Правило по его имени задело бы всю систему, поэтому режим для него не выбирается'],
-  shared: ['общая оболочка', 'Под этим именем работают разные программы: правило подействует на все сразу. Лучше выбрать саму программу или её папку'],
-  anticheat: ['античит', 'Процесс античита: UniConnect его не трогает'],
-  own: ['UniConnect', 'Сам UniConnect'],
-};
-const loadProcs = safe(async () => {
-  procBusy = true; draw();
-  try { procs = await call('processes'); } finally { procBusy = false; draw(); }
-  const paths = [...new Set(procs.map((p) => p.path).filter(Boolean))].filter((p) => !(p in procIcons)).slice(0, 200);
-  if (paths.length) { Object.assign(procIcons, await call('appIcons', paths).catch(() => ({}))); if (page === 'apps') draw(); }
-});
-const procIcons = {};
-function processCard(setMode) {
-  const saved = new Map(S.apps.map((a) => [exeKey(a.exe), a]));
-  const q = procQ.toLowerCase();
-  const rows = (procs ?? []).filter((p) => (!procNet || p.conns) && (!q || [p.exe, p.about, p.company, p.path].some((x) => x?.toLowerCase().includes(q))));
-  const ways = (c) => Object.entries(c).map(([way, n]) => `${way === 'direct' ? 'напрямую' : 'через ' + way}: ${n}`).join(', ');
-  return h('div', { class: 'card stack' },
-    h('div', { class: 'flex', style: 'justify-content:space-between' }, h('div', { class: 'grow' }, h('h2', { style: 'margin:0' }, 'Процессы'), h('div', { class: 'sub' }, 'Всё, что сейчас запущено: кто кого запустил, чей это файл и куда идут его соединения.')),
-      h('button', { class: 'btn', disabled: procBusy, onclick: loadProcs }, procBusy ? 'Читаю…' : procs ? 'Обновить' : 'Показать')),
-    procs && h('div', { class: 'flex' },
-      h('input', { type: 'text', placeholder: 'Поиск: имя, издатель, папка…', value: procQ, style: 'max-width:280px', oninput: (e) => { procQ = e.target.value; clearTimeout(processCard.t); processCard.t = setTimeout(draw, 250); } }),
-      Chip('Только с соединениями', procNet, () => { procNet = !procNet; draw(); }), h('span', { class: 'meta' }, `${rows.length} из ${procs.length}`)),
-    procs && h('div', { class: 'procs' }, rows.slice(0, 400).map((p) => {
-      const kind = PROC_KIND[p.kind], img = procIcons[p.path];
-      return h('div', { class: 'row proc', style: `padding-left:${q || procNet ? 0 : Math.min(p.depth, 6) * 18}px`, title: p.path || '' },
-        img ? h('img', { src: img, width: 20, height: 20, alt: '' }) : h('i', { class: 'proc-ico' }),
-        h('div', { class: 'grow' }, h('div', { class: 'ellipsis' }, p.exe, ' ', h('span', { class: 'meta' }, `PID ${p.pid}`), ' ', kind && h('span', { class: 'tag', title: kind[1] }, kind[0])),
-          h('div', { class: 'meta ellipsis' }, [p.about !== p.exe && p.about, p.company, p.parent && `запустил ${p.parent}`, p.conns && ways(p.conns)].filter(Boolean).join(' · '))),
-        ['system', 'anticheat', 'own'].includes(p.kind) ? null : Seg(APP_MODES, saved.get(exeKey(p.exe))?.mode ?? 'default', (m) => setMode(p.exe, m), 'proc:' + p.pid));
-    }), rows.length > 400 && h('div', { class: 'meta' }, `Показаны первые 400 из ${rows.length}: уточните поиск`)));
+    !simpleUI() && procView({ // procs.js
+      mode: (exes) => { const m = new Set(exes.map((e) => saved.get(exeKey(e))?.mode ?? 'default')); return m.size === 1 ? [...m][0] : 'mixed'; },
+      setMode: (name, exes, mode) => setFolderMode({ name, exes }, mode),
+      seg: (value, on, key) => Seg(APP_MODES, value, on, key),
+    })];
 }
 
 /* ================= Маршрутизация ================= */
@@ -1826,6 +1793,34 @@ function providerRulesView() {
   ];
 }
 
+// Два режима: через VPN идёт только отмеченное или весь интернет, кроме явных исключений. Исключения — списком, чтобы ни одно не было
+// сюрпризом.
+function directList() {
+  const s = S.settings, off = new Set(s.routesOff ?? []);
+  const sets = (S.serviceSetCatalog ?? []).flatMap((g) => g.items);
+  const out = [];
+  for (const [id, to] of Object.entries(s.serviceSets ?? {})) if (to === 'direct' && !off.has('set:' + id)) out.push(['набор', sets.find((x) => x.id === id)?.name ?? id]);
+  for (const a of S.apps ?? []) if (a.mode === 'direct' && !off.has('app:' + exeKey(a.exe))) out.push(['программа', a.exe]);
+  if (S.zapret?.enabled && S.zapret.bypassVpn) for (const p of S.zapret.presetInfo ?? []) if (S.zapret.presets?.[p.id]) out.push(['Zapret', p.name]);
+  const r = S.profile?.rules?.direct;
+  if (s.mode !== 'global' && (r?.domains?.length || r?.ips?.length)) out.push(['профиль', S.profile.name]);
+  if (s.launcherDirect !== false) out.push(['настройка', 'лаунчеры игр']);
+  if (s.antiCheatDirect) out.push(['настройка', 'игры с античитом']);
+  if (s.remoteDirect !== false) out.push(['настройка', 'удалённый доступ']);
+  return out;
+}
+function modesCard() {
+  const on = S.status.state === 'on', main = on && !S.status.mainOff, list = directList();
+  return h('div', { class: 'card stack' }, h('h2', {}, 'Что идёт через VPN'),
+    Seg([['routes', 'Только отмеченное'], ['main', 'Весь интернет']], on ? (main ? 'main' : 'routes') : null, safe(async (v) => { await call('setMain', v === 'main'); }), 'net-mode'),
+    h('div', { class: 'sub' }, !on ? 'VPN сейчас выключен: всё идёт напрямую.'
+      : main ? 'Через VPN идёт всё, кроме исключений ниже. Это то же, что большая кнопка на главной.'
+        : 'Через VPN идут только наборы и программы, для которых вы его выбрали. Остальное — напрямую, системный прокси Windows не включается, пока работает адаптер.'),
+    h('div', { class: 'title' }, `Прямые исключения: ${list.length || 'нет'}`),
+    list.length ? h('div', { class: 'flex', style: 'flex-wrap:wrap' }, list.slice(0, 40).map(([kind, name]) => h('span', { class: 'tag', title: kind }, `${kind}: ${name}`)), list.length > 40 && h('span', { class: 'meta' }, `и ещё ${list.length - 40}`)) : null,
+    h('div', { class: 'sub' }, 'Домашняя сеть всегда идёт напрямую. Наборы меняются ниже, программы — на странице «Приложения», настройки — в «Настройки → Соединение».'));
+}
+
 function pageRouting() {
   const p = S.profile;
   const importBox = h('textarea', { placeholder: 'incy://routing/add/… или incy://routing/onadd/…', rows: 2 });
@@ -1874,7 +1869,8 @@ function pageRouting() {
     [['expert', 'gear', 'Профили и списки'], ['sets', 'apps', 'Наборы'], ['providers', 'layers', 'Правила провайдеров']].map(([v, ic, l]) => h('button', { class: routeView === v ? 'on' : '', onclick: () => { routeView = v; draw(); } }, icon(ic, 16), ' ' + l)));
   if (routeView === 'sets') return [h('h1', {}, 'Маршрутизация'), views, ...serviceSetsView()];
   if (routeView === 'providers') return [h('h1', {}, 'Маршрутизация'), views, ...providerRulesView()];
-  return [h('h1', {}, 'Маршрутизация'), views,
+  return [h('h1', {}, 'Маршрутизация'),
+    modesCard(), views,
     profilesCard(),
     h('div', { class: 'card stack' }, h('h2', {}, `Профиль: ${p.name}`), importBox,
       h('div', { class: 'flex' }, h('button', { class: 'btn primary', onclick: safe(async () => { const r = await call('importRouting', importBox.value); bindingsDraft = null; toast(`Импортирован профиль «${r.name}»`); }) }, 'Импортировать'))),
@@ -2192,7 +2188,7 @@ function pageSettingsConn() {
       Row('Маршруты без основного', 'Кнопка на главной выключает только основное подключение: сервисы и программы со своим VPN (наборы и «Приложения») продолжают работать, остальное идёт напрямую. Второе нажатие выключает всё',
         Switch(s.routesKeep !== false, (v) => patchSettings({ routesKeep: v }))),
       S.killSwitch?.supported !== false && Row('Закрывать прямой выход заранее', s.sealed !== false
-        ? 'Пока VPN включён, выйти в интернет прямо через сетевую карту программы не могут. Если ядро внезапно упадёт, ничего не уйдёт напрямую, пока оно поднимается. Домашняя и исключённые сети работают как обычно. Выключайте, только если сетевая карта нужна другой программе, например второму VPN'
+        ? 'Пока VPN включён, выйти в интернет прямо через сетевую карту программы не могут. Если ядро внезапно упадёт, ничего не уйдёт напрямую, пока оно поднимается. Домашняя и исключённые сети работают как обычно. Пока включён Zapret, эта защита не действует. Выключайте, только если сетевая карта нужна другой программе, например второму VPN'
         : 'Если ядро внезапно упадёт, отдельные соединения успеют за доли секунды уйти мимо VPN', Switch(s.sealed !== false, (v) => patchSettings({ sealed: v }))),
       S.killSwitch?.supported !== false && Row('Аварийное отключение', s.killSwitch
         ? 'Если VPN отключится сам (упало ядро, не удалось переподключиться), интернет блокируется через брандмауэр Windows, пока VPN не подключится снова. Кнопка «Отключить» и выход из программы блокировку снимают'
@@ -2211,8 +2207,8 @@ function pageSettingsConn() {
       Row('Порт SOCKS', 'Если занят другой программой, UniConnect сам выберет соседний', h('input', { type: 'text', style: 'width:100px', value: String(s.socksPort), onchange: (e) => patchSettings({ socksPort: Number(e.target.value) || 10808 }) })),
       Row('Порт HTTP', null, h('input', { type: 'text', style: 'width:100px', value: String(s.httpPort), onchange: (e) => patchSettings({ httpPort: Number(e.target.value) || 10809 }) })),
       Row('Только локальный прокси', 'Без TUN и без системного прокси Windows: работают только порты SOCKS и HTTP на этом компьютере. Программы (Telegram, браузер с расширением) настраиваются на них сами', Switch(!s.tun && !s.systemProxy, (v) => patchSettings(v ? { tun: false, systemProxy: false } : { tun: true, systemProxy: true }))),
-      Row('Лаунчеры игр напрямую', 'Epic Games, Steam, Battle.net, EA, Ubisoft, GOG, Riot и их сайты загрузки идут мимо VPN: игры качаются на полной скорости провайдера и с ближайшего к вам сервера. Отдельный лаунчер можно пустить через VPN на вкладке «Приложения»', Switch(s.launcherDirect !== false, (v) => patchSettings({ launcherDirect: v }))),
-      Row('Игры с античитом напрямую', 'Valorant и другие игры Riot, Fortnite, Apex, Rust, Rainbow Six, Tarkov, PUBG, DayZ, FACEIT и CS2 идут мимо VPN и мимо Zapret: античит может выкинуть из матча, если его соединения меняют или задерживают. Если провайдер блокирует саму игру, выключите. Отдельную игру можно пустить через VPN на вкладке «Приложения»', Switch(s.antiCheatDirect !== false, (v) => patchSettings({ antiCheatDirect: v }))),
+      Row('Лаунчеры игр напрямую', 'Epic Games, Steam, Battle.net, EA, Ubisoft, GOG, Riot и их сайты загрузки идут мимо VPN даже в режиме «Весь интернет через VPN»: игры качаются на скорости провайдера', Switch(s.launcherDirect !== false, (v) => patchSettings({ launcherDirect: v }))),
+      Row('Игры с античитом напрямую', 'Valorant и другие игры Riot, Fortnite, Apex, Rust, Rainbow Six, Tarkov, PUBG, DayZ, FACEIT и CS2 вместе с античитом идут мимо VPN. По умолчанию выключено: маршрут игры выбираете вы на странице «Приложения». Включите, если издатель не пускает в игру через VPN. Zapret пакеты этих игр не меняет никогда', Switch(!!s.antiCheatDirect, (v) => patchSettings({ antiCheatDirect: v }))),
       Row('Удалённый доступ напрямую', 'SSH (22), RDP (3389), VNC (5900), AnyDesk, TeamViewer, RustDesk, Parsec, Sunshine идут мимо VPN: без лагов и задержек. Отдельную программу можно пустить через VPN на вкладке «Приложения»', Switch(s.remoteDirect !== false, (v) => patchSettings({ remoteDirect: v }))),
       Row('Не трогать Tailscale, Radmin и рассылки', 'Трафик Tailscale, Radmin VPN, Hamachi и мультикаст всегда идёт мимо VPN, чтобы они не ломались', Switch(s.bypassMesh, (v) => patchSettings({ bypassMesh: v }))),
       Row('Фоновая проверка серверов', 'Раз в пару минут проверяет, какие серверы живы (TCP), чтобы это было видно на главной', Switch(s.autoHealth, (v) => patchSettings({ autoHealth: v })))),
@@ -2591,7 +2587,12 @@ function draw() {
   const inner = enter ? [] : scrollOf(main);
   const repaint = !enter;
   // «Главная» открывается без анимации появления: из-за неё она мерцала при переходах, а блоки, обновляющиеся на ходу, проигрывали её заново
-  main.replaceChildren(h('div', { class: 'page ' + page + (enter && page !== 'home' ? ' enter' : '') }, page !== 'home' && offline && h('div', { class: 'banner err' }, OFFLINE_TEXT), PAGES[page]()));
+  const body = [page !== 'home' && offline && h('div', { class: 'banner err' }, OFFLINE_TEXT), PAGES[page]()];
+  // список процессов остаётся в документе (procs.js), остальное на странице строится заново
+  if (enter || page !== 'apps' || !swapAround(PV.root?.parentNode, body, PV.root)) {
+    main.replaceChildren(h('div', { class: 'page ' + page + (enter && page !== 'home' ? ' enter' : '') }, ...body));
+  }
+  if (page === 'apps' && enter && PV.loaded) loadGroups(false);
   main.scrollTop = enter ? 0 : top;
   restoreScroll(main, inner);
   enter = false;

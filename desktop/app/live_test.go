@@ -395,6 +395,38 @@ func TestSeal(t *testing.T) {
 	}
 }
 
+// Вместе с Zapret карты заранее не закрываются: драйвер возвращает пакеты в сеть от своего имени, и закрытая карта их не выпустила бы.
+func TestSealZapret(t *testing.T) {
+	if !isWindows {
+		t.Skip("только Windows")
+	}
+	defer func(s func([]string, []netip.Prefix, []netip.Prefix, []uint64) (func(), error), a func() bool) {
+		openSeal, guardAdmin = s, a
+	}(openSeal, guardAdmin)
+	guardAdmin = func() bool { return true }
+	closed := 0
+	openSeal = func([]string, []netip.Prefix, []netip.Prefix, []uint64) (func(), error) {
+		closed++
+		return func() { closed-- }, nil
+	}
+	b := testBackend(t, nil)
+	b.live = &prepared{tun: true, adaptive: true}
+	b.setStatus("on", M{"tun": true})
+	if closed != 0 {
+		t.Error("Zapret работает, а карты закрыты")
+	}
+	b.live = &prepared{tun: true}
+	b.syncSeal()
+	if closed != 1 {
+		t.Error("Zapret выключен, а карты открыты")
+	}
+	b.live = &prepared{tun: true, adaptive: true}
+	b.syncSeal()
+	if closed != 0 {
+		t.Error("Zapret включили на ходу, а карты остались закрыты")
+	}
+}
+
 // «Аварийное отключение»: пока VPN поднимается, выход держат фильтры, а брандмауэр вступает, когда программа сдалась, и раньше, чем
 // они снимутся. Окно всё это время отвечает.
 func TestKillSwitch(t *testing.T) {

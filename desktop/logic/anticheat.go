@@ -62,6 +62,14 @@ func IsAntiCheatGame(exe string) bool {
 	return antiCheatHas(exe, func(g antiCheatGroup) []string { return g.games })
 }
 
+// SameAntiCheat — a — процесс античита, а game — игра, которую он охраняет.
+func SameAntiCheat(a, game string) bool {
+	has := func(list []string, e string) bool {
+		return slices.ContainsFunc(list, func(x string) bool { return strings.EqualFold(x, e) })
+	}
+	return slices.ContainsFunc(antiCheatGroups, func(g antiCheatGroup) bool { return has(g.services, a) && has(g.games, game) })
+}
+
 func antiCheatAll(list func(antiCheatGroup) []string) (out []string) {
 	for _, g := range antiCheatGroups {
 		out = append(out, list(g)...)

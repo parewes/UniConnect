@@ -295,7 +295,9 @@ func ownWhy(s string) string {
 		{"is not the one from WinDivert", "Файлы драйвера WinDivert изменены или повреждены: модуль загружает только файлы автора. Переустановите программу."},
 		{"the driver is not here", "Нет драйвера WinDivert. Обычно его удаляет антивирус: добавьте папку UniConnect в исключения и переустановите программу."},
 		{"the driver does not start", "Драйвер WinDivert не запустился. Частые причины: его блокирует антивирус или работает другой обход (GoodbyeDPI, другой Zapret)."},
-		{"packets are not caught any more", "Драйвер WinDivert перестал отвечать."},
+		{"it is switched off", "Zapret выключил себя сам: пока он работал, сайты напрямую не открывались, а без него открываются. Значит, драйвер WinDivert на этом компьютере теряет пакеты. Обычные причины: антивирус, другой обход или фильтр сетевой карты. Чтобы попробовать ещё раз, выключите Zapret и включите снова."},
+		{"there is no internet, the module waits", "Нет интернета: Zapret подождёт и включится сам."},
+		{"packets are not caught any more", "Драйвер WinDivert перестал отвечать, поэтому Zapret выключен, а соединения идут без изменений."},
 		{"the search is running already", "Подбор уже идёт."},
 		{"is not among the services", "Этот сервис сейчас не включён."},
 		{"the module does not work now", "Zapret сейчас не работает: включите его."},
@@ -467,6 +469,8 @@ func ownLine(p M) string {
 		return "нет интернета, подбор отложен"
 	case "set":
 		return "«" + name + "», проверить нечем"
+	case "ready":
+		return "ничего не меняю, пока соединения проходят"
 	}
 	return ""
 }

@@ -317,7 +317,34 @@ func httpGet(rawURL string, headers map[string]string, timeout time.Duration) (*
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	return (&http.Client{Timeout: timeout}).Do(req)
+	return (&http.Client{Timeout: timeout, Transport: plainHTTP}).Do(req)
+}
+
+// plainHTTP — прокси из переменных среды годится, только если он не на этом компьютере. Локальный адрес там — почти всегда наш
+// собственный порт: им делится программа, из которой запустили UniConnect, а ядро в эту минуту может и не работать.
+var plainHTTP = func() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.Proxy = func(r *http.Request) (*url.URL, error) {
+		u, err := http.ProxyFromEnvironment(r)
+		if u != nil && isLoopbackProxy(u.Host) {
+			return nil, nil
+		}
+		return u, err
+	}
+	return t
+}()
+
+// httpGetVia — то же через локальный прокси ядра.
+func httpGetVia(proxy *url.URL, rawURL string, headers map[string]string, timeout time.Duration) (*http.Response, error) {
+	req, err := http.NewRequest("GET", rawURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "vpn-client")
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	return (&http.Client{Timeout: timeout, Transport: &http.Transport{Proxy: http.ProxyURL(proxy), DisableKeepAlives: true}}).Do(req)
 }
 
 // isPublicIP — адрес в интернете (не локальный, не служебный, не мультикаст).

@@ -16,7 +16,7 @@ import (
 
 func TestOwnSection(t *testing.T) {
 	cfg := normalizeZapret(M{"enabled": true, "presets": M{"discord": true, "telegram": true, "youtube": false},
-		"custom": L{M{"id": "g", "name": "Игра", "exe": "game.exe"}, M{"id": "w", "exe": "web.exe", "domains": L{"a.example", "b.example", "^c.example"}}, M{"id": "v", "exe": "vgc.exe"}, M{"id": "off", "exe": "off.exe", "enabled": false}},
+		"custom":  L{M{"id": "g", "name": "Игра", "exe": "game.exe"}, M{"id": "w", "exe": "web.exe", "domains": L{"a.example", "b.example", "^c.example"}}, M{"id": "v", "exe": "vgc.exe"}, M{"id": "off", "exe": "off.exe", "enabled": false}},
 		"domains": L{"my.example", "no.example"}, "ips": L{"203.0.113.0/24"}, "exclude": L{"no.example"}})
 	if cfg["engine"] != engineOwn || normalizeZapret(M{"engine": "winws"})["engine"] != engineOld || normalizeZapret(M{"engine": "x"})["engine"] != engineOwn {
 		t.Fatal("по умолчанию — собственный модуль")

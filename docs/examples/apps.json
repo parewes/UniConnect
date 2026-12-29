@@ -1,0 +1,4 @@
+[
+  { "exe": "work.exe", "mode": "vpn" },
+  { "exe": "torrent.exe", "mode": "direct" }
+]

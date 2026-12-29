@@ -711,4 +711,13 @@ textarea.mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px;
 /* Приложения: дерево процессов */
 .procs { max-height: 460px; overflow: auto; }
 .proc { gap: 10px; padding-top: 5px; padding-bottom: 5px; }
-.proc-ico { width: 20px; height: 20px; flex: none; }
+.proc-ico { width: 20px; height: 20px; flex: none; display: inline-block; }
+.proc-group { border-bottom: 1px solid var(--border); }
+.proc-head { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 2px 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.proc-head > .grow { min-width: 0; display: block; }
+.proc-caret { width: 12px; flex: none; color: var(--muted); }
+.proc-slot { width: 20px; height: 20px; flex: none; display: inline-flex; }
+.proc-name { font-weight: 600; }
+.proc-note { margin: 0 0 8px 42px; color: var(--warn); font-size: .92em; }
+.proc-kids { margin: 0 0 8px 42px; }
+.proc-kid { padding: 5px 0; user-select: text; }

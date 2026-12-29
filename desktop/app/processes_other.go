@@ -41,3 +41,5 @@ func osProcesses() (out []procInfo) {
 }
 
 func fileAbout(string) (about, company string) { return "", "" }
+
+func fileSigner(string) string { return "" }

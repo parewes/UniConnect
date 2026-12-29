@@ -191,7 +191,16 @@
      "Perplexity.exe",
      "Cursor.exe",
      "Windsurf.exe",
-     "Trae.exe"
+     "Trae.exe",
+     "codex.exe",
+     "codex-windows-sandbox-service.exe",
+     "codex-computer-use-swift.exe",
+     "codex-command-runner.exe",
+     "claude-make-data-folder.exe",
+     "claude-ssh-askpass.exe",
+     "claude-ssh-broker.exe",
+     "claude-ssh-proxy.exe",
+     "Antigravity.exe"
     ],
     "packages": [
      "com.openai.chatgpt",
@@ -223,7 +232,11 @@
      "domain:cdn.openaimerge.com"
     ],
     "apps": [
-     "ChatGPT.exe"
+     "ChatGPT.exe",
+     "codex.exe",
+     "codex-windows-sandbox-service.exe",
+     "codex-computer-use-swift.exe",
+     "codex-command-runner.exe"
     ],
     "packages": [
      "com.openai.chatgpt"
@@ -247,7 +260,11 @@
      "2607:6bc0::/48"
     ],
     "apps": [
-     "claude.exe"
+     "claude.exe",
+     "claude-make-data-folder.exe",
+     "claude-ssh-askpass.exe",
+     "claude-ssh-broker.exe",
+     "claude-ssh-proxy.exe"
     ],
     "packages": [
      "com.anthropic.claude"
@@ -321,6 +338,9 @@
      "full:aicode.clients.google.com",
      "full:aicode.clients6.google.com",
      "full:aida.googleapis.com"
+    ],
+    "apps": [
+     "Antigravity.exe"
     ],
     "packages": [
      "com.google.android.apps.bard"

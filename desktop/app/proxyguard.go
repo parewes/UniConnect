@@ -87,7 +87,8 @@ func GuardProxy(data string, pid int, alive func() bool) string {
 			return ""
 		}
 		// ядро живёт ещё несколько секунд после программы, и всё это время прокси работает
-		if i >= 15 || !answers(Str(cur["server"])) {
+		if i >= 15 || !proxyAnswers(Str(cur["server"])) {
+			next, _ = withoutDead(next)
 			if err := winProxy.write(next); err != nil {
 				return "Сторож прокси: не удалось вернуть параметры Windows: " + err.Error()
 			}

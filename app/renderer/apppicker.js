@@ -49,9 +49,8 @@ const exeKey = (s) => String(s ?? '').toLowerCase();
 // Античит ('service') или игра с ним ('game'): идут мимо VPN и Zapret. Сам античит Zapret не трогает и при выключенной настройке.
 function antiCheatOf(exe, forZapret = false) {
   const a = S.zapret?.antiCheat, k = exeKey(exe), has = (list) => (list ?? []).some((x) => exeKey(x) === k);
-  if (!a) return null; // программа старой версии
-  if (has(a.services) && (a.on || forZapret)) return 'service';
-  return a.on && has(a.games) ? 'game' : null;
+  if (!forZapret && !a?.direct) return null; // маршрут игры выбирает человек; Zapret её пакеты не меняет в любом случае
+  return has(a?.services) ? 'service' : has(a?.games) ? 'game' : null;
 }
 
 /* Папки: игра и всё, что ходит в сеть вместе с ней (лаунчер, античит, голос, помощники).

@@ -31,6 +31,9 @@ jobs:
         with:
           go-version: '1.27.5'
           cache-dependency-path: desktop/go.sum
+      - name: No personal data
+        if: runner.os == 'Linux'
+        run: python3 scripts/clean.py
       - name: Interface and JS logic
         if: runner.os == 'Linux'
         working-directory: app
@@ -181,6 +184,15 @@ jobs:
           cat x.log
           kind=notice; if [ $bad != 0 ]; then kind=error; fi
           echo "::$kind title=crashes of the core::$(grep -v '^go: ' x.log | tail -n 45 | cut -c1-3000 | sed 's/^::error:://; s/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+          exit $bad
+      - name: Direct sites with the VPN and Zapret together
+        if: (success() || failure()) && runner.os == 'Windows'
+        run: |
+          bad=0; top="$PWD"
+          (cd app/desktop && go run ./tools/smoke -dir "$top/pkg/UniConnect" -direct) > d.log 2>&1 || bad=1
+          cat d.log
+          kind=notice; if [ $bad != 0 ]; then kind=error; fi
+          echo "::$kind title=direct sites::$(grep -v '^go: ' d.log | tail -n 40 | cut -c1-3000 | sed 's/^::error:://; s/%/%25/g' | awk '{printf "%s%%0A", $0}')"
           exit $bad
       # Около десяти минут, поэтому с одним ядром: оно здесь только выполняет команды программы.
       - name: Smart switching

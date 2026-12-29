@@ -7,6 +7,7 @@
 //	go run ./tools/smoke -dir <папка> -proxy    # Windows, только тестовая машина: остаётся ли прокси в параметрах (proxy_windows.go)
 //	go run ./tools/smoke -dir <папка> -smart    # умное переключение: серверы с задержкой, потерями и сбоями (smart.go)
 //	go run ./tools/smoke -dir <папка> -live     # правки во время работы: VPN не прерывается, утечек нет (live.go; Windows — только тестовая машина)
+//	go run ./tools/smoke -dir <папка> -direct   # VPN и Zapret включены вместе: прямые сайты открываются (direct.go; только стенд с Windows)
 //	go run ./tools/smoke -dir <папка> -crash    # ядро падает раз за разом: мимо VPN не уходит ни одного пакета (crash.go; только тестовая машина с Windows)
 package main
 
@@ -53,6 +54,7 @@ func main() {
 	smart := flag.Bool("smart", false, "проверить умное переключение серверов (около десяти минут)")
 	live := flag.Bool("live", false, "проверить, что правки не прерывают VPN и не показывают настоящий IP")
 	crash := flag.Bool("crash", false, "проверить, что при падении ядра мимо VPN ничего не уходит (только Windows)")
+	direct := flag.Bool("direct", false, "проверить, что прямые сайты открываются вместе с VPN и Zapret (только Windows, стенд)")
 	zapret := flag.Bool("zapret", false, "проверить собственный Zapret с настоящим драйвером (только Windows)")
 	flag.Parse()
 	check, done := run, "программа и ядро работают, сайт открылся через сервер"
@@ -67,6 +69,9 @@ func main() {
 	}
 	if *crash {
 		check, done = checkCrash, "при падении ядра мимо VPN не ушло ни одного пакета"
+	}
+	if *direct {
+		check, done = checkDirect, "прямые сайты открываются и с VPN, и с Zapret"
 	}
 	if *zapret {
 		check, done = checkZapret, "Zapret работает и без VPN, и вместе с ним"

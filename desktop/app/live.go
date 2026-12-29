@@ -255,6 +255,9 @@ func (b *Backend) syncSeal() {
 	var past []netip.Prefix
 	if b.live != nil {
 		past = b.live.past
+		// Zapret возвращает пакеты в сеть от имени драйвера, а не программы, и закрытая карта может их не выпустить: на настоящем
+		// компьютере так пропадали все прямые соединения. Пока вместе это не проверено, с Zapret выход закрывается после сбоя, как раньше.
+		want = want && !b.live.adaptive
 	}
 	b.mu.Unlock()
 	if want && state != "on" && state != "error" && time.Since(b.sealSeen) < gapLimit {

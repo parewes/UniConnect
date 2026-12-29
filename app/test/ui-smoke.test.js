@@ -46,7 +46,7 @@ const tick = (ms = 40) => new Promise((r) => setTimeout(r, ms));
 const checkbox = (root) => all(root, (n) => n.tag === 'input' && n.attrs.type === 'checkbox')[0];
 const button = (root, text, exact = false) => all(root, (n) => n.tag === 'button' && (exact ? n.textContent.trim() === text : n.textContent.includes(text)))[0];
 
-const SCRIPTS = ['icons.js', 'dialog.js', 'motion.js', 'theme.js', 'i18n-data.js', 'i18n.js', 'apppicker.js', 'zapret.js', 'unblock.js', 'panel.js', 'brands.js', 'look.js', 'onboard.js', 'app.js']; // как в index.html
+const SCRIPTS = ['icons.js', 'dialog.js', 'motion.js', 'theme.js', 'i18n-data.js', 'i18n.js', 'apppicker.js', 'zapret.js', 'unblock.js', 'panel.js', 'brands.js', 'look.js', 'onboard.js', 'procs.js', 'app.js']; // как в index.html
 
 async function boot() {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'vpn-ui-'));
@@ -208,17 +208,17 @@ test('Zapret: сервисы, свои программы, файл и вруч�
   t.draw();
   assert.ok(csApp() && all(csApp(), (n) => hasCls(n, 'zap')).length === 1, 'метка Zapret у CS2 в «Приложениях»');
 
-  // игры с античитом идут мимо VPN и Zapret: так и написано, и метки Zapret у них нет
-  t.S.zapret.antiCheat = { on: true, services: ['csgo.exe'], games: ['cs2.exe'] };
+  // игра с античитом: Zapret её пакеты не меняет никогда, а «напрямую» она идёт, только если это включено в настройках
+  t.S.zapret.antiCheat = { on: true, direct: true, services: ['csgo.exe'], games: ['cs2.exe'] };
   t.draw();
   assert.match(csApp().textContent, /Античит: напрямую/);
   assert.equal(all(csApp(), (n) => hasCls(n, 'zap')).length, 0);
   t.setPage('zapret'); t.draw();
   const folder = () => all(main, (n) => hasCls(n, 'pfolder') && n.textContent.includes('Counter-Strike 2'))[0];
-  assert.match(folder().textContent, /Игра с античитом: идёт мимо Zapret/);
-  t.S.zapret.antiCheat.on = false; // настройка выключена: Zapret не трогает только сам античит
+  assert.match(folder().textContent, /Игра с античитом: Zapret её пакеты не меняет/);
+  t.S.zapret.antiCheat.direct = false; // маршрут игры выбирает человек
   t.draw();
-  assert.match(folder().textContent, /Сам античит идёт мимо Zapret/);
+  assert.match(folder().textContent, /Игра с античитом: Zapret её пакеты не меняет/);
   t.setPage('apps'); t.draw();
   assert.doesNotMatch(csApp().textContent, /Античит/);
   delete t.S.zapret.antiCheat;
