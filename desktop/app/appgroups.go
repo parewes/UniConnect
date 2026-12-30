@@ -595,9 +595,14 @@ func (b *Backend) groupsNow(closed bool) []*appGroup {
 		list = append(list, v)
 	}
 	out := groupApps(list, b.disc, closed, fileSigner)
-	var fake []string
+	var fake, fine []string
 	for _, g := range out {
 		if g.kind == "" && g.sure {
+			for _, p := range g.procs() {
+				if !p.guest && namedFamily(p.exe) != nil {
+					fine = append(fine, strings.ToLower(p.path))
+				}
+			}
 			for _, p := range g.products { // запоминаем то, чего нет в каталоге: portable останется в списке и после закрытия
 				if len(p.procs) > 0 && p.main != "" && !strings.HasPrefix(p.key, "name:") && !strings.HasPrefix(p.key, "cli:") {
 					b.disc.remember(&knownApp{key: p.key, name: p.name, roots: p.roots, store: p.store, file: p.file, main: p.main, exes: p.exes, sources: []string{"Запускалась"}})
@@ -613,8 +618,9 @@ func (b *Backend) groupsNow(closed bool) []*appGroup {
 	}
 	b.mu.Lock()
 	known := StrList(b.state["fakeApps"]) // файл, который однажды выдал себя за известную программу, остаётся под подозрением
-	next := uniqStr(append(known, fake...))
-	changed := len(next) != len(known)
+	// файл с тем же путём оказался подписан (программу переустановили) — подозрение снимается
+	next := slices.DeleteFunc(uniqStr(append(slices.Clone(known), fake...)), func(f string) bool { return slices.Contains(fine, strings.ToLower(f)) })
+	changed := !slices.Equal(next, known)
 	if changed {
 		b.state["fakeApps"] = ToL(next[max(0, len(next)-200):])
 	}

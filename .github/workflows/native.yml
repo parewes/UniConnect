@@ -185,6 +185,15 @@ jobs:
           kind=notice; if [ $bad != 0 ]; then kind=error; fi
           echo "::$kind title=crashes of the core::$(grep -v '^go: ' x.log | tail -n 45 | cut -c1-3000 | sed 's/^::error:://; s/%/%25/g' | awk '{printf "%s%%0A", $0}')"
           exit $bad
+      - name: Protected sets without the VPN
+        if: (success() || failure()) && runner.os == 'Windows'
+        run: |
+          bad=0; top="$PWD"
+          (cd app/desktop && go run ./tools/smoke -dir "$top/pkg/UniConnect" -guard) > g.log 2>&1 || bad=1
+          cat g.log
+          kind=notice; if [ $bad != 0 ]; then kind=error; fi
+          echo "::$kind title=protected sets::$(grep -v '^go: ' g.log | tail -n 40 | cut -c1-3000 | sed 's/^::error:://; s/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+          exit $bad
       - name: Direct sites with the VPN and Zapret together
         if: (success() || failure()) && runner.os == 'Windows'
         run: |

@@ -1304,8 +1304,6 @@ func (b *Backend) DeleteProfile(id string) {
 	b.saveAndPush()
 }
 
-const backupKind = "uniconnect-backup"
-
 func (b *Backend) ExportSettings(o M) M {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -1313,7 +1311,7 @@ func (b *Backend) ExportSettings(o M) M {
 	set := CopyM(b.settings())
 	delete(set, "autostart")
 	delete(set, "bootStart")
-	out := M{"kind": backupKind, "version": 1, "app": "UniConnect", "exportedAt": time.Now().UTC().Format(time.RFC3339),
+	out := M{"kind": BackupKind, "version": 1, "app": "UniConnect", "exportedAt": time.Now().UTC().Format(time.RFC3339),
 		"settings": set, "profile": s["profile"], "profiles": s["profiles"], "apps": s["apps"], "serverRefs": s["serverRefs"]}
 	if zc := CopyM(s["zapret"]); len(zc) > 0 {
 		delete(zc, "enabled")
@@ -1338,6 +1336,9 @@ func (b *Backend) ImportSettings(input any, o M) (M, error) {
 			if v, ok := st[k]; ok && k != "autostart" && k != "bootStart" {
 				patch[k] = v
 			}
+		}
+		if g := Obj(st["guard"]); g != nil {
+			patch["guard"] = g
 		}
 		if err := b.SetSettings(patch); err != nil {
 			return nil, err
@@ -1395,6 +1396,7 @@ func (b *Backend) ImportSettings(input any, o M) (M, error) {
 		b.SetApps(apps)
 		done = append(done, fmt.Sprintf("правила программ: %d", len(apps)))
 	}
+	b.moveRules() // резервная копия прежней версии: её правила программ и доменов тоже становятся наборами
 	if o["servers"] != false && (bk["servers"] != nil || bk["subscriptions"] != nil) {
 		b.mu.Lock()
 		subIDs, subURLs := map[string]bool{}, map[string]bool{}

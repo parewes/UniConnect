@@ -186,6 +186,9 @@ func MakePreset(id string) (M, error) {
 // BackupKind — метка файла настроек.
 const BackupKind = "uniconnect-settings"
 
+// oldBackupKind — так программа помечала свои файлы до 30.12.2026, а читать их отказывалась: импорт ждал BackupKind.
+const oldBackupKind = "uniconnect-backup"
+
 // ParseBackup — файл резервной копии.
 func ParseBackup(input any) (M, error) {
 	o, _ := input.(M)
@@ -194,7 +197,7 @@ func ParseBackup(input any) (M, error) {
 			return nil, errors.New("Это не файл настроек UniConnect (не JSON)")
 		}
 	}
-	if o == nil || Str(o["kind"]) != BackupKind {
+	if o == nil || Str(o["kind"]) != BackupKind && Str(o["kind"]) != oldBackupKind {
 		return nil, errors.New("Это не файл настроек UniConnect")
 	}
 	return o, nil

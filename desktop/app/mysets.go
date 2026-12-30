@@ -463,10 +463,23 @@ func migrateSets(st M, name func(string) string) (moved int) {
 		set["guard"] = Merge(g, M{"apps": L{}, "domains": keep, "sets": append(append(L{}, Arr(g["sets"])...), id)})
 	}
 	set["serviceSets"], set["setExtras"], set["routesOff"] = d.sets, d.extras, ToL(d.off)
-	if moved > 0 {
+	if moved > 0 && st["beforeSets"] == nil {
 		st["beforeSets"] = before
 	}
 	return moved
+}
+
+// moveRules — перенести правила, которые появились уже после запуска: из резервной копии прежней версии.
+func (b *Backend) moveRules() {
+	b.mu.Lock()
+	b.settings()["setsV"] = 0
+	n := migrateSets(b.state, b.targetName)
+	b.mu.Unlock()
+	if n > 0 {
+		b.saveAndPush()
+		b.Log(fmt.Sprintf("Правила программ и доменов перенесены в наборы: %d.", n))
+		b.reconnectIfOn(600, "правила перенесены в наборы")
+	}
 }
 
 // ---------- почему такой маршрут ----------
@@ -584,7 +597,7 @@ func (b *Backend) whyText(rule, level string) string {
 	}
 	if level == "default" || kind == WhyMode || strings.HasPrefix(rule, "rule ") {
 		if Truthy(b.settings()["mainOff"]) {
-			return "Ни одно правило не подошло: режим «Только отмеченное» пускает напрямую"
+			return "Ни одно правило не подошло: режим «Только наборы» пускает напрямую"
 		}
 		return "Ни одно правило не подошло: всё остальное идёт через VPN"
 	}

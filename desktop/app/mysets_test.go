@@ -237,3 +237,41 @@ func TestCoreExplains(t *testing.T) {
 		}
 	}
 }
+
+// Резервная копия прежней версии: её правила тоже становятся наборами, а копия «до переноса» остаётся от первого раза.
+func TestImportOldBackup(t *testing.T) {
+	b := testBackend(t, nil)
+	b.settings()["setsV"] = setsVersion
+	if _, err := b.ImportSettings(M{"kind": "uniconnect-backup", "version": 1, "settings": M{"serviceSets": M{"claude": "proxy"}, "guard": M{"on": true, "sets": L{"claude"}}}, "apps": L{M{"exe": "game.exe", "mode": "direct"}, M{"exe": "p.exe", "mode": "proxy"}}}, M{}); err != nil {
+		t.Fatal(err)
+	}
+	extras := Obj(b.settings()["setExtras"])
+	ids := MySets(extras)
+	if len(ids) != 1 || Str(Obj(b.settings()["serviceSets"])[ids[0]]) != "direct" || len(Arr(b.state["apps"])) != 1 {
+		t.Errorf("наборы %v, отдельные правила %v", extras, b.state["apps"])
+	}
+	if !Truthy(Path(b.settings(), "guard", "on")) || Str(Obj(b.settings()["serviceSets"])["claude"]) != "proxy" {
+		t.Errorf("защита и наборы из копии: %v", b.settings()["guard"])
+	}
+}
+
+// То, что программа сохранила, она же и загружает: раньше пометка файла при экспорте и импорте была разной.
+func TestBackupRoundTrip(t *testing.T) {
+	a := testBackend(t, nil)
+	m := normalizeMember(M{"key": `dir:c:\tools\t`, "name": "T", "roots": L{`C:\Tools\T`}})
+	if _, err := a.assign(m, nil, "direct"); err != nil {
+		t.Fatal(err)
+	}
+	_ = a.SetSettings(M{"guard": M{"on": true, "sets": L{"claude"}}})
+	file, _ := json.Marshal(a.ExportSettings(M{}))
+	b := testBackend(t, nil)
+	b.settings()["setsV"] = setsVersion
+	if _, err := b.ImportSettings(string(file), M{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"serviceSets", "setExtras", "guard"} {
+		if !jsonEqual(a.settings()[k], b.settings()[k]) {
+			t.Errorf("%s: %s, а было %s", k, jsonStr(b.settings()[k]), jsonStr(a.settings()[k]))
+		}
+	}
+}
