@@ -28,13 +28,13 @@ async function start(groups) {
   const app = await readFile(new URL('../renderer/app.js', import.meta.url), 'utf8');
   const h = app.slice(app.indexOf('const h = (tag'), app.indexOf('const call = async'));
   const data = { groups }, chosen = [];
-  const ctx = vm.createContext({ Node, document: { createElement: (t) => new El(t), createTextNode: (t) => new Text(t), hidden: false }, page: 'apps', toast() {}, setTimeout: () => 0, clearTimeout() {},
+  const ctx = vm.createContext({ Node, document: { createElement: (t) => new El(t), createTextNode: (t) => new Text(t), hidden: false }, page: 'apps', toast() {}, icon: () => new El('i'), exeKey: (x) => String(x).toLowerCase(), APP_FOLDERS: [{ id: 'remote', name: 'Удалённый доступ', kind: 'app', hint: 'SSH и RDP', exes: ['putty.exe', 'ssh.exe'] }], setTimeout: () => 0, clearTimeout() {},
     call: async (m, rev) => { if (m !== 'appGroups') return {}; const now = JSON.stringify(data.groups); return rev === now ? { rev: now } : { rev: now, list: structuredClone(data.groups) }; } });
   vm.runInContext(h + await readFile(new URL('../renderer/procs.js', import.meta.url), 'utf8') + '\n;this.PV = PV; this.procView = procView; this.loadGroups = loadGroups; this.swapAround = swapAround; this.h = h;', ctx);
-  const ops = { control: (g) => { const b = new El('seg'); b.pick = (to) => chosen.push([g.key, to]); return b; }, sig: (g) => String(g.set ?? ''), way: (w) => w, add() {} };
+  const ops = { control: (g) => { const b = new El('seg'); b.pick = (to) => chosen.push([g.key, to]); return [b]; }, line: (g) => (g.set === 'vpn' ? new El('server') : null), sets: () => new El('sets'), sig: (g) => String(g.set ?? ''), way: (w) => w, add() {} };
   const root = ctx.procView(ops);
   await ctx.loadGroups(true);
-  const group = (name) => all(root, (n) => n.className.startsWith('proc-group')).find((n) => n.textContent.includes(name));
+  const group = (name) => all(root, (n) => /^pitem/.test(n.className)).find((n) => n.textContent.includes(name));
   return { ctx, data, root, group, chosen, ops, names: () => all(root, (n) => n.className === 'proc-name').map((n) => n.textContent) };
 }
 const proc = (pid, exe, more) => ({ pid, exe, path: `C:\\Apps\\${exe}`, depth: 0, kind: '', route: { by: 'rules', to: 'direct' }, ...more });
@@ -45,8 +45,9 @@ const openai = (more) => G('family:openai', 'OpenAI', [P('chatgpt', 'ChatGPT', [
 
 test('Обновление правит строки на месте', async () => {
   const x = await start([G('a', 'Alpha', [proc(1, 'a.exe')]), openai(), G('z', 'Zeta', [proc(9, 'z.exe')])]);
-  assert.deepEqual(x.names(), ['Alpha', 'OpenAI', 'Zeta']);
-  assert.match(x.group('OpenAI').textContent, /3 процесса/);
+  assert.deepEqual(x.names(), ['OpenAI', 'Alpha', 'Zeta']);
+  assert.match(x.group('OpenAI').textContent, /папка.*3 процесса.*ChatGPT, Codex/s);
+  assert.match(x.group('Alpha').textContent, /запущено.*a\.exe — C:\\Apps\\a\.exe/s);
   all(x.group('OpenAI'), (n) => n.tag === 'button')[0].on.click();
   const row = x.group('OpenAI'), kids = all(row, (n) => n.className === 'proc-kid');
   assert.equal(kids.length, 3);
@@ -59,14 +60,14 @@ test('Обновление правит строки на месте', async () 
   x.data.groups = [G('a', 'Alpha', [proc(1, 'a.exe')]), G('b', 'Beta', [proc(5, 'b.exe')]),
     G('family:openai', 'OpenAI', [P('chatgpt', 'ChatGPT', [proc(10, 'ChatGPT.exe', { conns: { direct: 2, 'Финляндия': 1 } })]), P('codex', 'Codex', [proc(11, 'codex.exe'), proc(13, 'codex.exe')])]), G('z', 'Zeta', [proc(9, 'z.exe')])];
   await x.ctx.loadGroups(false);
-  assert.deepEqual(x.names(), ['Alpha', 'Beta', 'OpenAI', 'Zeta']);
+  assert.deepEqual(x.names(), ['OpenAI', 'Alpha', 'Beta', 'Zeta']);
   assert.equal(x.group('OpenAI'), row, 'строка та же самая');
   assert.equal(row.moves, was.row, 'и её не вынимали из списка');
   const now = all(row, (n) => n.className === 'proc-kid');
   assert.equal(now.length, 3, 'осталась раскрытой');
   assert.equal(now[1], kids[1]); assert.equal(now[1].moves, was.kid);
   assert.equal(all(row, (n) => n.tag === 'seg')[0], was.seg, 'выбор набора не пересоздан');
-  assert.match(row.textContent, /соединения: напрямую: 2, через Финляндия: 1/);
+  assert.match(row.textContent, /Соединения сейчас: напрямую: 2, через Финляндия: 1/);
 });
 
 test('Без изменений в документ не пишется ничего', async () => {
@@ -84,16 +85,19 @@ test('Закрытая программа остаётся в списке, ра
   x.data.groups = [G('a', 'Alpha', [proc(1, 'a.exe')]), G('family:openai', 'OpenAI', [P('chatgpt', 'ChatGPT', []), P('codex', 'Codex', [])])];
   await x.ctx.loadGroups(false);
   assert.equal(x.group('OpenAI'), row);
-  assert.match(row.textContent, /не запущена[\s\S]*ChatGPT[\s\S]*Codex/);
+  assert.match(row.textContent, /ChatGPT не запущена[\s\S]*Codex не запущена/);
   assert.equal(all(row, (n) => n.tag === 'seg').length, 1, 'набор можно выбрать и у закрытой программы');
 });
 
 test('Неподтверждённая программа и заметки видны, набора для неё нет', async () => {
   const x = await start([G('maybe:claude', 'claude.exe', [proc(3, 'claude.exe')], { sure: false, why: 'Назван как «Anthropic», но файл не подписан издателем' }),
-    G('family:riot', 'Riot Games', [proc(4, 'VALORANT.exe'), proc(5, 'vgc.exe', { kind: 'anticheat' })], { notes: ['Игра с античитом идёт не напрямую.'] })]);
+    G('family:riot', 'Riot Games', [proc(4, 'VALORANT.exe'), proc(5, 'vgc.exe', { kind: 'anticheat' })], { notes: ['Игра с античитом идёт не напрямую.'], game: true })]);
   assert.match(x.group('claude.exe').textContent, /не подтверждено.*не подписан издателем/s);
   assert.equal(all(x.group('claude.exe'), (n) => n.tag === 'seg').length, 0);
-  assert.match(x.group('Riot').textContent, /идёт не напрямую/);
+  const warn = all(x.group('Riot'), (n) => n.textContent === 'важно')[0];
+  assert.match(warn.attrs.title, /идёт не напрямую/);
+  all(x.group('Riot'), (n) => n.tag === 'button')[0].on.click();
+  assert.match(x.group('Riot').textContent, /идёт не напрямую/, 'под стрелкой сказано целиком');
   all(x.group('Riot'), (n) => n.tag === 'seg')[0].pick('direct');
   assert.deepEqual(JSON.parse(JSON.stringify(x.chosen)), [['family:riot', 'direct']]);
 });
@@ -108,10 +112,49 @@ test('Поиск и фильтры прячут строки, но не забы
   assert.deepEqual(x.names(), ['Погода'], 'поиском находится всё');
   input.on.input({ target: { value: '' } });
   assert.equal(x.group('Zeta'), row);
-  chip('С соединениями').on.click();
-  assert.deepEqual(x.names(), ['Zeta']);
+  chip('Запущенные').on.click();
+  assert.deepEqual(x.names(), ['OpenAI', 'Zeta']);
   chip('Фоновые и Windows').on.click();
   assert.deepEqual(x.names(), ['Windows']);
+});
+
+test('Папки выше отдельных программ, настроенные выше остальных; строка не переезжает из-под курсора', async () => {
+  const x = await start([G('a', 'Alpha', [proc(1, 'a.exe')]), G('b', 'Beta', [P('b', 'Beta', [])]), G('c', 'Cs2', [proc(4, 'cs2.exe')], { game: true }), openai(), G('z', 'Zeta', [P('z', 'Zeta', [])], { set: 'direct' })]);
+  assert.deepEqual(x.names(), ['Cs2', 'OpenAI', 'Zeta', 'Alpha', 'Beta']);
+  assert.match(x.root.textContent, /OpenAI[\s\S]*Отдельные программы[\s\S]*Zeta/);
+  assert.match(x.root.textContent, /Найдено: 5 · Настроенные: 1/);
+  const row = x.group('Zeta'), at = row.moves;
+  assert.ok(row.className.includes(' on'), 'настроенная обведена');
+  // программу вернули «по правилам», другая запустилась: порядок прежний
+  x.data.groups = [G('a', 'Alpha', [proc(1, 'a.exe')]), G('b', 'Beta', [proc(8, 'b.exe')]), G('c', 'Cs2', [proc(4, 'cs2.exe')], { game: true }), openai(), G('z', 'Zeta', [P('z', 'Zeta', [])])];
+  await x.ctx.loadGroups(false);
+  assert.deepEqual(x.names(), ['Cs2', 'OpenAI', 'Zeta', 'Alpha', 'Beta']);
+  assert.equal(row.moves, at);
+  // фильтр сменили — порядок считается заново
+  all(x.root, (n) => n.className.startsWith('chip') && n.textContent === 'Приложения')[0].on.click();
+  assert.deepEqual(x.names(), ['OpenAI', 'Alpha', 'Beta', 'Zeta']);
+});
+
+test('Стрелка есть у каждой строки: под ней набор и процессы, а сервер виден сразу', async () => {
+  const x = await start([G('a', 'Alpha', [proc(1, 'a.exe')], { set: 'vpn' }), G('b', 'Beta', [P('b', 'Beta', [])]), openai()]);
+  for (const name of ['Alpha', 'Beta', 'OpenAI']) assert.equal(all(x.group(name), (n) => n.className === 'proc-caret').length, 1, name);
+  assert.equal(all(x.group('Alpha'), (n) => n.tag === 'server').length, 1);
+  assert.equal(all(x.root, (n) => n.tag === 'sets').length, 0, 'выбор набора строится, только когда строку раскрыли');
+  all(x.group('Alpha'), (n) => n.className === 'proc-caret')[0].on.click();
+  assert.equal(all(x.group('Alpha'), (n) => n.tag === 'sets').length, 1);
+  assert.match(x.group('Alpha').textContent, /a\.exe PID 1/);
+});
+
+test('Программы, которых нет на компьютере, собраны в папку', async () => {
+  const stray = (exe, set) => ({ ...G('exe:' + exe, exe.replace('.exe', ''), [P('exe:' + exe, exe, [], { main: '', where: exe })]), stray: true, manual: true, exes: [exe], set });
+  const x = await start([stray('putty.exe', 'direct'), stray('ssh.exe', 'direct'), stray('game.exe', 'direct')]);
+  assert.deepEqual(x.names(), ['Удалённый доступ', 'game']);
+  assert.match(x.group('Удалённый').textContent, /выбрано: 2.*SSH и RDP/s);
+  assert.match(x.group('game').textContent, /среди установленных не найдена · game\.exe/);
+  assert.deepEqual(JSON.parse(JSON.stringify(x.ctx.PV.groups[0].keys)), ['exe:putty.exe', 'exe:ssh.exe']);
+  x.data.groups = [stray('putty.exe', 'direct'), stray('ssh.exe', 'vpn')];
+  await x.ctx.loadGroups(false);
+  assert.equal(x.ctx.PV.groups[0].mixed, true, 'маршруты разные');
 });
 
 test('Перерисовка страницы не вынимает список из документа', async () => {

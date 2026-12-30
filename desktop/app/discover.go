@@ -129,6 +129,14 @@ func cleanName(s string) string {
 	return s
 }
 
+// Steam продаёт не только игры, а в своих файлах этого не пишет
+var steamTools = []string{"3dmark", "aseprite", "blender", "borderless gaming", "crosshair x", "displayfusion", "fps monitor", "gimp", "godot", "krita", "lossless scaling", "obs studio", "rpg maker", "sharex", "soundpad",
+	"source filmmaker", "steamvr", "voicemod", "vtube studio", "wallpaper engine"}
+
+func steamTool(name string) bool {
+	return slices.ContainsFunc(steamTools, func(s string) bool { return strings.HasPrefix(strings.ToLower(name), s) })
+}
+
 // learn — собрать каталог из записей всех источников.
 func (d *discovery) learn(list []installedApp) {
 	apps := map[string]*knownApp{}
@@ -175,7 +183,14 @@ func (d *discovery) learn(list []installedApp) {
 			}
 			apps[key] = a
 		}
-		if r := rank[x.source]; x.name != "" && r > best[key] {
+		// в папке несколько ярлыков (PuTTY, PuTTYgen, PSFTP): главный тот, что назван как сама папка
+		own := func(name string) bool {
+			return root != "" && strings.EqualFold(strings.ReplaceAll(name, " ", ""), strings.ReplaceAll(root[strings.LastIndex(root, `\`)+1:], " ", ""))
+		}
+		if r := rank[x.source]; x.name != "" && (r > best[key] || r == best[key] && own(x.name) && !own(a.name)) {
+			if r == best[key] && x.exe != "" {
+				a.main = x.exe
+			}
 			a.name, best[key] = cleanName(x.name), r
 		}
 		if x.exe != "" && !reJunk.MatchString(exeBase(x.exe)) {
@@ -186,7 +201,7 @@ func (d *discovery) learn(list []installedApp) {
 		}
 		a.publisher = OrS(a.publisher, x.publisher)
 		a.game = a.game || x.game
-		a.menu = a.menu || x.source == "Меню «Пуск»" || x.source == "Microsoft Store" && x.exe != "" || x.game
+		a.menu = a.menu || x.source == "Меню «Пуск»" || x.source == "Microsoft Store" && x.exe != "" || x.source == "Steam" || x.game
 		if x.source != "" && !slices.Contains(a.sources, x.source) {
 			a.sources = append(a.sources, x.source)
 		}

@@ -219,6 +219,20 @@ func (g *appGroup) member() M {
 	return M{"key": g.key, "name": g.name, "roots": ToL(uniqStr(roots)), "store": ToL(uniqStr(store)), "files": ToL(uniqStr(files)), "exes": ToL(uniqStr(exes))}
 }
 
+// names — имена файлов программы, а у семейства ещё и все известные имена его помощников.
+func (g *appGroup) names() (out []string) {
+	for _, p := range g.products {
+		out = append(out, p.exes...)
+		if p.main != "" {
+			out = append(out, exeBase(p.main))
+		}
+	}
+	if f := familyByID(g.family); f != nil {
+		out = append(out, f.exes...)
+	}
+	return uniqStr(out)
+}
+
 func firstWord(p procView, or string) string {
 	if a := strings.TrimSpace(p.about); a != "" && len([]rune(a)) <= 48 && !strings.EqualFold(a, p.exe) {
 		return cleanName(a)
@@ -535,7 +549,7 @@ func (b *Backend) router(set M, apps []M, zapretExes []string, fake []string) fu
 	off := StrList(set["routesOff"])
 	for _, a := range apps {
 		if m := Str(a["mode"]); m != "" && m != "default" && !slices.Contains(off, "app:"+strings.ToLower(Str(a["exe"]))) {
-			byApp[strings.ToLower(Str(a["exe"]))] = M{"by": "app", "to": m}
+			byApp[strings.ToLower(Str(a["exe"]))] = M{"by": "app", "to": m, "server": Str(a["server"])}
 		}
 	}
 	var mine, catalog []routed
@@ -671,7 +685,8 @@ func (b *Backend) AppGroups(rev string) M {
 	route := b.router(set, apps, zexes, fake)
 	guard := StrList(Path(set, "guard", "sets"))
 	guardOn := Truthy(Path(set, "guard", "on"))
-	in := memberOf(Obj(set["setExtras"]))
+	extras := Obj(set["setExtras"])
+	in := memberOf(extras)
 	out := L{}
 	for _, g := range groups {
 		products, total, all := L{}, 0, map[string]M{}
@@ -715,10 +730,18 @@ func (b *Backend) AppGroups(rev string) M {
 			"service": total > 0 && !slices.ContainsFunc(g.products, func(p *appProduct) bool { return !p.service || p.menu }),
 			"quiet":   total == 0 && !slices.ContainsFunc(g.products, func(p *appProduct) bool { return !p.quiet }),
 			"notes":   ToL(gameNotes(g, route, zapret))}
-		if id := in(g); id != "" {
-			m["set"] = id
+		id, byHand := in(g)
+		if r := Obj(first(ways)); id == "" && len(ways) == 1 && Str(r["by"]) == "set" && IsMySet(Str(r["id"])) {
+			id = Str(r["id"]) // правило, перенесённое по имени файла: программа в своём наборе, хотя запись о ней другая
+		}
+		if id != "" {
+			m["set"], m["manual"] = id, byHand
 			m["guarded"] = guardOn && slices.Contains(guard, id)
 		}
+		out = append(out, m)
+	}
+	for _, m := range strayApps(groups, extras, apps, route) {
+		m["guarded"] = guardOn && slices.Contains(guard, Str(m["set"]))
 		out = append(out, m)
 	}
 	h := fnv.New64a()
@@ -738,25 +761,83 @@ func anyKeys(m map[string]M) M {
 	return out
 }
 
-// memberOf — в какой набор человек положил программу.
-func memberOf(extras M) func(g *appGroup) string {
-	by := map[string]string{}
+func first(l L) any {
+	if len(l) == 0 {
+		return nil
+	}
+	return l[0]
+}
+
+// memberOf — в какой набор человек положил программу и добавил ли он её сам.
+func memberOf(extras M) func(g *appGroup) (string, bool) {
+	by, hand := map[string]string{}, map[string]bool{}
 	for _, id := range sortedKeys(extras) {
 		for _, m := range objs(Obj(extras[id])["members"]) {
-			by[Str(m["key"])] = id
+			by[Str(m["key"])], hand[Str(m["key"])] = id, Truthy(m["manual"])
 		}
 	}
-	return func(g *appGroup) string {
+	return func(g *appGroup) (string, bool) {
 		if id := by[g.key]; id != "" {
-			return id
+			return id, hand[g.key]
 		}
 		for _, p := range g.products {
 			if id := by[p.key]; id != "" {
-				return id
+				return id, hand[p.key]
 			}
 		}
-		return ""
+		return "", false
 	}
+}
+
+// strayApps — программы, для которых маршрут выбран, а на компьютере их нет. Правило действует и видно в списке: его можно изменить и убрать.
+func strayApps(groups []*appGroup, extras M, apps []M, route func(path, exe string) M) (out []M) {
+	keys, names := map[string]bool{}, map[string]bool{}
+	for _, g := range groups {
+		if g.kind != "" || !g.sure {
+			continue
+		}
+		keys[g.key] = true
+		for _, p := range g.products {
+			keys[p.key] = true
+		}
+		for _, n := range g.names() {
+			names[strings.ToLower(n)] = true
+		}
+	}
+	add := func(m M, set string) {
+		key, exes := Str(m["key"]), StrList(m["exes"])
+		if keys[key] || Truthy(m["byName"]) && slices.ContainsFunc(exes, func(e string) bool { return names[strings.ToLower(e)] }) {
+			return
+		}
+		keys[key] = true
+		file, where := strings.Join(StrList(m["files"]), ", "), strings.Join(append(StrList(m["roots"]), StrList(m["store"])...), ", ")
+		exe := ""
+		if len(exes) > 0 {
+			exe = exes[0]
+		}
+		at := file
+		if r := StrList(m["roots"]); at == "" && len(r) > 0 {
+			at = r[0] + `\` + exe
+		}
+		row := M{"key": key, "name": m["name"], "family": "", "kind": "", "sure": true, "why": "", "proof": L{}, "count": 0, "routes": L{route(at, exe)}, "game": IsAntiCheatGame(exe), "service": false, "quiet": false, "notes": L{},
+			"stray": true, "manual": Truthy(m["byName"]) || Truthy(m["manual"]), "exes": ToL(exes),
+			"products": L{M{"key": key, "name": m["name"], "main": file, "where": OrS(file, where, strings.Join(exes, ", ")), "procs": L{}, "game": false, "sources": L{}}}}
+		if set != "" {
+			row["set"] = set
+		}
+		out = append(out, row)
+	}
+	for _, id := range sortedKeys(extras) {
+		for _, m := range objs(Obj(extras[id])["members"]) {
+			add(m, id)
+		}
+	}
+	for _, a := range apps {
+		if m := nameMember(Str(a["exe"]), Str(a["path"])); m != nil {
+			add(m, "")
+		}
+	}
+	return out
 }
 
 // gameNotes — о чём предупредить у игры с античитом. UniConnect ничего не меняет ни в игре, ни в античите: маршрут выбирает человек.

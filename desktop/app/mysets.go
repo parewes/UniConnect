@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 
@@ -43,8 +44,10 @@ func normalizeMember(m M) M {
 		return nil
 	}
 	out["roots"], out["store"], out["files"], out["exes"] = ToL(uniqStr(roots)), ToL(uniqStr(store)), ToL(uniqStr(files)), ToL(uniqStr(exes))
-	if Truthy(m["byName"]) {
-		out["byName"] = true
+	for _, k := range []string{"byName", "manual"} { // manual — человек добавил программу сам
+		if Truthy(m[k]) {
+			out[k] = true
+		}
 	}
 	return out
 }
@@ -139,8 +142,9 @@ func (d *setDraft) add(id string, m M) {
 	x["members"] = append(list, m)
 }
 
-// drop — убрать программу из всех наборов: она бывает только в одном. Опустевший набор «Мои программы …» исчезает сам.
-func (d *setDraft) drop(keys []string) {
+// drop — убрать программу из всех наборов: она бывает только в одном. Опустевший набор «Мои программы …» исчезает сам; keep — набор, в
+// который программу сейчас положат: он остаётся тем же, вместе со своей защитой.
+func (d *setDraft) drop(keys []string, keep string) {
 	for _, id := range sortedKeys(d.extras) {
 		x := Obj(d.extras[id])
 		if x == nil || len(Arr(x["members"])) == 0 {
@@ -153,7 +157,9 @@ func (d *setDraft) drop(keys []string) {
 			}
 		}
 		x["members"] = list
-		d.tidy(id)
+		if id != keep {
+			d.tidy(id)
+		}
 	}
 }
 
@@ -223,7 +229,36 @@ func (b *Backend) RemoveSet(id string) error {
 	return b.SetSettings(patch)
 }
 
-// AssignApp — положить программу в набор. to: «» — по правилам, direct/proxy/block или id сервера — в «Мои программы …», id набора — в него.
+// onlyProxy — «Прокси»: программа идёт через VPN, только если сама пользуется системным прокси, остальное напрямую. У набора такой цели нет,
+// поэтому это правило по имени файла, как и «по протоколу» (proto:…).
+const onlyProxy = "only-proxy"
+
+func appRule(to string) (mode, server string, ok bool) {
+	switch {
+	case to == onlyProxy || strings.HasPrefix(to, onlyProxy+":"):
+		return "proxy", strings.TrimPrefix(to[len(onlyProxy):], ":"), true
+	case strings.HasPrefix(to, "proto:"):
+		return "vpn", to, true
+	}
+	return "", "", false
+}
+
+// assignment — программа и всё, под чем она могла лежать в наборах и правилах раньше.
+type assignment struct {
+	m           M
+	keys, names []string
+}
+
+func (g *appGroup) assignment() (assignment, bool) {
+	a := assignment{m: normalizeMember(g.member()), keys: []string{g.key}, names: g.names()}
+	for _, p := range g.products {
+		a.keys = append(a.keys, p.key)
+	}
+	return a, a.m != nil
+}
+
+// AssignApp — положить программу в набор. to: «» — по правилам, direct/proxy/block или id сервера — в «Мои программы …», id набора — в него,
+// only-proxy и proto:… — правило по имени файла.
 func (b *Backend) AssignApp(key, to string) (M, error) {
 	var g *appGroup
 	for _, x := range b.groupsNow(true) {
@@ -232,31 +267,82 @@ func (b *Backend) AssignApp(key, to string) (M, error) {
 		}
 	}
 	if g == nil {
-		return nil, errors.New("Программа больше не найдена. Обновите список")
+		return b.MoveApps([]string{key}, to)
 	}
 	if g.kind != "" {
 		return nil, errors.New("Для этой строки маршрут не выбирается")
 	}
-	m := normalizeMember(g.member())
-	if m == nil {
+	a, ok := g.assignment()
+	if !ok {
 		return nil, errors.New("Windows не показывает, где лежит эта программа: добавьте её файл вручную")
 	}
-	return b.assign(m, g, to)
+	id, err := b.assignAll([]assignment{a}, to)
+	return M{"set": id}, err
+}
+
+// MoveApps — то же для записей, программ которых на этом компьютере нет: их правила видны в списке и меняются.
+func (b *Backend) MoveApps(keys []string, to string) (M, error) {
+	found := map[string]M{}
+	b.mu.Lock()
+	extras := Obj(b.settings()["setExtras"])
+	for _, id := range sortedKeys(extras) {
+		for _, m := range objs(Obj(extras[id])["members"]) {
+			found[Str(m["key"])] = CopyM(m)
+		}
+	}
+	for _, a := range objs(b.state["apps"]) {
+		if m := nameMember(Str(a["exe"]), Str(a["path"])); m != nil && found[Str(m["key"])] == nil {
+			found[Str(m["key"])] = m
+		}
+	}
+	b.mu.Unlock()
+	var list []assignment
+	for _, k := range keys {
+		if m := normalizeMember(found[k]); m != nil {
+			list = append(list, assignment{m, []string{k}, StrList(m["exes"])})
+		}
+	}
+	if len(list) == 0 {
+		return nil, errors.New("Программа больше не найдена. Обновите список")
+	}
+	id, err := b.assignAll(list, to)
+	return M{"set": id}, err
+}
+
+// ClearApps — все программы снова по правилам. Составы своих наборов и сайты остаются: их меняют на странице наборов.
+func (b *Backend) ClearApps() error {
+	b.mu.Lock()
+	d := b.draftSets()
+	for _, id := range MySets(d.extras) {
+		if x := Obj(d.extras[id]); Truthy(x["quick"]) {
+			x["members"], x["apps"] = L{}, L{}
+			d.tidy(id)
+		}
+	}
+	rules := len(Arr(b.state["apps"])) > 0
+	b.mu.Unlock()
+	if rules {
+		b.SetApps(L{})
+	}
+	return b.SetSettings(d.patch())
 }
 
 func (b *Backend) assign(m M, g *appGroup, to string) (M, error) {
+	a := assignment{m, []string{Str(m["key"])}, StrList(m["exes"])}
+	if g != nil {
+		a, _ = g.assignment()
+	}
+	id, err := b.assignAll([]assignment{a}, to)
+	return M{"set": id}, err
+}
+
+func (b *Backend) assignAll(list []assignment, to string) (string, error) {
+	mode, server, byRule := appRule(to)
 	b.mu.Lock()
 	d := b.draftSets()
-	keys := []string{Str(m["key"])}
-	if g != nil {
-		for _, p := range g.products {
-			keys = append(keys, p.key)
-		}
-	}
-	d.drop(keys)
 	id := ""
 	switch {
-	case to == "":
+	case to == "" || byRule:
 	case KnownSet(to, d.extras):
 		id = to
 		if Str(d.sets[id]) == "" && RuleSets[id] != nil { // набор каталога, который ещё не включён: программу кладут в него, чтобы он работал
@@ -266,55 +352,132 @@ func (b *Backend) assign(m M, g *appGroup, to string) (M, error) {
 		id = d.quick(to, false, b.targetName)
 	default:
 		b.mu.Unlock()
-		return nil, errors.New("Такого набора нет")
+		return "", errors.New("Такого набора нет")
 	}
-	if id != "" {
-		d.add(id, m)
+	names, keys := map[string]bool{}, []string{}
+	for _, a := range list {
+		keys = append(keys, a.keys...)
+		for _, n := range append(slices.Clone(a.names), StrList(a.m["exes"])...) {
+			names[strings.ToLower(n)] = true
+			keys = append(keys, "exe:"+strings.ToLower(n)) // запись, перенесённая из прежних «Приложений» по имени файла: она спорила бы с новой
+		}
 	}
+	d.drop(keys, id)
 	// прежнее правило по имени файла больше не нужно: иначе оно перебило бы набор
-	apps, cut := L{}, false
+	apps, touched := L{}, false
 	for _, a := range objs(b.state["apps"]) {
-		if slices.ContainsFunc(StrList(m["exes"]), func(e string) bool { return strings.EqualFold(e, Str(a["exe"])) }) {
-			cut = true
+		if names[strings.ToLower(Str(a["exe"]))] {
+			touched = true
 			continue
 		}
 		apps = append(apps, a)
 	}
-	b.mu.Unlock()
-	if cut {
-		b.SetApps(apps)
-	}
-	return M{"set": id}, b.SetSettings(d.patch())
-}
-
-// AddFiles — программы, файл которых человек указал сам.
-func (b *Backend) AddFiles(files []string, to string) (int, error) {
-	n := 0
-	for _, f := range files {
-		key, root, store, known := b.disc.find(f)
-		m := M{"key": key, "name": strings.TrimSuffix(exeBase(f), ".exe"), "exes": L{exeBase(f)}}
-		switch {
-		case store != "":
-			m["store"] = L{store}
-		case root != "":
-			m["roots"] = L{root}
-		default:
-			m["files"] = L{f}
+	unnamed := ""
+	for _, a := range list {
+		if id != "" {
+			d.add(id, a.m)
 		}
-		if known != nil {
-			m["name"] = known.name
-		} else if b.disc != nil {
-			b.disc.remember(&knownApp{key: key, name: Str(m["name"]), roots: StrList(m["roots"]), store: store, file: strings.Join(StrList(m["files"]), ""), main: f, exes: []string{exeBase(f)}, sources: []string{"Запускалась"}})
-		}
-		if m = normalizeMember(m); m == nil {
+		if !byRule {
 			continue
 		}
-		if _, err := b.assign(m, nil, to); err != nil {
-			return n, err
+		exes, files := StrList(a.m["exes"]), StrList(a.m["files"])
+		if len(exes) == 0 {
+			unnamed = Str(a.m["name"])
 		}
-		n++
+		for _, e := range exes {
+			r := M{"exe": e, "mode": mode}
+			if server != "" {
+				r["server"] = server
+			}
+			if len(files) == 1 && strings.EqualFold(exeBase(files[0]), e) {
+				r["path"] = files[0]
+			}
+			apps, touched = append(apps, r), true
+		}
 	}
-	return n, nil
+	b.mu.Unlock()
+	if unnamed != "" {
+		return "", errors.New(unnamed + ": имя файла программы пока неизвестно. Запустите её один раз и выберите снова")
+	}
+	if touched {
+		b.SetApps(apps)
+	}
+	return id, b.SetSettings(d.patch())
+}
+
+// nameMember — запись по одному имени файла: так добавляют вручную и так переносятся прежние правила.
+func nameMember(exe, path string) M {
+	exe = strings.TrimSpace(exe)
+	m := M{"key": "exe:" + strings.ToLower(exe), "name": strings.TrimSuffix(strings.TrimSuffix(exe, ".exe"), ".EXE"), "exes": L{exe}, "byName": true}
+	if strings.Contains(path, `\`) {
+		m["files"] = L{path}
+	}
+	return normalizeMember(m)
+}
+
+// AddFiles — программы, которые человек указал сам: файлом или просто именем («game.exe»).
+func (b *Backend) AddFiles(files []string, to string) (int, error) {
+	type want struct{ file, key, exe string }
+	var wants []want
+	for _, f := range files {
+		f = strings.Trim(strings.TrimSpace(f), `"`)
+		exe := exeBase(f)
+		if !strings.Contains(exe, ".") {
+			exe += ".exe"
+		}
+		if strings.ContainsAny(exe, `/:*?"<>|`) || len(exe) < 5 {
+			continue
+		}
+		w := want{file: f, exe: exe}
+		if _, err := os.Stat(f); err == nil && strings.Contains(f, `\`) {
+			key, root, store, known := b.disc.find(f)
+			w.key = key
+			if known == nil {
+				a := &knownApp{key: key, name: strings.TrimSuffix(exe, ".exe"), store: store, main: f, exes: []string{exe}, sources: []string{"Запускалась"}}
+				if root != "" {
+					a.roots = []string{root}
+				} else if store == "" {
+					a.file = f
+				}
+				b.disc.remember(a)
+			}
+		}
+		wants = append(wants, w)
+	}
+	if len(wants) == 0 {
+		return 0, nil
+	}
+	var list []assignment
+	groups, done := b.groupsNow(true), map[string]bool{}
+	for _, w := range wants {
+		var a assignment
+		ok := false
+		for _, g := range groups { // программа уже в списке: в набор идёт вся строка, со всеми её процессами
+			if g.kind == "" && g.sure && slices.ContainsFunc(g.products, func(p *appProduct) bool {
+				return p.key == w.key || w.key == "" && slices.ContainsFunc(append(slices.Clone(p.exes), exeBase(p.main)), func(e string) bool { return strings.EqualFold(e, w.exe) })
+			}) {
+				a, ok = g.assignment()
+				break
+			}
+		}
+		if !ok {
+			m := nameMember(w.exe, w.file)
+			if m == nil {
+				continue
+			}
+			a = assignment{m, []string{Str(m["key"])}, []string{w.exe}}
+		}
+		if k := Str(a.m["key"]); !done[k] {
+			done[k] = true
+			a.m["manual"] = true
+			list = append(list, a)
+		}
+	}
+	if len(list) == 0 {
+		return 0, nil
+	}
+	_, err := b.assignAll(list, to)
+	return len(list), err
 }
 
 // refreshMembers — программа из набора переехала или получила новую папку: набор узнаёт об этом сам.
@@ -406,11 +569,8 @@ func migrateSets(st M, name func(string) string) (moved int) {
 		}
 		off := "app:" + strings.ToLower(exe)
 		paused := slices.Contains(d.off, off)
-		m := M{"key": "exe:" + strings.ToLower(exe), "name": strings.TrimSuffix(strings.TrimSuffix(exe, ".exe"), ".EXE"), "exes": L{exe}, "byName": true} // как раньше: правило по имени файла
-		if path != "" {
-			m["files"] = L{path}
-		}
-		if m = normalizeMember(m); m == nil {
+		m := nameMember(exe, path) // как раньше: правило по имени файла
+		if m == nil {
 			apps = append(apps, a)
 			continue
 		}

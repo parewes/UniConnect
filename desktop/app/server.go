@@ -183,6 +183,8 @@ func (s *Server) api() map[string]apiFn {
 		"appGroups":       func(a L) (any, error) { return b.AppGroups(sarg(a, 0)), nil },
 		"appAssign":       func(a L) (any, error) { return b.AssignApp(sarg(a, 0), sarg(a, 1)) },
 		"appFiles":        func(a L) (any, error) { return b.AddFiles(StrList(arg(a, 0)), sarg(a, 1)) },
+		"appMove":         func(a L) (any, error) { return b.MoveApps(StrList(arg(a, 0)), sarg(a, 1)) },
+		"appClear":        func(L) (any, error) { return nil, b.ClearApps() },
 		"appRescan":       func(L) (any, error) { b.rescanApps(); return nil, nil },
 		"setCreate":       func(a L) (any, error) { return b.CreateSet(marg(a, 0)) },
 		"setRemove":       func(a L) (any, error) { return nil, b.RemoveSet(sarg(a, 0)) },

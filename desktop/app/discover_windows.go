@@ -85,7 +85,7 @@ func installedApps() (out []installedApp) {
 	games := steamGames(OrS(strings.ReplaceAll(steam, "/", `\`), filepath.Join(pf, "Steam")))
 	games = append(games, epicGames(filepath.Join(OrS(os.Getenv("ProgramData"), `C:\ProgramData`), "Epic", "EpicGamesLauncher", "Data", "Manifests"))...)
 	for _, g := range games {
-		out = append(out, installedApp{name: Str(g["name"]), exe: Str(g["path"]), root: Str(g["root"]), source: Str(g["source"]), game: true})
+		out = append(out, installedApp{name: Str(g["name"]), exe: Str(g["path"]), root: Str(g["root"]), source: Str(g["source"]), game: !steamTool(Str(g["name"]))})
 	}
 	return
 }

@@ -716,31 +716,31 @@ textarea.mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px;
 
 /* Приложения: дерево процессов */
 .procs { max-height: max(420px, calc(100vh - 300px)); overflow: auto; overflow-anchor: none; }
-.proc { gap: 10px; padding-top: 5px; padding-bottom: 5px; }
 .proc-ico { width: 20px; height: 20px; flex: none; display: inline-block; }
-.proc-group { border-bottom: 1px solid var(--border); }
-.proc-head { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 2px 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.proc-head > .grow { min-width: 0; display: block; }
-.proc-caret { width: 12px; flex: none; color: var(--muted); }
+.proc-caret { width: 22px; height: 30px; margin: 0 -6px 0 -4px; padding: 0; flex: none; display: grid; place-items: center; border: 0; border-radius: 8px; background: none; color: var(--muted); cursor: pointer; }
+.proc-caret:hover { color: var(--text); background: color-mix(in srgb, var(--text) 8%, transparent); }
+.proc-caret svg { transition: transform .18s; transform: rotate(-90deg); }
+.proc-caret[aria-expanded=true] svg { transform: none; }
+.procs .meta.lost { color: var(--warn); }
+.procs .avatar, .procs .title { cursor: pointer; }
+.proc-set { gap: 10px; margin-bottom: 6px; }
+/* узкое окно: кнопки маршрута мельче, а в самом узком — своей строкой под названием */
+.procs { container-type: inline-size; }
+.procs .appctl { flex: none; gap: 8px; }
+@container (max-width: 720px) { .procs .appctl .seg button { padding: 5px 8px; font-size: .84em; } .picker .procs .prow > .grow { min-width: 120px; } }
+@container (max-width: 600px) { .procs .prow { flex-wrap: wrap; row-gap: 6px; } .procs .prow > .grow { flex-basis: calc(100% - 90px); } .procs .appctl { flex-basis: 100%; padding-left: 68px; } }
 .proc-slot { width: 20px; height: 20px; flex: none; display: inline-flex; }
 .proc-name { font-weight: 600; }
-.proc-note { margin: 0 0 8px 42px; color: var(--warn); font-size: .92em; }
-.proc-kids { margin: 0 0 8px 42px; }
+.proc-note { margin: 0 0 6px; color: var(--warn); font-size: .92em; }
 .proc-kid { padding: 5px 0; user-select: text; }
-.page-sub { margin: -6px 2px 12px; }
-.proc-group.closed .proc-name, .proc-group.closed .proc-slot { opacity: .62; }
-.proc-control { flex: none; }
-.appset { width: 210px; max-width: 34vw; }
+.appset { width: 300px; max-width: 60%; }
 .proc-slot { width: 24px; height: 24px; }
 .proc-slot.small { width: 16px; height: 16px; }
-.proc-body { margin: 0 0 10px 46px; }
-.proc-body .proc-kids { margin: 0; }
+.proc-body { padding: 2px 12px 12px 78px; }
 .proc-proof { margin: 0 0 6px; overflow-wrap: anywhere; }
 .proc-product { display: flex; align-items: flex-start; gap: 8px; padding: 6px 0 2px; }
 .proc-product > .grow { min-width: 0; }
 .proc-product:not([style*=none]) + .proc-tree { margin-left: 24px; padding-left: 10px; border-left: 1px solid var(--border); }
-.proc-caret { font-size: 1.15em; }
-.proc-empty { padding: 14px 2px; }
 .shield { color: var(--muted); }
 .shield.on { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
 .set-tile { grid-template-columns: 34px minmax(0, 1fr) auto auto; }

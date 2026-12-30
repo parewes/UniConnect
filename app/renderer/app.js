@@ -1443,23 +1443,41 @@ function pageServers() {
 const APP_MODES = [['default', 'По правилам'], ['vpn', 'VPN (TUN)'], ['proxy', 'Прокси', 'proxy'], ['direct', 'Напрямую', 'direct']];
 const keepApp = ({ exe, mode, server, path }) => ({ exe, mode, server, path });
 function pageApps() {
-  // добавленный файл сразу попадает в «Мои программы через VPN»: за этим его и добавляли
+  const added = async (files, to = 'proxy') => { const n = await call('appFiles', files, to); PV.rev = ''; return n; };
+  // добавленный файл сразу идёт через VPN: за этим его и добавляли
   const add = safe(async () => {
     const files = await call('pickFiles', { title: 'Выберите программу или игру', multi: true });
     if (!files?.length) return;
-    await call('appFiles', files.map((f) => f.path), 'proxy');
-    PV.rev = ''; await loadGroups(false);
-    toast(files.length === 1 ? `${files[0].name}: через VPN` : `Добавлено программ: ${files.length}`);
+    await added(files.map((f) => f.path)); await loadGroups(false);
+    toast(files.length === 1 ? `Добавлено: ${files[0].exe ?? files[0].name}` : `Добавлено файлов: ${files.length}`);
   });
-  const old = S.apps ?? []; // правила «прокси» и «по протоколу»: у набора такой цели нет
-  const drop = safe(async (exe) => { await call('setApps', old.filter((a) => a.exe !== exe).map(keepApp)); PV.rev = ''; });
+  const manual = safe(async (text) => {
+    const rows = parseManual(text);
+    if (!rows.length) throw new Error('Введите имя программы, например game.exe');
+    await added(rows.map((r) => r.path || r.exe)); await loadGroups(false);
+    toast(rows.length === 1 ? `Добавлено: ${rows[0].exe}` : `Добавлено: ${rows.length}`);
+    return true;
+  });
+  const load = safe(async (text) => {
+    let n = 0;
+    for (const [to, files] of appsFrom(text)) if (files.length) n += await added(files, to) ?? 0;
+    if (!n) throw new Error('В файле не нашлось ни одной программы');
+    await loadGroups(false);
+    toast(`Импортировано: ${n}`);
+  });
+  const save = safe(async () => {
+    const text = JSON.stringify(appsFile(), null, 2), name = 'uniconnect-apps.json';
+    const r = await call('saveTextFile', { name, text, title: 'Сохранить список программ' });
+    if (r?.canceled) return;
+    if (r?.path) toast(`Список сохранён: ${r.path}`); else { downloadText(name, text); toast('Файл со списком скачан'); }
+  });
+  const clear = safe(async () => {
+    if (!PV.groups.some(isChosen) || !await ask('Очистить список настроенных программ?\nВсе они снова пойдут по правилам. Программы, которые вы положили в свои наборы, останутся в них.')) return;
+    await call('appClear'); PV.rev = ''; await loadGroups(false); toast('Список очищен');
+  });
+  const zap = zapExes(), env = appSigEnv(zap);
   return [h('h1', {}, 'Приложения'),
-    h('div', { class: 'sub page-sub' }, 'Программы этого компьютера со всеми процессами. Справа выберите набор: он решает, пойдёт программа через VPN или напрямую. Сайт из набора важнее маршрута браузера.'),
-    procView({ add, control: appSetControl, sig: appSetSig, way: outName }), // procs.js, sets.js
-    old.length > 0 && h('div', { class: 'card stack' }, h('h2', {}, 'Отдельные правила'),
-      h('div', { class: 'sub' }, 'Правила «только через прокси» и «по протоколу» в набор не переводятся и действуют как раньше.'),
-      old.map((a) => h('div', { class: 'row' }, h('div', { class: 'grow' }, h('div', { class: 'title' }, a.exe), h('div', { class: 'meta' }, a.mode === 'proxy' ? 'через прокси' : `через VPN${a.server ? ', ' + String(a.server).replace('proto:', '').toUpperCase() : ''}`)),
-        h('button', { class: 'btn small danger', onclick: () => drop(a.exe) }, 'Удалить'))))];
+    procView({ add, manual, load, save, clear, control: (g) => appControl(g, zap), line: appServer, about: appAbout, sets: appSetControl, sig: (g) => JSON.stringify([g.set, g.mixed, g.family, g.routes, g.keys]) + env, way: outName })]; // procs.js, sets.js
 }
 // выход ядра словами: в соединениях видно имя выхода, а не набора
 const outName = (tag) => {

@@ -129,7 +129,7 @@ async function boot() {
   ctx.window = Object.assign(ctx, { api });
   const src = (await Promise.all(SCRIPTS.map((f) => readFile(new URL(`../renderer/${f}`, import.meta.url), 'utf8')))).join('\n')
     + '\n;ask = async () => true;' // окна подтверждения (dialog.js) в тесте сразу отвечают «да»
-    + '\n;globalThis.__t = { PAGES, draw, applyTheme, PRESETS, setPage: (p) => { page = p; }, setTab: (v) => { pnTab = v; }, PN, CAT, PK, pnPaintConns, importAll, saveIcons, stubIcon: (fn) => { iconData = fn; }, get S() { return S; } };';
+    + '\n;globalThis.__t = { PAGES, draw, applyTheme, PRESETS, setPage: (p) => { page = p; }, setTab: (v) => { pnTab = v; }, PN, CAT, PK, pnPaintConns, importAll, appsFrom, appsFile, saveIcons, stubIcon: (fn) => { iconData = fn; }, get S() { return S; } };';
   vm.runInContext(src, ctx);
   await tick(60); // дать отработать начальной загрузке
   ctx.__t.mock = (name, fn) => { mocks[name] = fn; };
@@ -249,18 +249,58 @@ test('Zapret: главный переключатель показывает о�
   assert.equal(b.state.zapret.enabled, false, 'включение не удалось, выключатель вернулся');
 });
 
-test('Приложения: программы строками, набор выбирается в строке, файл добавляется в «через VPN»', async () => {
+test('Приложения: маршрут кнопками в строке, набор под стрелкой, файл, вручную, импорт и экспорт', async () => {
   const { t, calls, main } = await boot();
   t.setPage('apps'); t.draw(); await tick(80);
-  const row = (name) => all(main, (n) => n.className.startsWith?.('proc-group') && n.textContent.includes(name))[0];
+  const row = (name) => all(main, (n) => hasCls(n, 'pitem') && n.textContent.includes(name))[0];
   assert.ok(row('OpenAI') && row('Counter-Strike 2'), 'список прочитан сам, без кнопки');
   assert.equal(row('svchost.exe'), undefined, 'процессы Windows не мешают');
-  assert.match(row('Counter-Strike 2').textContent, /не запущена/);
-  const pick = all(row('OpenAI'), (n) => n.tag === 'select')[0];
-  pick.value = 'direct'; fire(pick, 'change'); await tick();
-  assert.deepEqual(calls.filter((c) => c[0] === 'appAssign').at(-1), ['appAssign', 'family:openai', 'direct']);
+  const last = (m) => plain(calls.filter((c) => c[0] === m).at(-1));
+  for (const name of ['По правилам', 'VPN (TUN)', 'Прокси', 'Напрямую']) assert.ok(button(row('OpenAI'), name), name);
+  fire(button(row('OpenAI'), 'Напрямую'), 'click'); await tick();
+  assert.deepEqual(last('appAssign'), ['appAssign', 'family:openai', 'direct']);
+  fire(button(row('OpenAI'), 'Прокси'), 'click'); await tick();
+  assert.deepEqual(last('appAssign'), ['appAssign', 'family:openai', 'only-proxy']);
+  const was = calls.length;
+  fire(button(row('Counter-Strike 2'), 'По правилам'), 'click'); await tick();
+  assert.equal(calls.slice(was).filter((c) => c[0] === 'appAssign').length, 0, 'уже выбранное ничего не меняет');
+  fire(all(row('OpenAI'), (n) => hasCls(n, 'proc-caret'))[0], 'click'); await tick();
+  const pick = all(row('OpenAI'), (n) => hasCls(n, 'appset'))[0];
+  pick.value = 'claude'; fire(pick, 'change'); await tick();
+  assert.deepEqual(last('appAssign'), ['appAssign', 'family:openai', 'claude'], 'набор выбирается под стрелкой');
   fire(button(main, 'Добавить файл'), 'click'); await tick(80);
-  assert.deepEqual(plain(calls.filter((c) => c[0] === 'appFiles').at(-1)), ['appFiles', ['D:\\Games\\bar.exe'], 'proxy']);
+  assert.deepEqual(last('appFiles'), ['appFiles', ['D:\\Games\\bar.exe'], 'proxy']);
+  const hand = all(main, (n) => n.tag === 'input' && /game\.exe или/.test(n.attrs.placeholder ?? ''))[0];
+  hand.value = 'foo, C:\\G\\x.exe'; fire(hand, 'keydown', { key: 'Enter' }); await tick(80);
+  assert.deepEqual(last('appFiles'), ['appFiles', ['foo.exe', 'C:\\G\\x.exe'], 'proxy']);
+  // прежний файл со списком и просто имена
+  const by = t.appsFrom(JSON.stringify([{ exe: 'a.exe', mode: 'direct' }, { exe: 'b.exe', mode: 'vpn', server: 'proto:hy2' }, { exe: 'c.exe', mode: 'vpn', server: 'чужой' }, { exe: 'd.exe', mode: 'proxy' }]));
+  assert.deepEqual(plain([...by]), [['direct', ['a.exe']], ['proto:hy2', ['b.exe']], ['proxy', ['c.exe']], ['only-proxy', ['d.exe']]]);
+  assert.deepEqual(plain([...t.appsFrom('one\ntwo.exe')]), [['proxy', ['one.exe', 'two.exe']]]);
+  fire(button(main, 'Очистить'), 'click'); await tick();
+  assert.equal(calls.some((c) => c[0] === 'appClear'), false, 'настроенных нет — очищать нечего');
+});
+
+test('Приложения: сервер под названием, папка отсутствующих программ меняется целиком', async () => {
+  const { b, t, calls, main } = await boot();
+  const sid = b.state.servers[0].id, route = { by: 'set', to: sid, set: 'Мои программы: A', id: 'my-1' };
+  const G = (key, name, more) => ({ key, name, family: '', kind: '', sure: true, count: 0, proof: [], notes: [], routes: [{ by: 'rules', to: 'rules' }], products: [{ key, name, main: 'C:\\' + name + '.exe', where: 'C:\\', procs: [] }], ...more });
+  const stray = (exe) => G('exe:' + exe, exe, { stray: true, manual: true, exes: [exe], set: 'my-2', routes: [{ by: 'set', to: 'direct', set: 'Мои программы напрямую', id: 'my-2' }] });
+  t.mock('appGroups', () => ({ rev: String(calls.length), list: [G('dir:tool', 'Tool', { set: 'my-1', routes: [route] }), G('dir:old', 'Old', { routes: [{ by: 'app', to: 'proxy', server: '' }] }), stray('putty.exe'), stray('ssh.exe')] }));
+  await b.setSettings({ setExtras: { 'my-1': { name: 'Мои программы: A', quick: true, members: [] }, 'my-2': { name: 'Мои программы напрямую', quick: true, members: [] } }, serviceSets: { 'my-1': sid, 'my-2': 'direct' } }); await tick();
+  t.setPage('apps'); t.draw(); await tick(80);
+  const row = (name) => all(main, (n) => hasCls(n, 'pitem') && n.textContent.includes(name))[0], on = (name) => all(row(name), (n) => n.tag === 'button' && hasCls(n, 'on'))[0]?.textContent;
+  assert.deepEqual([on('Tool'), on('Old'), on('Удалённый доступ')], ['VPN (TUN)', 'Прокси', 'Напрямую']);
+  const last = (m) => plain(calls.filter((c) => c[0] === m).at(-1));
+  const pick = all(row('Tool'), (n) => hasCls(n, 'appsrv'))[0];
+  pick.value = ''; fire(pick, 'change'); await tick(80);
+  assert.deepEqual(last('appAssign'), ['appAssign', 'dir:tool', 'proxy'], 'сервер как у основного');
+  fire(button(row('Удалённый доступ'), 'По правилам'), 'click'); await tick(80);
+  assert.deepEqual(last('appMove'), ['appMove', ['exe:putty.exe', 'exe:ssh.exe'], '']);
+  assert.deepEqual(plain(t.appsFile().apps), [{ name: 'Tool', exe: 'Tool.exe', path: 'C:\\Tool.exe', mode: 'vpn', server: sid }, { name: 'Old', exe: 'Old.exe', path: 'C:\\Old.exe', mode: 'proxy' },
+    { name: 'putty.exe', exe: 'putty.exe.exe', path: 'C:\\putty.exe.exe', mode: 'direct' }, { name: 'ssh.exe', exe: 'ssh.exe.exe', path: 'C:\\ssh.exe.exe', mode: 'direct' }]);
+  fire(button(main, 'Очистить'), 'click'); await tick(80);
+  assert.deepEqual(last('appClear'), ['appClear']);
 });
 
 test('Наборы: свой набор создаётся, защита включается щитом, маршрут объясняется', async () => {
