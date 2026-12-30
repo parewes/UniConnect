@@ -14,7 +14,8 @@ import (
 type procInfo struct {
 	pid, parent uint32
 	exe, path   string
-	born        int64 // время запуска: номер родителя мог достаться другому процессу
+	born        int64  // время запуска: номер родителя мог достаться другому процессу
+	session     uint32 // 0 — служба Windows, без окна
 }
 
 // Процессы самой Windows: их соединения — это работа системы, и правило по имени svchost.exe задело бы всё сразу.
@@ -74,39 +75,4 @@ func procTree(list []procInfo) (out []procInfo, depth map[uint32]int) {
 	}
 	walk(roots, 0)
 	return
-}
-
-// Processes — список для окна.
-func (b *Backend) Processes() L {
-	conns := map[string]map[string]int{} // программа → выход → сколько соединений
-	for _, c := range b.coreConns() {
-		exe := strings.ToLower(Str(c["process"]))
-		if conns[exe] == nil {
-			conns[exe] = map[string]int{}
-		}
-		conns[exe][Str(c["outbound"])]++
-	}
-	list, depth := procTree(osProcesses())
-	names := map[uint32]string{}
-	for _, p := range list {
-		names[p.pid] = p.exe
-	}
-	out := L{}
-	for _, p := range list {
-		own := pathInside(p.path, b.RootDir, b.RuntimeDir)
-		about, company := fileAbout(p.path)
-		m := M{"pid": int(p.pid), "exe": p.exe, "path": p.path, "depth": depth[p.pid], "kind": procKind(p.exe, own), "about": about, "company": company}
-		if depth[p.pid] > 0 {
-			m["parent"] = names[p.parent]
-		}
-		if c := conns[strings.ToLower(p.exe)]; c != nil {
-			ways := M{}
-			for way, n := range c {
-				ways[way] = n
-			}
-			m["conns"] = ways
-		}
-		out = append(out, m)
-	}
-	return out
 }

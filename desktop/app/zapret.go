@@ -784,7 +784,7 @@ func (b *Backend) onVPN() (sets, exes []string) {
 			chosen[id] = "proxy"
 		}
 	}
-	for _, s := range ActiveRuleSets(chosen) {
+	for _, s := range AllSets(chosen, Obj(set["setExtras"])) {
 		for _, e := range StrList(s["apps"]) {
 			exes = append(exes, strings.ToLower(e))
 		}

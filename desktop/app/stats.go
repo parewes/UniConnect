@@ -109,7 +109,7 @@ func parseClash(j M) (up, down, mem float64, list []M) {
 			out = Str(ch[0])
 		}
 		list = append(list, M{"id": c["id"], "start": start.UnixMilli(), "network": Str(md["network"]), "host": OrS(Str(md["host"]), Str(md["destinationIP"])),
-			"ip": Str(md["destinationIP"]), "port": num(md["destinationPort"]), "process": proc, "inbound": Str(md["type"]), "outbound": out,
+			"ip": Str(md["destinationIP"]), "port": num(md["destinationPort"]), "process": proc, "path": Str(md["processPath"]), "inbound": Str(md["type"]), "outbound": out,
 			"rule": Str(c["rule"]), "up": num(c["upload"]), "down": num(c["download"])})
 	}
 	return num(j["uploadTotal"]), num(j["downloadTotal"]), num(j["memory"]), list

@@ -140,19 +140,20 @@ func (b *Backend) groupTargets() []M {
 	return out
 }
 
-// normalizeSetExtras — свои домены, шаблоны и программы наборов. Непонятные строки не сохраняются, причина возвращается.
+// normalizeSetExtras — свои наборы и то, что человек добавил в наборы каталога: домены, шаблоны и программы. Непонятные строки не
+// сохраняются, причина возвращается.
 func normalizeSetExtras(in M) (M, []error) {
 	out := M{}
 	var errs []error
 	for id, v := range in {
 		m := Obj(v)
-		if RuleSets[id] == nil || m == nil {
+		if m == nil || !KnownSet(id, in) {
 			continue
 		}
 		var keep []string
 		for _, line := range StrList(m["domains"]) {
 			line = strings.TrimSpace(line)
-			if line == "" || len(keep) >= 500 {
+			if line == "" || len(keep) >= 2000 {
 				continue
 			}
 			if _, err := ParseUserRule(line); err != nil {
@@ -167,30 +168,52 @@ func normalizeSetExtras(in M) (M, []error) {
 				apps = append(apps, e)
 			}
 		}
-		if keep, apps = uniqStr(keep), uniqStr(apps); len(keep)+len(apps) > 0 {
-			out[id] = M{"domains": ToL(keep), "apps": ToL(apps)}
+		members, have := L{}, map[string]bool{}
+		for _, x := range objs(m["members"]) {
+			if x = normalizeMember(x); x != nil && !have[Str(x["key"])] && len(members) < 300 {
+				have[Str(x["key"])] = true
+				members = append(members, x)
+			}
 		}
+		keep, apps = uniqStr(keep), uniqStr(apps)
+		if len(keep)+len(apps)+len(members) == 0 && !IsMySet(id) {
+			continue
+		}
+		one := M{"domains": ToL(keep), "apps": ToL(apps), "members": members}
+		if IsMySet(id) {
+			name := []rune(strings.TrimSpace(Str(m["name"])))
+			one["name"] = OrS(string(name[:min(len(name), 60)]), "Мой набор")
+			one["order"], _ = Num(m["order"])
+			if Truthy(m["quick"]) {
+				one["quick"] = true
+			}
+		}
+		out[id] = one
 	}
 	return out, errs
 }
 
-// SetSetExtras — сохранить свои домены и программы одного набора.
+// SetSetExtras — сохранить состав одного набора. Чего в v нет, то остаётся как было.
 func (b *Backend) SetSetExtras(id string, v M) (M, error) {
-	if RuleSets[id] == nil {
-		return nil, fmt.Errorf("Набор не найден")
-	}
-	one, errs := normalizeSetExtras(M{id: v})
-	if err := JoinErrs(errs); err != nil {
-		return nil, err
-	}
 	b.mu.Lock()
 	all := CopyM(Obj(b.settings()["setExtras"]))
+	b.mu.Unlock()
 	if all == nil {
 		all = M{}
 	}
-	b.mu.Unlock()
+	if !KnownSet(id, all) {
+		return nil, fmt.Errorf("Набор не найден")
+	}
+	was := Obj(all[id])
+	one, errs := normalizeSetExtras(M{id: Merge(was, v)})
+	if err := JoinErrs(errs); err != nil {
+		return nil, err
+	}
 	delete(all, id)
 	if x := Obj(one[id]); x != nil {
+		if s := strings.TrimSpace(Str(v["name"])); s != "" && s != Str(was["name"]) {
+			delete(x, "quick") // названный человеком набор больше не «Мои программы …»: сам он не исчезнет
+		}
 		all[id] = x
 	}
 	if err := b.SetSettings(M{"setExtras": all}); err != nil {

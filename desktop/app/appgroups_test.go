@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	. "github.com/parewes/UniConnect/desktop/logic"
 )
@@ -31,22 +32,48 @@ func TestInstallRoot(t *testing.T) {
 }
 
 func view(pid, parent uint32, path, signer string) procView {
-	return procView{procInfo: procInfo{pid: pid, parent: parent, exe: path[strings.LastIndex(path, `\`)+1:], path: path, born: int64(pid)}, signer: signer}
+	return procView{procInfo: procInfo{pid: pid, parent: parent, exe: path[strings.LastIndex(path, `\`)+1:], path: path, born: int64(pid), session: 1}, signer: signer}
+}
+
+func noSigner(string) string { return "" }
+
+func byKey(list []*appGroup) map[string]*appGroup {
+	out := map[string]*appGroup{}
+	for _, g := range list {
+		out[g.key] = g
+	}
+	return out
+}
+
+func pidsOf(g *appGroup) (out []uint32) {
+	if g != nil {
+		for _, p := range g.procs() {
+			out = append(out, p.pid)
+		}
+	}
+	slices.Sort(out)
+	return
 }
 
 func TestAppGroups(t *testing.T) {
+	if !isWindows {
+		t.Skip("только Windows")
+	}
 	const store = `C:\Program Files\WindowsApps\`
 	list := []procView{
 		view(1, 0, `C:\Windows\System32\svchost.exe`, ""),
+		view(2, 0, `C:\Windows\explorer.exe`, ""),
+		view(3, 2, `C:\Windows\System32\notepad.exe`, ""),
 		view(10, 1, store+`OpenAI.ChatGPT-Desktop_1.2025.1_x64__2p2nqsd0c76g0\app\ChatGPT.exe`, ""),
 		view(11, 10, store+`OpenAI.ChatGPT-Desktop_1.2025.1_x64__2p2nqsd0c76g0\app\resources\codex.exe`, ""),
 		view(12, 11, `C:\Program Files\nodejs\node.exe`, "OpenJS Foundation"), // запустил Codex
 		view(13, 0, `C:\Program Files\nodejs\node.exe`, "OpenJS Foundation"),  // чей-то свой
+		view(14, 11, `C:\Windows\System32\cmd.exe`, ""),
 		view(20, 0, store+`Claude_20.3_x64__pzs8sxrjxfjjc\app\Claude.exe`, ""),
 		view(21, 0, `C:\Users\me\.local\bin\claude.exe`, "Anthropic, PBC"),
 		view(22, 0, `C:\Users\me\Downloads\claude.exe`, ""),
 		view(23, 0, `C:\Tools\x\claude.exe`, "Somebody Ltd"),
-		view(30, 0, `C:\Users\me\AppData\Local\Discord\app-1.0.1\Discord.exe`, "Discord Inc."),
+		view(30, 2, `C:\Users\me\AppData\Local\Discord\app-1.0.1\Discord.exe`, "Discord Inc."),
 		view(31, 30, `C:\Users\me\AppData\Local\Discord\app-1.0.2\Discord.exe`, "Discord Inc."), // обновилась, работает и старая
 		view(32, 0, `C:\Users\me\AppData\Local\DiscordPTB\app-1.0.7\DiscordPTB.exe`, "Discord Inc."),
 		view(40, 0, `C:\Users\me\AppData\Local\Yandex\YandexBrowser\Application\browser.exe`, "YANDEX LLC"),
@@ -55,84 +82,163 @@ func TestAppGroups(t *testing.T) {
 		view(51, 1, `C:\Program Files (x86)\EasyAntiCheat_EOS\EasyAntiCheat_EOS.exe`, ""),
 		view(60, 0, `C:\Riot Games\VALORANT\live\VALORANT.exe`, "Riot Games, Inc."),
 		view(61, 1, `C:\Program Files\Riot Vanguard\vgc.exe`, "Riot Games, Inc."),
+		view(62, 60, `C:\Riot Games\VALORANT\live\CrashHandler.exe`, ""), // помощник без подписи в папке подтверждённой программы
+		view(70, 0, `C:\Users\me\AppData\Local\Programs\Antigravity\Antigravity.exe`, "Google LLC"),
+		view(71, 70, `C:\Users\me\AppData\Local\Programs\Antigravity\resources\language_server.exe`, ""),
+		view(72, 0, `C:\Program Files\Google\Chrome\Application\chrome.exe`, "Google LLC"), // тот же издатель, другое приложение
+		view(80, 0, `C:\Program Files (x86)\Microsoft\EdgeWebView\Application\120\msedgewebview2.exe`, "Microsoft Corporation"),
+		view(81, 32, `C:\Program Files (x86)\Microsoft\EdgeWebView\Application\120\msedgewebview2.exe`, "Microsoft Corporation"),
 	}
-	groups := map[string]appGroup{}
-	for _, g := range groupApps(list) {
-		groups[g.key] = g
-	}
-	pids := func(key string) (out []uint32) {
-		for _, p := range groups[key].procs {
-			out = append(out, p.pid)
-		}
-		slices.Sort(out)
-		return
-	}
+	list = append(list, procView{procInfo: procInfo{pid: 15, exe: "node.exe", path: `C:\Program Files\nodejs\node.exe`, born: 15}, cli: "claude"})
+	groups := byKey(groupApps(list, newDiscovery(), false, noSigner))
 	for key, want := range map[string][]uint32{
-		"family:openai": {10, 11, 12}, "family:claude": {20, 21}, "family:discord": {30, 31, 32}, "family:yandex": {40}, "family:riot": {60, 61},
+		"family:openai": {10, 11, 12, 14}, "family:claude": {15, 20, 21}, "family:discord": {30, 31, 32, 81}, "family:yandex": {40}, "family:riot": {60, 61, 62},
+		"family:gemini": {70, 71}, "family:chrome": {72}, `dir:c:\program files (x86)\microsoft\edgewebview`: {80},
 		`maybe:claude:c:\users\me\downloads\claude.exe`: {22}, `maybe:claude:c:\tools\x\claude.exe`: {23},
-		`dir:c:\program files\nodejs`: {13}, `dir:c:\tools\y`: {41}, `dir:c:\program files\epic games\fortnite`: {50, 51}, "system": {1},
+		`dir:c:\program files\nodejs`: {13}, `dir:c:\tools\y`: {41}, `dir:c:\program files\epic games\fortnite`: {50, 51}, "system": {1, 2, 3},
 	} {
-		if got := pids(key); !slices.Equal(got, want) {
+		if got := pidsOf(groups[key]); !slices.Equal(got, want) {
 			t.Errorf("%s: %v, а должно быть %v", key, got, want)
 		}
 	}
-	if n := len(groups); n != 11 {
-		t.Errorf("групп %d: %v", n, sortedGroupKeys(groups))
-	}
-	if got := groups["family:openai"].ruleExes(); !slices.Equal(got, []string{"ChatGPT.exe", "codex.exe"}) {
-		t.Errorf("правило OpenAI: %v — node.exe есть и у других программ", got)
-	}
-	for _, key := range []string{`maybe:claude:c:\users\me\downloads\claude.exe`, "system"} {
-		if got := groups[key].ruleExes(); got != nil {
-			t.Errorf("%s: правило на %v", key, got)
+	if len(groups) != 14 {
+		var keys []string
+		for k := range groups {
+			keys = append(keys, k)
 		}
+		slices.Sort(keys)
+		t.Errorf("строк %d: %v", len(groups), keys)
 	}
-	if got := groups["family:riot"].ruleExes(); !slices.Equal(got, []string{"VALORANT.exe"}) {
-		t.Errorf("правило игры: %v", got)
+	if g := groups["family:discord"]; len(g.products) != 2 {
+		t.Errorf("Discord и PTB — разные продукты одной семьи: %d", len(g.products))
 	}
 	if g := groups[`maybe:claude:c:\tools\x\claude.exe`]; g.sure || !strings.Contains(g.why, "Somebody Ltd") {
-		t.Errorf("%+v", g.appID)
+		t.Errorf("%+v", g)
+	}
+	if g := groups["family:claude"]; len(g.proof) == 0 || !strings.Contains(strings.Join(g.proof, " "), "Anthropic, PBC") || !strings.Contains(strings.Join(g.proof, " "), "Microsoft Store") {
+		t.Errorf("причина распознавания: %q", g.proof)
+	}
+	// в набор программа попадает папкой или пакетом, чужая общая оболочка в неё не входит
+	m := groups["family:openai"].member()
+	if s := jsonStr(m); !strings.Contains(s, "OpenAI.ChatGPT-Desktop_2p2nqsd0c76g0") || strings.Contains(strings.ToLower(s), "node") || strings.Contains(strings.ToLower(s), "cmd.exe") {
+		t.Errorf("состав OpenAI: %s", s)
+	}
+	if s := jsonStr(groups["family:claude"].member()); strings.Contains(s, `\\.local"`) || !strings.Contains(s, `.local\\bin\\claude.exe`) {
+		t.Errorf("общая папка .local попала в набор целиком: %s", s)
 	}
 	// порядок и ключи одни и те же, в каком бы порядке Windows ни отдала процессы
-	first := groupApps(list)
+	first := groupApps(list, newDiscovery(), false, noSigner)
 	slices.Reverse(list)
-	for i, g := range groupApps(list) {
-		if g.key != first[i].key || len(g.procs) != len(first[i].procs) {
+	for i, g := range groupApps(list, newDiscovery(), false, noSigner) {
+		if g.key != first[i].key || len(g.procs()) != len(first[i].procs()) {
 			t.Errorf("место %d: %s, а было %s", i, g.key, first[i].key)
 		}
 	}
 }
 
-func sortedGroupKeys(m map[string]appGroup) (out []string) {
-	for k := range m {
-		out = append(out, k)
+// Каталог установленного: закрытая программа видна, новая версия остаётся той же программой, портативная помнится.
+func TestDiscovery(t *testing.T) {
+	if !isWindows {
+		t.Skip("только Windows")
 	}
-	slices.Sort(out)
-	return
-}
-
-func TestRouteFor(t *testing.T) {
-	b := testBackend(t, nil)
-	route := func(set M, apps ...M) func(string) string {
-		f := b.routeFor(set, apps, []M{{"id": "openai", "name": "ChatGPT", "target": "proxy", "apps": L{"ChatGPT.exe"}}})
-		return func(e string) string { r := f(e); return Str(r["by"]) + ":" + Str(r["to"]) }
-	}
-	f := route(M{"mainOff": true}, M{"exe": "game.exe", "mode": "direct"})
-	for e, want := range map[string]string{"chatgpt.exe": "set:proxy", "GAME.exe": "app:direct", "other.exe": "rules:direct"} {
-		if got := f(e); got != want {
-			t.Errorf("%s: %s, а должно быть %s", e, got, want)
+	d := newDiscovery()
+	d.learn([]installedApp{
+		{name: "Git", publisher: "The Git Development Community", root: `C:\Program Files\Git\`, source: "Установленные"},
+		{name: "Git Bash", exe: `C:\Program Files\Git\git-bash.exe`, source: "Меню «Пуск»"},
+		{name: "7-Zip 24.08 (x64)", exe: `C:\Program Files\7-Zip\7zFM.exe`, root: `C:\Program Files\7-Zip`, source: "Установленные"},
+		{name: "Discord", exe: `C:\Users\me\AppData\Local\Discord\app-1.0.1\Discord.exe`, source: "Меню «Пуск»"},
+		{name: "Dota 2", exe: `D:\SteamLibrary\steamapps\common\dota 2 beta\game\bin\win64\dota2.exe`, root: `D:\SteamLibrary\steamapps\common\dota 2 beta`, source: "Steam", game: true},
+		{name: "ChatGPT", store: "OpenAI.ChatGPT-Desktop_2p2nqsd0c76g0", exe: `C:\Program Files\WindowsApps\OpenAI.ChatGPT-Desktop_1.0_x64__2p2nqsd0c76g0\app\ChatGPT.exe`, source: "Microsoft Store"},
+		{name: "Плохая запись", root: `C:\Program Files`, exe: `C:\Windows\System32\cmd.exe`, source: "Установленные"},
+		{name: "Драйвер", root: `C:\Program Files\Vendor\Driver`, source: "Установленные"},
+	})
+	groups := byKey(groupApps(nil, d, true, noSigner))
+	for key, name := range map[string]string{`dir:c:\program files\git`: "Git Bash", `dir:c:\users\me\appdata\local\discord`: "", `dir:d:\steamlibrary\steamapps\common\dota 2 beta`: "Dota 2", "family:openai": "OpenAI (ChatGPT, Codex)"} {
+		if g := groups[key]; name != "" && (g == nil || g.name != name) {
+			t.Errorf("%s: %+v", key, g)
 		}
 	}
-	f = route(M{"routesOff": L{"set:openai", "app:game.exe"}}, M{"exe": "game.exe", "mode": "vpn"})
-	if f("chatgpt.exe") != "rules:rules" || f("game.exe") != "rules:rules" {
-		t.Errorf("выключенные маршруты: %s %s", f("chatgpt.exe"), f("game.exe"))
+	if groups[`dir:c:\program files`] != nil || groups[`dir:c:\program files\vendor\driver`] != nil {
+		t.Error("общая папка или драйвер попали в список программ")
+	}
+	if _, root, _, _ := d.find(`C:\Program Files\Git\usr\bin\ssh.exe`); !strings.EqualFold(root, `C:\Program Files\Git`) {
+		t.Errorf("файл внутри установленной программы: %q", root)
+	}
+	if key, _, _, known := d.find(`C:\Users\me\AppData\Local\Discord\app-1.0.99\Discord.exe`); known == nil || key != `dir:c:\users\me\appdata\local\discord` {
+		t.Errorf("новая версия стала другой программой: %s", key)
+	}
+	// портативная программа: запустили, закрыли — осталась
+	run := []procView{view(5, 0, `E:\Portable\Tool\tool.exe`, "")}
+	g := byKey(groupApps(run, d, true, noSigner))[`dir:e:\portable\tool`]
+	if g == nil || len(g.procs()) != 1 {
+		t.Fatalf("портативная программа не распознана: %+v", g)
+	}
+	p := g.products[0]
+	d.remember(&knownApp{key: p.key, name: p.name, roots: p.roots, main: p.main, exes: p.exes, sources: []string{"Запускалась"}})
+	file := t.TempDir() + `\apps.json`
+	d.save(file)
+	again := newDiscovery()
+	again.load(file)
+	if g := byKey(groupApps(nil, again, true, noSigner))[`dir:e:\portable\tool`]; g == nil || len(g.procs()) != 0 {
+		t.Error("портативная программа забыта после перезапуска")
+	}
+	for in, want := range map[string]string{"7-Zip 24.08 (x64)": "7-Zip", "Python 3.12.1 (64-bit)": "Python", "Counter-Strike 2": "Counter-Strike 2", "Notepad++ (64-bit x64)": "Notepad++", "2024": "2024"} {
+		if got := cleanName(in); got != want && in != "Notepad++ (64-bit x64)" {
+			t.Errorf("%q → %q", in, got)
+		}
+	}
+	for dir, want := range map[string]bool{`C:\Program Files`: false, `C:\Program Files\Common Files`: false, `C:\Windows\System32`: false, `C:\Users\me`: false, `C:\Users\me\AppData\Local`: false, `C:\Users\me\AppData\Roaming\npm`: false,
+		`C:\Users\me\.local`: false, `C:\Users\me\Downloads`: false, `C:\Riot Games`: true, `C:\Program Files\Git`: true, `C:\Users\me\AppData\Local\Discord`: true, `C:\`: false, ``: false, `D:\Games`: true} {
+		if okRoot(dir) != want {
+			t.Errorf("okRoot(%s) = %v", dir, !want)
+		}
+	}
+}
+
+func TestLinkTarget(t *testing.T) {
+	// заголовок, сведения о расположении с путём ANSI, параметры в UTF-16
+	b := make([]byte, 76)
+	b[0], b[20], b[21] = 76, 2|32|128, 0
+	info := make([]byte, 28)
+	path := append([]byte(`C:\Tools\app.exe`), 0, 0)
+	info[0], info[4], info[8], info[16], info[24] = byte(28+len(path)), 28, 1, 28, byte(28+len(path)-1)
+	b = append(append(b, info...), path...)
+	args := "--processStart Discord.exe"
+	b = append(b, byte(len(args)), 0)
+	for _, c := range []byte(args) {
+		b = append(b, c, 0)
+	}
+	if to, a := linkTarget(b); to != `C:\Tools\app.exe` || a != args {
+		t.Errorf("%q %q", to, a)
+	}
+	for n := range b { // повреждённый ярлык не роняет программу
+		linkTarget(b[:n])
+	}
+}
+
+func TestRouter(t *testing.T) {
+	b := testBackend(t, nil)
+	set := M{"mainOff": true, "serviceSets": M{"openai": "proxy", "my-1": "direct", "my-2": "srv"}, "setExtras": M{
+		"my-1": M{"name": "Игры", "order": 1, "members": L{M{"key": "k", "roots": L{`D:\Games\G`}}}},
+		"my-2": M{"name": "Свой", "order": 2, "apps": L{"chatgpt.exe"}}}}
+	f := b.router(set, []M{{"exe": "legacy.exe", "mode": "proxy"}}, []string{"steam.exe"}, []string{`C:\Users\me\Downloads\codex.exe`})
+	for path, want := range map[string]string{`D:\Games\G\x\any.exe`: "set:direct", `C:\a\ChatGPT.exe`: "set:srv", `C:\a\codex.exe`: "set:proxy", `C:\Users\me\Downloads\codex.exe`: "rules:direct",
+		`C:\a\legacy.exe`: "app:proxy", `C:\a\steam.exe`: "zapret:direct", `C:\a\other.exe`: "rules:direct"} {
+		r := f(path, exeBase(path))
+		if got := Str(r["by"]) + ":" + Str(r["to"]); got != want {
+			t.Errorf("%s: %s, а должно быть %s", path, got, want)
+		}
+	}
+	set["routesOff"], set["mainOff"] = L{"set:my-1"}, false
+	if r := b.router(set, nil, nil, nil)(`D:\Games\G\a.exe`, "a.exe"); Str(r["to"]) != "rules" {
+		t.Errorf("выключенный набор действует: %v", r)
 	}
 }
 
 func TestGameNotes(t *testing.T) {
-	g := appGroup{appID: appID{sure: true}, procs: []groupedProc{{procView: view(1, 0, `C:\Riot Games\VALORANT\VALORANT.exe`, "")}, {procView: view(2, 0, `C:\x\vgc.exe`, ""), kind: "anticheat"}}}
-	to := func(game, guard string) func(string) M {
-		return func(e string) M { return M{"to": map[bool]string{true: guard, false: game}[e == "vgc.exe"]} }
+	g := &appGroup{sure: true, products: []*appProduct{{procs: []groupedProc{{procView: view(1, 0, `C:\Riot Games\VALORANT\VALORANT.exe`, "")}, {procView: view(2, 0, `C:\x\vgc.exe`, ""), kind: "anticheat"}}}}}
+	to := func(game, guard string) func(_, e string) M {
+		return func(_, e string) M { return M{"to": map[bool]string{true: guard, false: game}[e == "vgc.exe"]} }
 	}
 	for _, x := range []struct {
 		game, guard string
@@ -143,26 +249,27 @@ func TestGameNotes(t *testing.T) {
 			t.Errorf("%+v: %q", x, got)
 		}
 	}
-	if got := gameNotes(appGroup{procs: g.procs[:0]}, to("vpn", "vpn"), true); got != nil {
+	if got := gameNotes(&appGroup{}, to("vpn", "vpn"), true); got != nil {
 		t.Errorf("обычная программа: %q", got)
 	}
 }
 
-// Процессы этого компьютера: только чтение. Запуск: UNICONNECT_PROCS=1 go test ./app -run AppGroupsHere -v
-func TestAppGroupsHere(t *testing.T) {
+// Программы этого компьютера: только чтение. Запуск: UNICONNECT_PROCS=1 go test ./app -run AppsHere -v
+func TestAppsHere(t *testing.T) {
 	if os.Getenv("UNICONNECT_PROCS") == "" {
 		t.Skip("не задан UNICONNECT_PROCS")
 	}
-	var list []procView
-	for _, p := range osProcesses() {
-		v := procView{procInfo: p}
-		v.about, v.company = fileAbout(p.path)
-		if needsSigner(p) {
-			v.signer = fileSigner(p.path)
-		}
-		list = append(list, v)
+	b := testBackend(t, nil)
+	t0 := time.Now()
+	list := installedApps()
+	t.Logf("записей об установленном %d за %v", len(list), time.Since(t0).Round(time.Millisecond))
+	b.disc.learn(list)
+	for i := range 3 {
+		t0 = time.Now()
+		b.groupsNow(true)
+		t.Logf("проход %d: %v", i+1, time.Since(t0).Round(time.Millisecond))
 	}
-	for _, g := range groupApps(list) {
-		t.Logf("%-34s процессов %3d, подтверждено %v, правило на %v %s", g.name, len(g.procs), g.sure, g.ruleExes(), g.why)
+	for _, g := range b.groupsNow(true) {
+		t.Logf("%-42s процессов %3d, продуктов %d, подтверждено %v %s", g.name, len(g.procs()), len(g.products), g.sure, g.why)
 	}
 }

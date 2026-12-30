@@ -7,6 +7,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	. "github.com/parewes/UniConnect/desktop/logic"
 )
 
 var (
@@ -33,6 +35,20 @@ func fileSigner(path string) string {
 	}
 	signers.Store(key, name)
 	return name
+}
+
+func rememberSigner(key, name string) { signers.LoadOrStore(key, name) }
+
+// knownSigners — проверенные подписи: большие файлы не перечитываются при каждом запуске.
+func knownSigners() M {
+	out := M{}
+	signers.Range(func(k, v any) bool {
+		if len(out) < 500 {
+			out[k.(string)] = v
+		}
+		return true
+	})
+	return out
 }
 
 func signatureValid(path string) bool {

@@ -1073,8 +1073,9 @@ func (b *Backend) stopTimers() {
 
 func (b *Backend) startTimers() {
 	b.every(time.Minute, func() { b.subTick(); b.geoTick() })
-	b.every(5*time.Second, b.syncSeal)  // новая сетевая карта, запущенный Tailscale (live.go)
-	b.every(5*time.Second, b.proxyTick) // порт нашего прокси перестал отвечать (proxy.go)
+	b.every(5*time.Second, b.syncSeal)       // новая сетевая карта, запущенный Tailscale (live.go)
+	b.every(5*time.Second, b.proxyTick)      // порт нашего прокси перестал отвечать (proxy.go)
+	b.every(6*time.Second, b.watchProcesses) // новые программы (discover.go)
 	b.every(2*time.Minute, b.runHealth)
 	time.AfterFunc(1500*time.Millisecond, func() { b.safe(b.runHealth) })
 	c := b.subCfg()

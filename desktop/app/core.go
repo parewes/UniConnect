@@ -24,6 +24,8 @@ var reANSI = regexp.MustCompile(`\x1b\[[0-9;]*m`)
 // Core — процесс UniConnect Core: собственное ядро в одном из трёх профилей (cores.go).
 // Останавливается закрытием stdin: в Windows так адаптер TUN успевает удалиться.
 type Core struct {
+	geo          geoBook
+	readable     func(file string) error // читает ли ядро список правил; nil — не спрашивать
 	Dir, RootDir string
 	OnLog        func(string)
 	OnExit       func(code int, tail []string)
@@ -340,59 +342,6 @@ func download(rawURL, file string) error {
 	return os.Rename(part, file)
 }
 
-// EnsureRuleSets — скачать недостающие наборы правил (.srs); возвращает теги тех, что есть.
-func (c *Core) EnsureRuleSets(list []M, progress func(string)) map[string]bool {
-	_ = os.MkdirAll(c.RuleSetDir(), 0o755)
-	ok := map[string]bool{}
-	for _, r := range list {
-		file := filepath.Join(c.RuleSetDir(), Str(r["file"]))
-		if Str(r["file"]) == VoiceSetFile { // не скачивается: копия есть в самой программе
-			if c.ensureVoice() {
-				ok[Str(r["tag"])] = true
-			}
-			continue
-		}
-		if exists(file) || seedRuleSet(file) { // часть списков лежит в самой программе
-			ok[Str(r["tag"])] = true
-			continue
-		}
-		progress("Скачиваю набор правил " + Str(r["tag"]) + "…")
-		for _, u := range RulesetURLs(Str(r["kind"]), Str(r["name"])) {
-			if download(u, file) == nil {
-				ok[Str(r["tag"])] = true
-				break
-			}
-		}
-	}
-	return ok
-}
-
 var reSrs = regexp.MustCompile(`^(geosite|geoip)-(.+)\.srs$`)
-
-// RefreshRuleSets — перекачать уже скачанные наборы правил.
-func (c *Core) RefreshRuleSets(progress func(string, float64)) (total, ok int) {
-	entries, _ := os.ReadDir(c.RuleSetDir())
-	var files []string
-	for _, e := range entries {
-		if strings.HasSuffix(e.Name(), ".srs") {
-			files = append(files, e.Name())
-		}
-	}
-	for i, f := range files {
-		m := reSrs.FindStringSubmatch(f)
-		if m == nil {
-			continue
-		}
-		total++
-		progress("Обновляю наборы правил…", float64(i)/float64(len(files)))
-		for _, u := range RulesetURLs(m[1], m[2]) {
-			if download(u, filepath.Join(c.RuleSetDir(), f)) == nil {
-				ok++
-				break
-			}
-		}
-	}
-	return
-}
 
 var errNoCore = errors.New("Не найдено ядро UniConnect Core (uniconnect-core.exe рядом с программой). Переустановите программу.")

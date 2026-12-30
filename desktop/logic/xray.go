@@ -425,6 +425,7 @@ type GenInput struct {
 	AvailableRuleSets map[string]bool // nil — не проверять
 	Uni               bool
 	ServiceSets       []M
+	Fake              []string // файлы с именем известной программы, но без подписи её издателя: правило по имени их не берёт
 	// Маршруты-ползунки как селекторы: включаются и выключаются через API ядра, без перезапуска.
 	// Тогда в ServiceSets и Apps приходят и выключенные маршруты, а RoutesOff говорит, какие выключены.
 	RouteSwitch bool

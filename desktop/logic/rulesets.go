@@ -76,12 +76,25 @@ func WithExtras(sets []M, extras M) []M {
 			continue
 		}
 		rules, _ := ParseUserRules(StrList(ex["domains"]))
+		members := toMs(ex["members"])
 		sets[i] = Merge(set, M{
 			"match": ToL(uniq(append(StrList(set["match"]), rules...))),
-			"apps":  ToL(uniq(append(StrList(set["apps"]), StrList(ex["apps"])...))),
+			"apps":  ToL(uniq(append(append(StrList(set["apps"]), StrList(ex["apps"])...), MemberExes(members)...))),
 		})
+		if paths := MemberPaths(members); len(paths) > 0 {
+			sets[i]["paths"] = ToL(paths)
+		}
 	}
 	return sets
+}
+
+func toMs(v any) (out []M) {
+	for _, x := range Arr(v) {
+		if m := Obj(x); m != nil {
+			out = append(out, m)
+		}
+	}
+	return
 }
 
 // ActiveRuleSets — { id: target } → [{ id, name, match, target }]: «блок» раньше остальных.

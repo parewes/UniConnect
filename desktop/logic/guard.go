@@ -55,7 +55,7 @@ func guardRules(rules, who L, acts []guardAct, leak func(M) int) L {
 		r := Obj(x)
 		if n := leak(r); n != leakNo {
 			match := Merge(r)
-			for _, k := range []string{"action", "outbound", "server"} {
+			for _, k := range []string{"action", "outbound", "server", "name"} {
 				delete(match, k)
 			}
 			for _, a := range acts {

@@ -185,7 +185,10 @@ type Backend struct {
 
 	core          *Core
 	zapret        *Zapret
-	tg            *tgWS // Telegram через WebSocket (nil — в тестах)
+	disc          *discovery  // установленные и запускавшиеся программы
+	onlyGuard     atomic.Bool // VPN и маршруты выключены, ядро осталось ради защиты наборов
+	cliSeen       sync.Map    // процесс node → чья это консольная программа
+	tg            *tgWS       // Telegram через WebSocket (nil — в тестах)
 	zmu           sync.Mutex
 	ubBusy        any    // идёт «Проверить обход»: {serverId, done, total}
 	mainSwitch    bool   // основное подключение переключается без перезапуска ядра (режим Clash)
@@ -255,6 +258,7 @@ func New(dataDir, runtimeDir, rootDir string, emit func(string, any)) *Backend {
 	b := &Backend{DataDir: dataDir, RuntimeDir: runtimeDir, RootDir: rootDir, Emit: emit,
 		started: time.Now(), status: M{"state": "off"}, pings: M{}, pingAt: M{}, pingHow: M{}, health: M{}, reserved: map[int]bool{}, autoBad: map[string]time.Time{}, tempSem: make(chan struct{}, 3)}
 	b.core = &Core{Dir: runtimeDir, RootDir: rootDir, OnLog: b.onCoreLog, OnExit: b.onCoreExit}
+	b.core.readable = b.core.ruleSetReadable
 	b.kill = &KillSwitch{Log: b.Log, Programs: func() []string { exe, _ := os.Executable(); return []string{b.core.Bin(), exe} },
 		GetSaved: func() L { b.mu.Lock(); defer b.mu.Unlock(); return Arr(b.state["killSaved"]) },
 		Persist: func(v L) {
@@ -271,6 +275,7 @@ func New(dataDir, runtimeDir, rootDir string, emit func(string, any)) *Backend {
 	b.quality, b.smart = newQualityBook(filepath.Join(dataDir, "quality.json")), newSmartCtl()
 	b.zapret = newZapret(b)
 	b.tg = newTgWS(b)
+	b.disc = newDiscovery()
 	UniAvailable = b.core.Installed() // один раз, пока окно ещё не подключено
 	return b
 }
@@ -312,6 +317,14 @@ func (b *Backend) Init() {
 	}
 	set["setExtras"], _ = normalizeSetExtras(Obj(set["setExtras"]))
 	st["settings"] = set
+	moved := migrateSets(st, func(id string) string {
+		for _, s := range objs(st["servers"]) {
+			if Str(s["id"]) == id {
+				return Str(s["name"])
+			}
+		}
+		return "сервер"
+	})
 	st["zapret"] = normalizeZapret(Obj(saved["zapret"]))
 	st["proxyOwned"] = Truthy(saved["proxyOwned"])
 	if Str(saved["apiSecret"]) == "" {
@@ -321,7 +334,10 @@ func (b *Backend) Init() {
 	b.state = st
 	b.mu.Unlock()
 	b.core.SetProfile(Str(set["coreProfile"]))
-	if b.dropDuplicateSubs() > 0 {
+	if moved > 0 {
+		b.Log(fmt.Sprintf("Правила программ и доменов перенесены в наборы: %d. Прежние записи сохранены в настройках (beforeSets).", moved))
+	}
+	if b.dropDuplicateSubs() > 0 || moved > 0 {
 		b.save()
 	}
 	b.healRefs() // отпечатки серверов для маршрутов: и для настроек прежних версий тоже
@@ -338,6 +354,7 @@ func (b *Backend) Init() {
 	}
 	b.startTimers()
 	go b.smartLoop()
+	go b.discoverLoop()
 	go b.safe(func() {
 		b.zapret.Info()
 		if Truthy(Path(b.state, "zapret", "enabled")) {
@@ -435,6 +452,9 @@ func (b *Backend) setStatus(state string, extra M) {
 	b.mu.Lock()
 	prev := Str(b.status["state"])
 	b.status = Merge(M{"state": state}, extra)
+	if delete(b.status, "onlyGuard"); state == "on" && b.onlyGuard.Load() {
+		b.status["onlyGuard"] = true
+	}
 	st := Copy(b.status)
 	b.mu.Unlock()
 	if state == "on" || state == "error" { // «off» бывает и посреди восстановления после сбоя: там прямой выход ещё закрыт
@@ -590,8 +610,8 @@ func (b *Backend) PublicState() M {
 		tunReady = b.admin || tunRightsReady(b.core.Bin())
 	}
 	out := M{
-		"servers": srv, "subscriptions": subs, "serviceSetCatalog": RuleSetCatalog(), "telegramProxies": tgs,
-		"hwid": s["hwid"], "geoUpdatedAt": s["geoUpdatedAt"], "selectedServerId": s["selectedServerId"], "profile": s["profile"],
+		"servers": srv, "subscriptions": subs, "serviceSetCatalog": setCatalog(Obj(b.settings()["setExtras"])), "telegramProxies": tgs,
+		"hwid": s["hwid"], "geoUpdatedAt": s["geoUpdatedAt"], "geoError": s["geoError"], "selectedServerId": s["selectedServerId"], "profile": s["profile"],
 		"profilePresets": PresetInfo(), "profiles": profs, "apps": apps, "protocols": ToL(uniqStr(protos)), "settings": set,
 		"status": b.status, "admin": b.admin, "tunReady": tunReady, "pings": b.pings, "pingAt": b.pingAt, "pingHow": b.pingHow, "health": b.health, "quality": b.qualityNow,
 		"pinging": nilIfEmpty(b.pingRun), "lanAddresses": ToL(lanAddresses()), "ports": nilIfEmpty(b.ports), "platform": osName,
@@ -869,7 +889,10 @@ func (b *Backend) SetSettings(patch M) error {
 	}
 	if g := Obj(patch["guard"]); g != nil {
 		next["guard"] = normalizeGuard(Merge(CopyM(Obj(old["guard"])), g))
-		defer b.guardSync() // сразу применить к брандмауэру
+		defer b.guardSync()                                                                    // сразу применить к брандмауэру
+		if b.onlyGuard.Load() && !guardNeedsCore(Obj(next["guard"]), Obj(next["setExtras"])) { // защиту выключили: ядру сторожить нечего
+			defer func() { go b.safe(b.Disconnect) }()
+		}
 	}
 	if p := Obj(patch["ping"]); p != nil {
 		next["ping"] = normalizePing(Merge(CopyM(Obj(old["ping"])), p))

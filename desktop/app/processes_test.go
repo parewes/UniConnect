@@ -31,9 +31,11 @@ func TestOwnProcess(t *testing.T) {
 	b := testBackend(t, M{})
 	self, _ := os.Executable()
 	name := filepath.Base(self)
-	for _, p := range objs(b.Processes()) {
-		if strings.EqualFold(Str(p["exe"]), name) && Int(p["pid"]) == os.Getpid() {
-			return
+	for _, g := range b.groupsNow(false) {
+		for _, p := range g.procs() {
+			if strings.EqualFold(p.exe, name) && int(p.pid) == os.Getpid() {
+				return
+			}
 		}
 	}
 	t.Error("нет самой проверки")

@@ -60,9 +60,10 @@ func TestSeedKeepsUpdatedList(t *testing.T) {
 	c := &Core{Dir: t.TempDir()}
 	_ = os.MkdirAll(c.RuleSetDir(), 0o755)
 	file := filepath.Join(c.RuleSetDir(), "geoip-pl.srs")
-	_ = os.WriteFile(file, []byte("новый"), 0o644)
+	newer := string(srsOf("новый"))
+	_ = os.WriteFile(file, []byte(newer), 0o644)
 	ok := c.EnsureRuleSets([]M{{"tag": "geoip-pl", "kind": "geoip", "name": "pl", "file": "geoip-pl.srs"}}, func(s string) { t.Error(s) })
-	if got, _ := os.ReadFile(file); !ok["geoip-pl"] || string(got) != "новый" {
+	if got, _ := os.ReadFile(file); !ok["geoip-pl"] || string(got) != newer {
 		t.Errorf("список заменён копией из программы: %q", got)
 	}
 }

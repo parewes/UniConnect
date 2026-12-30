@@ -13,7 +13,22 @@ const voiceIP = "102.37.57.54" // адрес из списка голосово�
 // Маленькая модель ядра: ведёт соединение по правилам сверху вниз, как sing-box, и говорит, куда оно попадёт.
 type conn struct{ exe, host, ip string }
 
+func (c conn) path() string {
+	if strings.Contains(c.exe, `\`) {
+		return c.exe
+	}
+	return `C:\Apps\` + c.exe
+}
+
 func fitsRule(r M, c conn, mode string) bool {
+	if Truthy(r["invert"]) {
+		r = Merge(r)
+		delete(r, "invert")
+		return !fitsRule(r, c, mode)
+	}
+	if p := StrList(r["process_path"]); len(p) > 0 && !slices.ContainsFunc(p, func(x string) bool { return strings.EqualFold(x, c.path()) }) {
+		return false
+	}
 	if Str(r["type"]) == "logical" {
 		n := 0
 		list := Arr(r["rules"])
@@ -33,7 +48,7 @@ func fitsRule(r M, c conn, mode string) bool {
 	if in := StrList(r["inbound"]); len(in) > 0 && !slices.Contains(in, "in-tun") {
 		return false
 	}
-	if p := StrList(r["process_path_regex"]); len(p) > 0 && !slices.ContainsFunc(p, func(x string) bool { return regexp.MustCompile(x).MatchString(`C:\Apps\` + c.exe) }) {
+	if p := StrList(r["process_path_regex"]); len(p) > 0 && !slices.ContainsFunc(p, func(x string) bool { return regexp.MustCompile(x).MatchString(c.path()) }) {
 		return false
 	}
 	addr := []string{"domain", "domain_suffix", "domain_keyword", "domain_regex", "rule_set", "ip_cidr", "ip_is_private"}

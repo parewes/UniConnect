@@ -13,7 +13,20 @@ import (
 // выключено кнопкой на главной: тогда всё остальное идёт напрямую, а маршруты — через свои серверы.
 
 // под mu
-func (b *Backend) routesOff() []string { return StrList(b.settings()["routesOff"]) }
+func (b *Backend) routesOff() []string {
+	set := b.settings()
+	if !b.onlyGuard.Load() {
+		return StrList(set["routesOff"])
+	}
+	var all []string // «только защита»: выключены все маршруты, выбор человека при этом не меняется
+	for id := range Obj(set["serviceSets"]) {
+		all = append(all, "set:"+id)
+	}
+	for _, a := range objs(b.state["apps"]) {
+		all = append(all, "app:"+strings.ToLower(Str(a["exe"])))
+	}
+	return all
+}
 
 // под mu: наборы сервисов без выключенных ползунками
 func (b *Backend) activeServiceSets(set M) M {

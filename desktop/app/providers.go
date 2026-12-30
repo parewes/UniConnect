@@ -245,43 +245,19 @@ func (b *Backend) providerTick() {
 	}
 }
 
-// под mu: профиль + включённые правила провайдеров (без повторов)
+// под mu: профиль человека и отдельно от него — включённые профили провайдеров. Они ложатся после своих правил и их не меняют.
 func (b *Backend) profileWithProviders(profile M) M {
-	var on []M
+	list := L{}
 	for _, y := range b.providerList() {
 		if Truthy(y["enabled"]) {
-			on = append(on, y)
+			list = append(list, M{"id": y["id"], "rules": y["rules"]})
 		}
 	}
-	if len(on) == 0 {
+	if len(list) == 0 {
 		return profile
 	}
-	rules := CopyM(Obj(profile["rules"]))
-	for _, g := range []string{"direct", "proxy", "block"} {
-		gr := CopyM(Obj(rules[g]))
-		for _, k := range []string{"domains", "ips"} {
-			seen := map[string]bool{}
-			list := L{}
-			add := func(e string) {
-				if e != "" && !seen[strings.ToLower(e)] {
-					seen[strings.ToLower(e)] = true
-					list = append(list, e)
-				}
-			}
-			for _, e := range StrList(gr[k]) {
-				add(e)
-			}
-			for _, y := range on {
-				for _, e := range StrList(Obj(Obj(y["rules"])[g])[k]) {
-					add(e)
-				}
-			}
-			gr[k] = list
-		}
-		rules[g] = gr
-	}
 	out := CopyM(profile)
-	out["rules"] = rules
+	out["provided"] = list
 	return out
 }
 
@@ -310,5 +286,5 @@ func (b *Backend) providerFromSubRules(sub M, name string, rules M, n int) {
 	}
 	b.state["providerRules"] = append(Arr(b.state["providerRules"]), M{"id": uid(), "name": title, "kind": "sub", "subId": sub["id"],
 		"enabled": false, "action": "proxy", "rules": rules, "updatedAt": time.Now().UnixMilli()})
-	go b.Log(fmt.Sprintf("Подписка «%s» прислала свои правила маршрутизации (%d записей). Они в Маршрутизация → «Правила провайдеров», включаются одним нажатием.", sub["name"], n))
+	go b.Log(fmt.Sprintf("Подписка «%s» прислала свои правила маршрутизации (%d записей). Они в «Маршрутизация → Профили → Профили провайдеров», включаются одним нажатием.", sub["name"], n))
 }

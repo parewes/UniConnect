@@ -82,15 +82,15 @@ func TestStrictOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := res.Config
-	order := []int{
-
-		ruleIndex(cfg, func(r M) bool { return hasProc(r, "bank.exe") && Str(r["outbound"]) == "direct" }),
-		ruleIndex(cfg, func(r M) bool { return hasProc(r, "chrome.exe") && Str(r["outbound"]) == "rt-app-chrome.exe" }),
+	order := []int{ // свои исключения → Zapret → сайты наборов → программы → профиль
 		ruleIndex(cfg, func(r M) bool { return hasDomain(r, "mail.example.com") && Str(r["outbound"]) == "S-c" }),
 		ruleIndex(cfg, func(r M) bool { return hasDomain(r, "bad.example.org") && Str(r["action"]) == "reject" }),
 		ruleIndex(cfg, func(r M) bool { return hasDomain(r, "discord.com") && Str(r["outbound"]) == "direct" }),
 		ruleIndex(cfg, func(r M) bool { return hasDomain(r, "youtube.com") && Str(r["outbound"]) == "rt-set-yt" }),
 		ruleIndex(cfg, func(r M) bool { return hasDomain(r, "roblox.com") && Str(r["outbound"]) == "rt-set-rb" }),
+		ruleIndex(cfg, func(r M) bool { return hasProc(r, "bank.exe") && Str(r["outbound"]) == "direct" }),
+		ruleIndex(cfg, func(r M) bool { return hasProc(r, "chrome.exe") && Str(r["outbound"]) == "rt-app-chrome.exe" }),
+		ruleIndex(cfg, func(r M) bool { return hasProc(r, "yt.exe") && Str(r["outbound"]) == "rt-set-yt" }),
 		ruleIndex(cfg, func(r M) bool { return Str(r["network"]) == "udp" && Str(r["action"]) == "reject" }),
 		ruleIndex(cfg, func(r M) bool { return hasDomain(r, "profile-direct.test") || hasDomain(r, "profile-proxy.test") }),
 	}

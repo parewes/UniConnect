@@ -244,6 +244,10 @@ func (b *Backend) Disconnect() {
 	b.autoRun.Add(1) // «Отключить» сильнее незавершённых повторов автоподключения
 	b.stopReconnect()
 	b.killArmed = false // выключили сами: блокировать нечего
+	if b.guardOnly() {
+		return
+	}
+	b.onlyGuard.Store(false)
 	b.setMainOff(false) // следующее подключение — снова полное
 	b.op.Lock()
 	defer b.op.Unlock()
@@ -252,6 +256,35 @@ func (b *Backend) Disconnect() {
 	b.releaseGap()
 	b.releaseKill()
 }
+
+// guardOnly — «выключить всё», когда включена защита наборов. VPN и все маршруты выключаются, остальной интернет идёт напрямую, а ядро
+// остаётся: без него защищённые сайты в браузере пошли бы напрямую. Выключить и его — значит выключить саму защиту, и это отдельное
+// решение человека. true — ядро осталось сторожить.
+func (b *Backend) guardOnly() bool {
+	b.mu.Lock()
+	set := b.settings()
+	stay := !b.quitting.Load() && Truthy(set["tun"]) && guardAdmin() && len(b.servers()) > 0 && guardNeedsCore(Obj(set["guard"]), Obj(set["setExtras"]))
+	b.mu.Unlock()
+	if !stay {
+		return false
+	}
+	if b.onlyGuard.Swap(true) && b.statusState() == "on" {
+		return true // уже так
+	}
+	b.setMainOff(true)
+	b.op.Lock()
+	defer b.op.Unlock()
+	if err := b.connectLocked(true); err != nil {
+		b.onlyGuard.Store(false)
+		b.Log("Защита без VPN не запустилась: " + strings.SplitN(err.Error(), "\n", 2)[0])
+		return false
+	}
+	b.Log("VPN и маршруты выключены. Ядро продолжает работать: защищённые наборы напрямую не выйдут, остальной интернет идёт как обычно.")
+	return true
+}
+
+// wake — человек снова включает VPN или маршруты: режим «только защита» закончился.
+func (b *Backend) wake() bool { return b.onlyGuard.Swap(false) }
 
 func (b *Backend) setMainOff(v bool) {
 	b.mu.Lock()
@@ -294,6 +327,10 @@ func (b *Backend) SetMain(on bool) error {
 	if !on && !b.keepRoutes() {
 		b.Disconnect()
 		return nil
+	}
+	if b.wake() { // правила «только защиты» другие: одного переключателя мало
+		b.setMainOff(!on)
+		return b.Connect()
 	}
 	if b.statusState() == "on" {
 		t0 := time.Now()
@@ -1127,6 +1164,7 @@ func (b *Backend) prepareCore(tun bool, slot int, eff *effective, set M) (*prepa
 	nApps := len(Arr(b.state["apps"]))
 	groupIDs := b.groupTargets()
 	extras := Obj(set["setExtras"])
+	fake := StrList(b.state["fakeApps"])
 	mainOff := Truthy(set["mainOff"])
 	b.mu.Unlock()
 	// DNS для прямых сайтов: если он по UDP не отвечает из этой сети (например, Яндекс-DNS из-за границы через
@@ -1148,7 +1186,7 @@ func (b *Backend) prepareCore(tun bool, slot int, eff *effective, set M) (*prepa
 		}
 		for _, e := range zd[0] {
 			if !have[strings.ToLower(e)] {
-				apps = append(apps, M{"exe": e, "mode": "direct"})
+				apps = append(apps, M{"exe": e, "mode": "direct", "zapret": true})
 			}
 		}
 	}
@@ -1214,7 +1252,7 @@ func (b *Backend) prepareCore(tun bool, slot int, eff *effective, set M) (*prepa
 		listen = "0.0.0.0"
 	}
 	in := GenInput{
-		Strict: true, Groups: groupIDs, ServiceSets: WithExtras(ActiveRuleSets(sets), extras), Profile: profile, Servers: servers, SelectedServerID: Str(server["id"]),
+		Strict: true, Groups: groupIDs, ServiceSets: AllSets(sets, extras), Fake: fake, Profile: profile, Servers: servers, SelectedServerID: Str(server["id"]),
 		RouteSwitch: switchable, RoutesOff: routesOff, MainOff: mainOff, Guard: guardInput(Obj(set["guard"]), extras), ServiceVia: b.serviceVia(set, Str(server["id"])),
 		Telegram: tg, Apps: ExpandApps(apps, running), Resolved: resolved, RuleSetDir: b.core.RuleSetDir(), Uni: true,
 		Settings: M{
@@ -1798,7 +1836,7 @@ func (b *Backend) InstallCore(which string) (M, error) {
 func (b *Backend) UpdateGeo() (M, error) { return b.updateGeo(false) }
 
 func (b *Backend) updateGeo(quiet bool) (M, error) {
-	total, ok := b.core.RefreshRuleSets(func(t string, p float64) {
+	r := b.core.RefreshRuleSets(func(t string, p float64) {
 		if !quiet {
 			b.Emit("progress", M{"text": t, "p": p})
 		}
@@ -1807,9 +1845,19 @@ func (b *Backend) updateGeo(quiet bool) (M, error) {
 		b.Emit("progress", nil)
 	}
 	b.mu.Lock()
-	b.state["geoUpdatedAt"] = time.Now().UnixMilli()
+	now := time.Now().UnixMilli()
+	b.state["geoTriedAt"] = now
+	if r.total == 0 || r.ok > 0 { // не вышло ничего — дата остаётся прежней, и попытка повторится через несколько часов
+		b.state["geoUpdatedAt"] = now
+	}
+	if len(r.failed) > 0 {
+		b.state["geoError"] = M{"at": now, "text": fmt.Sprintf("Не обновились %d из %d (%s): работают прежние", len(r.failed), r.total, r.why), "names": ToL(r.failed)}
+	} else {
+		delete(b.state, "geoError")
+	}
 	voice := !quiet && b.voiceUsed() && Str(b.status["state"]) == "on"
 	b.mu.Unlock()
+	total, ok := r.total, r.ok
 	if voice { // «Обновить сейчас»: вместе с базами и адреса голоса ChatGPT; по расписанию у них свой срок
 		total++
 		if err := b.refreshVoice(); err != nil {
@@ -1819,8 +1867,19 @@ func (b *Backend) updateGeo(quiet bool) (M, error) {
 		}
 	}
 	b.saveAndPush()
-	b.Log(fmt.Sprintf("Наборы правил обновлены: %d из %d. Новые базы применятся при следующем подключении.", ok, total))
+	b.Log(fmt.Sprintf("Базы правил: проверено %d из %d, изменилось %d.", ok, total, r.changed))
+	if r.changed > 0 {
+		b.reconnectIfOn(800, "обновились базы правил")
+	}
+	if !quiet && r.total > 0 && r.ok == 0 {
+		return b.core.Status(), fmt.Errorf("Базы правил не обновились: %s. Работают прежние.", r.why)
+	}
 	return b.core.Status(), nil
+}
+
+// geoDue — пора ли обновлять базы: прошёл выбранный срок, а после неудачи — несколько часов.
+func geoDue(now time.Time, done, tried int64, days int) bool {
+	return days > 0 && now.Sub(time.UnixMilli(done)) >= time.Duration(days)*24*time.Hour && now.Sub(time.UnixMilli(tried)) >= geoRetry
 }
 
 func (b *Backend) geoTick() {
@@ -1829,10 +1888,10 @@ func (b *Backend) geoTick() {
 	if v, ok := Num(b.settings()["geoUpdateDays"]); ok {
 		days = int(v)
 	}
-	last := int64(Int(b.state["geoUpdatedAt"]))
+	done, tried := int64(Int(b.state["geoUpdatedAt"])), int64(Int(b.state["geoTriedAt"]))
 	b.mu.Unlock()
 	b.voiceTick(days)
-	if days == 0 || b.geoBusy || time.Since(time.UnixMilli(last)) < time.Duration(days)*24*time.Hour {
+	if b.geoBusy || !geoDue(time.Now(), done, tried, days) {
 		return
 	}
 	b.geoBusy = true

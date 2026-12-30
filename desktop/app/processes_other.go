@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	. "github.com/parewes/UniConnect/desktop/logic"
 )
 
 func osProcesses() (out []procInfo) {
@@ -43,3 +45,17 @@ func osProcesses() (out []procInfo) {
 func fileAbout(string) (about, company string) { return "", "" }
 
 func fileSigner(string) string { return "" }
+
+func isWindowsFile(string) bool { return false }
+
+func installedApps() []installedApp { return nil }
+
+func watchInstalled() <-chan struct{} { return nil }
+
+func commandLine(uint32) string { return "" }
+
+func expandEnv(s string) string { return s }
+
+func rememberSigner(string, string) {}
+
+func knownSigners() M { return M{} }

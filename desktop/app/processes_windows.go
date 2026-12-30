@@ -2,10 +2,20 @@ package app
 
 import (
 	"sync"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
+
+// procKnown — что уже известно о процессах: путь и время запуска у процесса не меняются, поэтому спрашиваются один раз.
+var procKnown struct {
+	mu sync.Mutex
+	by map[uint32]procInfo
+	at map[uint32]time.Time
+}
+
+const procTrust = time.Minute // номер мог достаться другому процессу с тем же именем и родителем: раз в минуту проверяем
 
 func osProcesses() (out []procInfo) {
 	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
@@ -13,21 +23,33 @@ func osProcesses() (out []procInfo) {
 		return nil
 	}
 	defer windows.CloseHandle(snap)
+	procKnown.mu.Lock()
+	defer procKnown.mu.Unlock()
+	now := time.Now()
+	by, at := make(map[uint32]procInfo, len(procKnown.by)+8), make(map[uint32]time.Time, len(procKnown.at)+8)
 	e := windows.ProcessEntry32{Size: uint32(sizeofProcessEntry)}
 	for err = windows.Process32First(snap, &e); err == nil; err = windows.Process32Next(snap, &e) {
 		if e.ProcessID == 0 {
 			continue
 		}
-		p := procInfo{pid: e.ProcessID, parent: e.ParentProcessID, exe: windows.UTF16ToString(e.ExeFile[:]), path: processPath(e.ProcessID)}
-		if h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, e.ProcessID); err == nil {
-			var born, x, y, z windows.Filetime
-			if windows.GetProcessTimes(h, &born, &x, &y, &z) == nil {
-				p.born = born.Nanoseconds()
+		p := procInfo{pid: e.ProcessID, parent: e.ParentProcessID, exe: windows.UTF16ToString(e.ExeFile[:])}
+		if old, ok := procKnown.by[p.pid]; ok && old.exe == p.exe && old.parent == p.parent && now.Sub(procKnown.at[p.pid]) < procTrust {
+			p, at[p.pid] = old, procKnown.at[p.pid]
+		} else {
+			p.path, p.session = processPath(p.pid), sessionOf(p.pid)
+			if h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, p.pid); err == nil {
+				var born, x, y, z windows.Filetime
+				if windows.GetProcessTimes(h, &born, &x, &y, &z) == nil {
+					p.born = born.Nanoseconds()
+				}
+				_ = windows.CloseHandle(h)
 			}
-			_ = windows.CloseHandle(h)
+			at[p.pid] = now
 		}
+		by[p.pid] = p
 		out = append(out, p)
 	}
+	procKnown.by, procKnown.at = by, at
 	return
 }
 

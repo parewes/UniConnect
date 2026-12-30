@@ -77,6 +77,9 @@ func (s *Server) api() map[string]apiFn {
 		"connect": func(L) (any, error) {
 			b.Log("Подключаюсь: команда из окна.")
 			b.renewNext.Store(b.statusState() == "on") // VPN уже работает: человек хочет соединиться с сервером заново
+			if b.wake() {
+				b.setMainOff(false)
+			}
 			return nil, b.Connect()
 		},
 		"disconnect":              func(L) (any, error) { b.Disconnect(); return nil, nil },
@@ -177,8 +180,14 @@ func (s *Server) api() map[string]apiFn {
 		"zapretOwnChange": func(a L) (any, error) { return nil, b.zapret.OwnChange(sarg(a, 0), marg(a, 1)) },
 		"zapretOwnDrop":   func(a L) (any, error) { return nil, b.zapret.OwnDrop(sarg(a, 0)) },
 		"zapretUpdate":    func(L) (any, error) { return b.ZapretUpdate() },
-		"processes":       func(L) (any, error) { return b.Processes(), nil },
-		"appGroups":       func(L) (any, error) { return b.AppGroups(), nil },
+		"appGroups":       func(a L) (any, error) { return b.AppGroups(sarg(a, 0)), nil },
+		"appAssign":       func(a L) (any, error) { return b.AssignApp(sarg(a, 0), sarg(a, 1)) },
+		"appFiles":        func(a L) (any, error) { return b.AddFiles(StrList(arg(a, 0)), sarg(a, 1)) },
+		"appRescan":       func(L) (any, error) { b.rescanApps(); return nil, nil },
+		"setCreate":       func(a L) (any, error) { return b.CreateSet(marg(a, 0)) },
+		"setRemove":       func(a L) (any, error) { return nil, b.RemoveSet(sarg(a, 0)) },
+		"geoList":         func(L) (any, error) { return b.core.GeoList(), nil },
+		"routeWhy":        func(a L) (any, error) { return b.Explain(marg(a, 0)) },
 		"logReport":       func(L) (any, error) { return b.LogReport(), nil },
 		"zapretCommand":   func(L) (any, error) { return b.zapret.Describe() },
 	}

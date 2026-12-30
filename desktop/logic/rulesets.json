@@ -183,7 +183,33 @@
      "domain:llama.com",
      "domain:qwen.com",
      "domain:kimi.ai",
-     "domain:manuscdn.com"
+     "domain:manuscdn.com",
+     "domain:chatgpt.site",
+     "domain:crixet.com",
+     "domain:openaifoundation.org",
+     "domain:openaimerge.com",
+     "domain:searchgpt.com",
+     "domain:openai.com.cdn.cloudflare.net",
+     "full:openaiapi-site.azureedge.net",
+     "full:openaiassets.blob.core.windows.net",
+     "full:openaicom-api-bdcpf8c6d2e9atf6.z01.azurefd.net",
+     "full:openaicom.imgix.net",
+     "full:openaicomproductionae4b.blob.core.windows.net",
+     "full:production-openaicom-storage.azureedge.net",
+     "regexp:^chatgpt-async-webps-prod-\\S+-\\d+\\.webpubsub\\.azure\\.com$",
+     "domain:ant.dev",
+     "domain:anthropic.team",
+     "domain:claude.app",
+     "domain:claude.dev",
+     "domain:claude.new",
+     "domain:claudeacademy.com",
+     "domain:claudemcpclient.com",
+     "domain:claudepages.dev",
+     "domain:claudestudio.com",
+     "full:servd-anthropic-website.b-cdn.net",
+     "domain:google.ai",
+     "domain:stitch.google.com",
+     "full:stitch.googleapis.com"
     ],
     "apps": [
      "ChatGPT.exe",
@@ -200,7 +226,8 @@
      "claude-ssh-askpass.exe",
      "claude-ssh-broker.exe",
      "claude-ssh-proxy.exe",
-     "Antigravity.exe"
+     "Antigravity.exe",
+     "cowork-svc.exe"
     ],
     "packages": [
      "com.openai.chatgpt",
@@ -229,7 +256,20 @@
      "geosite:openai",
      "domain:oaistatsig.com",
      "domain:chatgpt.livekit.cloud",
-     "domain:cdn.openaimerge.com"
+     "domain:cdn.openaimerge.com",
+     "domain:chatgpt.site",
+     "domain:crixet.com",
+     "domain:openaifoundation.org",
+     "domain:openaimerge.com",
+     "domain:searchgpt.com",
+     "domain:openai.com.cdn.cloudflare.net",
+     "full:openaiapi-site.azureedge.net",
+     "full:openaiassets.blob.core.windows.net",
+     "full:openaicom-api-bdcpf8c6d2e9atf6.z01.azurefd.net",
+     "full:openaicom.imgix.net",
+     "full:openaicomproductionae4b.blob.core.windows.net",
+     "full:production-openaicom-storage.azureedge.net",
+     "regexp:^chatgpt-async-webps-prod-\\S+-\\d+\\.webpubsub\\.azure\\.com$"
     ],
     "apps": [
      "ChatGPT.exe",
@@ -257,14 +297,25 @@
      "domain:claudemcpcontent.com",
      "160.79.104.0/23",
      "153.61.224.0/22",
-     "2607:6bc0::/48"
+     "2607:6bc0::/48",
+     "domain:ant.dev",
+     "domain:anthropic.team",
+     "domain:claude.app",
+     "domain:claude.dev",
+     "domain:claude.new",
+     "domain:claudeacademy.com",
+     "domain:claudemcpclient.com",
+     "domain:claudepages.dev",
+     "domain:claudestudio.com",
+     "full:servd-anthropic-website.b-cdn.net"
     ],
     "apps": [
      "claude.exe",
      "claude-make-data-folder.exe",
      "claude-ssh-askpass.exe",
      "claude-ssh-broker.exe",
-     "claude-ssh-proxy.exe"
+     "claude-ssh-proxy.exe",
+     "cowork-svc.exe"
     ],
     "packages": [
      "com.anthropic.claude"
@@ -337,7 +388,10 @@
      "full:aicode.googleapis.com",
      "full:aicode.clients.google.com",
      "full:aicode.clients6.google.com",
-     "full:aida.googleapis.com"
+     "full:aida.googleapis.com",
+     "domain:google.ai",
+     "domain:stitch.google.com",
+     "full:stitch.googleapis.com"
     ],
     "apps": [
      "Antigravity.exe"

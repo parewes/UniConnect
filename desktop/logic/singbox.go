@@ -750,6 +750,15 @@ func GenerateSingboxConfig(in GenInput) (*GenResult, error) {
 		sniffer = append(sniffer, "quic")
 	}
 	rules := L{M{"action": "sniff", "sniffer": sniffer}, M{"protocol": "dns", "action": "hijack-dns"}, M{"ip_is_private": true, "outbound": Tags["direct"]}}
+	named := func(why string, list L) L { // подпись правила: только в порядке приложения, прежний генератор её не знал
+		if in.Strict {
+			return because(why, list)
+		}
+		return list
+	}
+	if in.Strict {
+		rules = L{Merge(Obj(rules[0]), M{"name": WhyService}), Merge(Obj(rules[1]), M{"name": WhyService}), Merge(Obj(rules[2]), M{"name": WhyLAN})}
+	}
 	if tg := in.Telegram; tg != nil && in.Strict {
 		// раньше общего разбора: он ждёт до 0,3 с, пока не поймёт, что внутри не HTTP и не DNS, а Telegram спешит. Своё TLS
 		// (сайт, обновления программы) идёт дальше по обычным правилам
@@ -762,7 +771,7 @@ func GenerateSingboxConfig(in GenInput) (*GenResult, error) {
 		rules = append(L{M{"inbound": L{"in-probe"}, "outbound": Tags["proxy"]}}, rules...)
 	}
 	if len(exclIP) > 0 {
-		rules = append(rules, M{"ip_cidr": ToL(exclIP), "outbound": Tags["direct"]})
+		rules = append(rules, named(WhyLAN+":excluded", L{M{"ip_cidr": ToL(exclIP), "outbound": Tags["direct"]}})...)
 	}
 
 	tagOfApp := func(a M) string {
@@ -806,7 +815,7 @@ func GenerateSingboxConfig(in GenInput) (*GenResult, error) {
 		tag  string
 		exes []string
 	}
-	var byDirect []string
+	var byDirect, byZapret []string // zapret — программы, которыми занят Zapret: свой выбор в наборах важнее
 	var byVPN, byProxy []*grp
 	put := func(list *[]*grp, tag, exe string) {
 		for _, g := range *list {
@@ -820,6 +829,10 @@ func GenerateSingboxConfig(in GenInput) (*GenResult, error) {
 	for _, a := range in.Apps {
 		switch Str(a["mode"]) {
 		case "direct":
+			if in.Strict && Truthy(a["zapret"]) {
+				byZapret = append(byZapret, Str(a["exe"]))
+				continue
+			}
 			byDirect = append(byDirect, Str(a["exe"]))
 		case "vpn":
 			put(&byVPN, routeTag("app:"+strings.ToLower(OrS(Str(a["of"]), Str(a["exe"]))), tagOfApp(a)), Str(a["exe"])) // все exe одной программы — один ползунок
@@ -828,19 +841,23 @@ func GenerateSingboxConfig(in GenInput) (*GenResult, error) {
 		}
 	}
 
+	var appRules L
 	if len(byDirect) > 0 {
-		rules = append(rules, Merge(procRegex(byDirect), M{"outbound": Tags["direct"]}))
+		appRules = append(appRules, Merge(procRegex(byDirect), M{"outbound": Tags["direct"]}))
 	}
 	for _, g := range byVPN {
-		rules = append(rules, Merge(procRegex(g.exes), M{"outbound": g.tag}))
+		appRules = append(appRules, Merge(procRegex(g.exes), M{"outbound": g.tag}))
 	}
 	var proxyAll []string
 	for _, g := range byProxy {
-		rules = append(rules, Merge(M{"inbound": L{Tags["socks"], Tags["http"]}}, procRegex(g.exes), M{"outbound": g.tag}))
+		appRules = append(appRules, Merge(M{"inbound": L{Tags["socks"], Tags["http"]}}, procRegex(g.exes), M{"outbound": g.tag}))
 		proxyAll = append(proxyAll, g.exes...)
 	}
 	if len(proxyAll) > 0 {
-		rules = append(rules, Merge(M{"inbound": L{Tags["tun"]}}, procRegex(proxyAll), M{"outbound": Tags["direct"]}))
+		appRules = append(appRules, Merge(M{"inbound": L{Tags["tun"]}}, procRegex(proxyAll), M{"outbound": Tags["direct"]}))
+	}
+	if !in.Strict { // порядок приложения — ниже: сайт из набора важнее маршрута программы
+		rules, appRules = append(rules, appRules...), nil
 	}
 
 	var forcedE []string
@@ -864,14 +881,26 @@ func GenerateSingboxConfig(in GenInput) (*GenResult, error) {
 	toDirect := M{"outbound": Tags["direct"]}
 	var zapretCls classified
 	var lateIPRules L // правила по адресам для соединений, у которых известен только домен (вход SOCKS/HTTP): после resolve
-	if in.Strict {
-		for _, x := range bounds {
-			rules = append(append(rules, domainRules(x.c, x.to)...), ipRules(x.c, x.to)...)
-			lateIPRules = append(lateIPRules, ipRules(x.c, x.to)...)
+	if in.Strict {    // строгие блокировки раньше всего: их не обходит ни своя программа, ни исключение
+		for _, set := range in.ServiceSets {
+			if Str(set["target"]) != "block" {
+				continue
+			}
+			c, no, why := classify(entries(set["match"])), M{"action": "reject"}, WhyBlock+":"+Str(set["id"])
+			if who := procMatch(StrList(set["apps"]), StrList(set["paths"]), in.Fake); who != nil {
+				rules = append(rules, named(why+"/app", L{Merge(who, no)})...)
+			}
+			rules = append(rules, named(why+"/site", domainRules(c, no))...)
+			lateIPRules = append(lateIPRules, named(why+"/ip", ipRules(c, no))...)
+		}
+		for i, x := range bounds {
+			why := fmt.Sprintf("%s:%d", WhyBind, i)
+			rules = append(append(rules, named(why, domainRules(x.c, x.to))...), named(why, ipRules(x.c, x.to))...)
+			lateIPRules = append(lateIPRules, named(why, ipRules(x.c, x.to))...)
 		}
 		// сервисы Zapret идут напрямую целиком (программа, домены, адреса): набор того же сервиса их не перехватывает
 		zapretCls = classify(forcedE)
-		rules = append(append(rules, domainRules(zapretCls, toDirect)...), ipRules(zapretCls, toDirect)...)
+		rules = append(append(rules, named(WhyZapret, domainRules(zapretCls, toDirect))...), named(WhyZapret, ipRules(zapretCls, toDirect))...)
 		forcedE = nil
 	}
 
@@ -907,16 +936,19 @@ func GenerateSingboxConfig(in GenInput) (*GenResult, error) {
 		return M{"outbound": tag}
 	}
 	if len(acExes) > 0 { // раньше наборов: у них бывают общие адреса (Cloudflare), и соединение античита ушло бы чужим маршрутом
-		rules = append(rules, Merge(procRegex(acExes), toDirect))
+		rules = append(rules, named(WhyOption+":games", L{Merge(procRegex(acExes), toDirect)})...)
 	}
 	var setIPRules L
 	var directSetCls, blockSetCls []classified
 	type setDNS struct {
 		c    classified
 		tag  string
-		exes []string
+		who  M
+		mine bool
 	}
 	var setsDNS []setDNS
+	var mySetApps, setApps L // программы своих наборов важнее программ каталога
+	var countryIP L          // адреса целой страны — не адрес сервиса, маршрут программы они не меняют
 	for _, set := range in.ServiceSets {
 		to := setTarget(Str(set["target"]), Str(set["name"]))
 		if to != nil && to["outbound"] != nil && Str(set["target"]) != "direct" {
@@ -933,7 +965,27 @@ func GenerateSingboxConfig(in GenInput) (*GenResult, error) {
 		if Str(set["target"]) == "block" {
 			blockSetCls = append(blockSetCls, c)
 		} else {
-			setsDNS = append(setsDNS, setDNS{c, Str(to["outbound"]), StrList(set["apps"])})
+			setsDNS = append(setsDNS, setDNS{c, Str(to["outbound"]), procMatch(StrList(set["apps"]), StrList(set["paths"]), in.Fake), Truthy(set["mine"])})
+		}
+		if in.Strict {
+			if Str(set["target"]) == "block" {
+				continue // уже стоят первыми
+			}
+			why := WhySet + ":" + Str(set["id"])
+			if who := procMatch(StrList(set["apps"]), StrList(set["paths"]), in.Fake); who != nil {
+				if list := named(why+"/app", L{Merge(who, to)}); Truthy(set["mine"]) {
+					mySetApps = append(mySetApps, list...)
+				} else {
+					setApps = append(setApps, list...)
+				}
+			}
+			rules = append(rules, named(why+"/site", domainRules(c, to))...)
+			if list := named(why+"/ip", ipRules(c, to)); Str(RuleSets[Str(set["id"])]["group"]) == "countries" {
+				countryIP = append(countryIP, list...)
+			} else {
+				setIPRules = append(setIPRules, list...)
+			}
+			continue
 		}
 		// набор — это и сайты (geosite/домены), и программа на ПК: её трафик целиком, даже без домена (голос, игры по UDP)
 		if exes := StrList(set["apps"]); len(exes) > 0 {
@@ -944,9 +996,23 @@ func GenerateSingboxConfig(in GenInput) (*GenResult, error) {
 	}
 	setIPRules = append(lateIPRules, setIPRules...)
 	if len(setIPRules) > 0 {
-		rules = append(rules, M{"action": "resolve", "strategy": ipStrategy})
+		rules = append(rules, named(WhyService, L{M{"action": "resolve", "strategy": ipStrategy}})...)
 		rules = append(rules, setIPRules...)
 	}
+	if in.Strict {
+		rules = append(append(rules, named(WhyApp, appRules)...), mySetApps...)
+		if len(byZapret) > 0 {
+			rules = append(rules, named(WhyZapret, L{Merge(procRegex(byZapret), toDirect)})...)
+		}
+		rules = append(rules, setApps...)
+		if len(countryIP) > 0 {
+			if len(setIPRules) == 0 {
+				rules = append(rules, named(WhyService, L{M{"action": "resolve", "strategy": ipStrategy}})...)
+			}
+			rules = append(rules, countryIP...)
+		}
+	}
+	service := len(rules)
 	if s.LauncherDirect { // Epic Games, Steam и другие лаунчеры: загрузки идут напрямую, на скорости провайдера
 		rules = append(rules, Merge(procRegex(LauncherExes), M{"outbound": Tags["direct"]}))
 		forcedE = append(forcedE, LauncherDomains...)
@@ -963,12 +1029,28 @@ func GenerateSingboxConfig(in GenInput) (*GenResult, error) {
 		rules = append(rules, M{"ip_cidr": ToL(MeshDirectIPs), "outbound": Tags["direct"]})
 		rules = append(rules, M{"network": "udp", "port": L{41641}, "outbound": Tags["direct"]})
 	}
+	rules = append(rules[:service:service], named(WhyOption, slices.Clone(rules[service:]))...)
 
 	groups := map[string]M{"block": {"action": "reject"}, "direct": {"outbound": Tags["direct"]}, "proxy": {"outbound": Tags["proxy"]}}
 	cls := map[string]classified{}
 	for _, g := range []string{"block", "direct", "proxy"} {
 		r := Obj(Path(profile, "rules", g))
 		cls[g] = classify(append(entries(r["domains"]), entries(r["ips"])...))
+	}
+	type provider struct {
+		id  string
+		cls map[string]classified
+	}
+	var provided []provider
+	if in.Strict {
+		for _, p := range toMs(profile["provided"]) {
+			x := provider{Str(p["id"]), map[string]classified{}}
+			for _, g := range []string{"block", "direct", "proxy"} {
+				r := Obj(Path(p, "rules", g))
+				x.cls[g] = classify(append(entries(r["domains"]), entries(r["ips"])...))
+			}
+			provided = append(provided, x)
+		}
 	}
 	// «Сайты моей страны — напрямую»: раньше остальных правил, чтобы, например, польский сайт из списков
 	// блокировок РКН (ru-blocked) не ушёл на сервер VPN, а открывался напрямую, как и должен в Польше
@@ -979,7 +1061,7 @@ func GenerateSingboxConfig(in GenInput) (*GenResult, error) {
 	}
 	if in.Strict && s.Mode != "rules" && s.BlockQuic && !Truthy(s.Sniffing["quic"]) && (len(in.ServiceSets) > 0 || len(bounds) > 0) {
 		// и в режиме «всё через VPN»: иначе сайты наборов по QUIC уходили бы не своим маршрутом
-		rules = append(rules, M{"network": "udp", "port": L{443}, "action": "reject"})
+		rules = append(rules, named(WhyOption+":quic", L{M{"network": "udp", "port": L{443}, "action": "reject"}})...)
 	}
 	if in.Strict {
 		// кнопка VPN выключена: правила профиля «через VPN» не действуют, через VPN идут только маршруты наборов и программ
@@ -993,7 +1075,7 @@ func GenerateSingboxConfig(in GenInput) (*GenResult, error) {
 		// QUIC (UDP 443) без снифинга не показывает домен: YouTube, Google и сайты из списков уходили по IP, мимо правил —
 		// то через VPN, то напрямую. Отказ заставляет браузер сразу перейти на TCP/TLS, где домен виден и правила работают.
 		if s.BlockQuic && !Truthy(s.Sniffing["quic"]) {
-			rules = append(rules, M{"network": "udp", "port": L{443}, "action": "reject"})
+			rules = append(rules, named(WhyOption+":quic", L{M{"network": "udp", "port": L{443}, "action": "reject"}})...)
 		}
 		for _, r := range bindingRules {
 			if !isIPBinding(Obj(r)) {
@@ -1001,17 +1083,31 @@ func GenerateSingboxConfig(in GenInput) (*GenResult, error) {
 			}
 		}
 		order := entries(profile["routeOrder"])
-		rules = append(rules, domainRules(home, groups["direct"])...)
+		rules = append(rules, named(WhyProfile+":home", domainRules(home, groups["direct"]))...)
 		for _, g := range order {
 			if groups[g] != nil {
-				rules = append(rules, domainRules(cls[g], groups[g])...)
+				rules = append(rules, named(WhyProfile+":"+g, domainRules(cls[g], groups[g]))...)
 			}
 		}
 		var ipPart, ipBind L
-		ipPart = append(ipPart, ipRules(home, groups["direct"])...)
+		ipPart = append(ipPart, named(WhyProfile+":home", ipRules(home, groups["direct"]))...)
 		for _, g := range order {
 			if groups[g] != nil {
-				ipPart = append(ipPart, ipRules(cls[g], groups[g])...)
+				ipPart = append(ipPart, named(WhyProfile+":"+g, ipRules(cls[g], groups[g]))...)
+			}
+		}
+		// Профили провайдеров — после своего: что решил человек, чужой список не меняет. Между собой — в том порядке, в котором они стоят
+		// в окне, а внутри каждого — как в профиле.
+		for _, x := range provided {
+			for _, g := range order {
+				if groups[g] != nil {
+					ipPart = append(ipPart, named(WhyProvider+":"+x.id+"/"+g, domainRules(x.cls[g], groups[g]))...)
+				}
+			}
+			for _, g := range order {
+				if groups[g] != nil {
+					ipPart = append(ipPart, named(WhyProvider+":"+x.id+"/"+g, ipRules(x.cls[g], groups[g]))...)
+				}
 			}
 		}
 		for _, r := range bindingRules {
@@ -1020,7 +1116,7 @@ func GenerateSingboxConfig(in GenInput) (*GenResult, error) {
 			}
 		}
 		if len(ipPart) > 0 || len(ipBind) > 0 {
-			rules = append(rules, M{"action": "resolve", "strategy": ipStrategy})
+			rules = append(rules, named(WhyService, L{M{"action": "resolve", "strategy": ipStrategy}})...)
 			rules = append(rules, ipBind...)
 			rules = append(rules, ipPart...)
 		}
@@ -1106,6 +1202,10 @@ func GenerateSingboxConfig(in GenInput) (*GenResult, error) {
 		for _, c := range blockSetCls { // фильтр рекламы действует и для программ со своим маршрутом
 			dnsRules = append(dnsRules, domainRules(c, dnsBlock)...)
 		}
+		dnsRules = append(dnsRules, domainRules(zapretCls, M{"server": "dns-local"})...)
+		for _, x := range setsDNS { // имя из набора спрашивается путём набора, какая бы программа ни спросила
+			dnsRules = append(dnsRules, domainRules(x.c, dnsTo(x.tag))...)
+		}
 		// программы, которые спрашивают DNS сами; остальные ходят через службу Windows, для них работают правила по доменам
 		if len(byDirect) > 0 {
 			dnsRules = append(dnsRules, Merge(procRegex(byDirect), M{"server": "dns-local"}))
@@ -1113,12 +1213,15 @@ func GenerateSingboxConfig(in GenInput) (*GenResult, error) {
 		for _, g := range byVPN {
 			dnsRules = append(dnsRules, Merge(procRegex(g.exes), dnsTo(g.tag)))
 		}
-		dnsRules = append(dnsRules, domainRules(zapretCls, M{"server": "dns-local"})...)
-		for _, x := range setsDNS {
-			if len(x.exes) > 0 { // программа набора спрашивает DNS сама: имя, которого нет в списках, тоже идёт её путём
-				dnsRules = append(dnsRules, Merge(procRegex(x.exes), dnsTo(x.tag)))
+		for _, mine := range []bool{true, false} {
+			for _, x := range setsDNS {
+				if x.who != nil && x.mine == mine { // программа набора спрашивает DNS сама: имя, которого нет в списках, тоже идёт её путём
+					dnsRules = append(dnsRules, Merge(x.who, dnsTo(x.tag)))
+				}
 			}
-			dnsRules = append(dnsRules, domainRules(x.c, dnsTo(x.tag))...)
+			if mine && len(byZapret) > 0 {
+				dnsRules = append(dnsRules, Merge(procRegex(byZapret), M{"server": "dns-local"}))
+			}
 		}
 		blockSetCls, directSetCls = nil, nil // уже учтены
 		dnsRules = append(dnsRules, domainRules(forced, M{"server": "dns-local"})...)
@@ -1132,6 +1235,13 @@ func GenerateSingboxConfig(in GenInput) (*GenResult, error) {
 	if s.Mode == "rules" {
 		dnsRules = append(dnsRules, domainRules(home, M{"server": "dns-local"})...)
 		dnsRules = append(dnsRules, domainRules(cls["direct"], M{"server": "dns-local"})...)
+		if len(provided) > 0 {
+			dnsRules = append(dnsRules, domainRules(cls["proxy"], M{"server": "dns-remote"})...) // своё «через VPN» важнее чужого «напрямую»
+			for _, x := range provided {
+				dnsRules = append(dnsRules, domainRules(x.cls["block"], dnsBlock)...)
+				dnsRules = append(dnsRules, domainRules(x.cls["direct"], M{"server": "dns-local"})...)
+			}
+		}
 	}
 	for _, c := range directSetCls {
 		dnsRules = append(dnsRules, domainRules(c, M{"server": "dns-local"})...)
@@ -1156,13 +1266,13 @@ func GenerateSingboxConfig(in GenInput) (*GenResult, error) {
 	guardApps := false
 	if g := in.Guard; g != nil && (in.Strict || in.MainOff || in.RouteSwitch) {
 		gc := classify(StrList(g["entries"]))
-		apps := StrList(g["apps"])
-		guardApps = len(apps) > 0
+		apps, paths := StrList(g["apps"]), StrList(g["paths"])
+		guardApps = len(apps)+len(paths) > 0
 		reject, refuse := M{"action": "reject"}, M{"action": "predefined", "rcode": "REFUSED"}
 		if in.Strict {
 			who := domainRules(gc, M{})
 			if guardApps {
-				who = append(L{procRegex(apps)}, who...)
+				who = append(L{procMatch(apps, paths, nil)}, who...) // чужой файл с известным именем защита тоже не выпустит: лишнего не закроет
 			}
 			local := func(r M) bool { // домашняя сеть и виртуальные сети — не интернет
 				c := StrList(r["ip_cidr"])
@@ -1187,7 +1297,7 @@ func GenerateSingboxConfig(in GenInput) (*GenResult, error) {
 				return leakNo
 			}
 			dnsRules = append(slices.Clone(dnsRules[:dnsOwn]), guardRules(dnsRules[dnsOwn:], who, guardActs(in.RouteSwitch, in.MainOff, M{"server": "dns-remote"}, refuse), dnsLeak)...)
-			rules = guardRules(rules, append(slices.Clone(who), ipRules(gc, M{})...), guardActs(in.RouteSwitch, in.MainOff, M{"outbound": Tags["proxy"]}, reject), leak)
+			rules = guardRules(rules, append(slices.Clone(who), ipRules(gc, M{})...), guardActs(in.RouteSwitch, in.MainOff, M{"outbound": Tags["proxy"], "name": WhyGuard}, Merge(reject, M{"name": WhyGuard})), leak)
 		} else {
 			if in.RouteSwitch {
 				reject["clash_mode"], refuse["clash_mode"] = "Routes", "Routes"
@@ -1215,20 +1325,24 @@ func GenerateSingboxConfig(in GenInput) (*GenResult, error) {
 		level = "warn"
 	}
 
+	dns := M{"servers": dnsServers, "rules": dnsRules, "final": "dns-remote", "strategy": ipStrategy}
+	if in.Strict { // соединение без имени сайта (игры, звонки, свой протокол) узнаётся по адресу, который выдал наш DNS
+		dns["reverse_mapping"] = true
+	}
 	route := M{"rules": rules, "final": finalTag, "auto_detect_interface": true, "default_domain_resolver": "dns-local"}
 	if len(ruleSetDefs) > 0 {
 		route["rule_set"] = ruleSetDefs
 	}
 	// find_process нужен и для правил по процессам (в том числе для защиты от утечек):
 	// без него sing-box не может сопоставить программу и правило молча не работает.
-	if s.API != nil || guardApps || s.LauncherDirect || len(acExes) > 0 || in.Telegram != nil {
+	if s.API != nil || guardApps || len(mySetApps) > 0 || s.LauncherDirect || len(acExes) > 0 || in.Telegram != nil {
 		route["find_process"] = true
 	}
 	ob := make(L, len(outbounds))
 	for i, o := range outbounds {
 		ob[i] = o
 	}
-	config := M{"log": M{"level": level, "timestamp": true}, "dns": M{"servers": dnsServers, "rules": dnsRules, "final": "dns-remote", "strategy": ipStrategy},
+	config := M{"log": M{"level": level, "timestamp": true}, "dns": dns,
 		"inbounds": inbounds, "outbounds": ob, "route": route}
 	if len(endpoints) > 0 {
 		ep := make(L, len(endpoints))

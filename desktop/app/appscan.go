@@ -125,6 +125,8 @@ func gameExes(dir, title string) []M {
 	return out
 }
 
+var reIconIndex = regexp.MustCompile(`,\s*-?\d+$`)
+var reAppxExe = regexp.MustCompile(`(?i)<Application\s[^>]*Executable="([^"]+\.exe)"`)
 var reVdfPath = regexp.MustCompile(`(?i)"path"\s+"([^"]+)"`)
 
 func acfField(text, k string) string {
@@ -162,7 +164,7 @@ func steamGames(root string) []M {
 				continue
 			}
 			if ex := gameExes(filepath.Join(apps, "common", dir), name); len(ex) > 0 {
-				games = append(games, M{"name": name, "source": "Steam", "kind": "game", "exe": ex[0]["exe"], "path": ex[0]["path"], "exes": exesOf(ex)})
+				games = append(games, M{"name": name, "source": "Steam", "kind": "game", "exe": ex[0]["exe"], "path": ex[0]["path"], "exes": exesOf(ex), "root": filepath.Join(apps, "common", dir)})
 			}
 		}
 	}
@@ -216,7 +218,7 @@ func epicGames(dir string) []M {
 		if p == "" && len(extra) > 0 {
 			p = Str(extra[0]["path"])
 		}
-		games = append(games, M{"name": m["DisplayName"], "source": "Epic Games", "kind": "game", "exe": exes[0], "path": p, "exes": ToL(exes)})
+		games = append(games, M{"name": m["DisplayName"], "source": "Epic Games", "kind": "game", "exe": exes[0], "path": p, "exes": ToL(exes), "root": loc})
 	}
 	return games
 }
