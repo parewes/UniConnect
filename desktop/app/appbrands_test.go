@@ -279,3 +279,35 @@ func TestZapretApps(t *testing.T) {
 		t.Errorf("новый файл программы: %s", got)
 	}
 }
+
+// Riot записывает свою папку как «E:/Riot Games/Riot Client/». Это та же папка: сведения о программе обновляются один раз, а не при каждом чтении списка.
+func TestSlashRoots(t *testing.T) {
+	if !isWindows {
+		t.Skip("только Windows")
+	}
+	b := testBackend(t, nil)
+	b.disc.learn([]installedApp{
+		{name: "SlashTool", exe: `E:/Apps/SlashTool/SlashTool.exe`, root: "E:/Apps/SlashTool/", source: "Установленные"},
+		{name: "SlashTool", exe: `E:\Apps\SlashTool\SlashTool.exe`, source: "Меню «Пуск»"}})
+	if n := len(b.disc.all()); n != 1 {
+		t.Errorf("одна папка записана как %d программы", n)
+	}
+	if _, err := b.assign(nameMember("SlashTool.exe", ""), nil, "direct"); err != nil {
+		t.Fatal(err)
+	}
+	b.refreshMembers()
+	once := jsonStr(b.settings()["setExtras"])
+	if !strings.Contains(once, `E:\\Apps\\SlashTool`) || strings.Contains(once, "E:/") {
+		t.Errorf("папка не узнана или записана иначе: %s", once)
+	}
+	seen := 0
+	b.Emit = func(name string, _ any) {
+		if name == "state" {
+			seen++
+		}
+	}
+	b.refreshMembers()
+	if again := jsonStr(b.settings()["setExtras"]); again != once || seen != 0 {
+		t.Errorf("второе чтение снова изменило набор (событий %d): %s", seen, again)
+	}
+}

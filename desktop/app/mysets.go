@@ -21,7 +21,7 @@ func normalizeMember(m M) M {
 	out := M{"key": Str(m["key"]), "name": OrS(strings.TrimSpace(Str(m["name"])), Str(m["key"]))}
 	var roots, store, files, exes []string
 	for _, r := range StrList(m["roots"]) {
-		if r = strings.TrimRight(strings.TrimSpace(r), `\/`); okRoot(r) {
+		if r = winPath(r); okRoot(r) {
 			roots = append(roots, r)
 		}
 	}
@@ -31,7 +31,7 @@ func normalizeMember(m M) M {
 		}
 	}
 	for _, f := range StrList(m["files"]) {
-		if strings.Contains(f, `\`) && strings.HasSuffix(strings.ToLower(f), ".exe") {
+		if f = winPath(f); strings.Contains(f, `\`) && strings.HasSuffix(strings.ToLower(f), ".exe") {
 			files = append(files, f)
 		}
 	}
@@ -43,7 +43,7 @@ func normalizeMember(m M) M {
 	if len(roots)+len(store)+len(files)+len(exes) == 0 || out["key"] == "" {
 		return nil
 	}
-	out["roots"], out["store"], out["files"], out["exes"] = ToL(uniqStr(roots)), ToL(uniqStr(store)), ToL(uniqStr(files)), ToL(uniqStr(exes))
+	out["roots"], out["store"], out["files"], out["exes"] = ToL(uniqPath(roots)), ToL(uniqPath(store)), ToL(uniqPath(files)), ToL(uniqStr(exes))
 	for _, k := range []string{"byName", "manual"} { // manual — человек добавил программу сам
 		if Truthy(m[k]) {
 			out[k] = true
@@ -554,6 +554,9 @@ func (b *Backend) refreshMembers() {
 	for id, x := range d.extras {
 		for _, m := range objs(Obj(x)["members"]) {
 			n := now[Str(m["key"])]
+			if n != nil { // сравниваются записи одного вида: иначе та же папка «находилась» бы заново при каждом обновлении списка
+				n = normalizeMember(n)
+			}
 			if n == nil {
 				continue
 			}
@@ -563,7 +566,7 @@ func (b *Backend) refreshMembers() {
 				if k == "files" && len(StrList(m["roots"]))+len(StrList(n["roots"])) > 0 {
 					continue
 				}
-				if next := uniqStr(append(was, StrList(n[k])...)); len(next) > len(was) && len(next) <= 40 {
+				if next := uniqPath(append(slices.Clone(was), StrList(n[k])...)); len(next) > len(was) && len(next) <= 40 {
 					m[k], grew = ToL(next), true
 				}
 			}
@@ -776,6 +779,9 @@ func (b *Backend) whyText(rule, level string) string {
 	case WhyZapret:
 		return "Сервисом занят Zapret: идёт напрямую"
 	case WhySet:
+		if part == "app" && Truthy(Obj(extras[what])["quick"]) { // служебный набор: на странице наборов его не видно
+			return "Маршрут этой программы выбран в «Приложениях»"
+		}
 		return "Набор «" + SetName(what, extras) + "»: " + parts[part]
 	case WhyApp:
 		return "Своё правило программы"

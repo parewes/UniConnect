@@ -31,7 +31,7 @@ const wayName = (to) => ({ vpn: 'через VPN', proxy: 'через VPN', direc
 // Куда идёт программа и почему: набор, своё правило, Zapret или общие правила.
 const procRoute = (r) => {
   if (!r) return '';
-  if (r.by === 'set') return `${wayName(r.to)} · набор «${r.set}»`;
+  if (r.by === 'set') return fromApps(r.id) ? `${wayName(r.to)} · выбрано вами` : `${wayName(r.to)} · набор «${r.set}»`;
   if (r.by === 'app') return `${r.to === 'proxy' ? 'через прокси' : wayName(r.to)} · своё правило`;
   if (r.by === 'zapret') return 'напрямую · Zapret';
   return r.to === 'direct' ? 'напрямую · по правилам' : 'по правилам';

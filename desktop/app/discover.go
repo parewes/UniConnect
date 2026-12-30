@@ -114,6 +114,24 @@ func cutPath(dir string) (up, base string, ok bool) {
 
 var reVersionRoot = regexp.MustCompile(`(?i)^(version-\w+|versions|(app-|v)?\d+(\.\d+)+([._-]\w+)*)$`)
 
+// winPath — путь Windows в одном виде. Riot записывает в реестр «C:/Riot Games/Riot Client/»: без этого та же папка считалась бы другой.
+func winPath(p string) string {
+	if p = strings.TrimSpace(p); len(p) > 2 && p[1] == ':' {
+		return strings.TrimRight(strings.ReplaceAll(p, "/", `\`), `\`)
+	}
+	return p
+}
+
+// uniqPath — без повторов, регистр не важен.
+func uniqPath(list []string) (out []string) {
+	for _, p := range list {
+		if !hasFold(out, p) {
+			out = append(out, p)
+		}
+	}
+	return
+}
+
 // steadyRoot — папка программы без номера версии: Roblox\Versions\version-52ce… → Roblox. Иначе после обновления это была бы другая программа.
 func steadyRoot(dir string) string {
 	dir = strings.TrimRight(dir, `\`)
@@ -201,10 +219,8 @@ func (d *discovery) learn(list []installedApp) {
 	var roots []string
 	list = slices.Clone(list)
 	for i, x := range list { // сначала папки: по ним решается, чей файл
-		if x.root != "" {
-			x.root = steadyRoot(x.root)
-			list[i].root = x.root
-		}
+		x.root, x.exe = steadyRoot(winPath(x.root)), winPath(x.exe)
+		list[i] = x
 		if x.root != "" && okRoot(x.root) {
 			roots = append(roots, strings.ToLower(strings.TrimRight(x.root, `\`)))
 		}

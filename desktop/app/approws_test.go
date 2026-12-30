@@ -68,6 +68,21 @@ func TestAppRowButtons(t *testing.T) {
 	}
 }
 
+// Служебного набора на странице наборов не видно, поэтому ответ «почему такой маршрут» ведёт в «Приложения».
+func TestWhyAppRow(t *testing.T) {
+	b := testBackend(t, nil)
+	r, err := b.assign(nameMember("a.exe", ""), nil, "direct")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := b.whyText(WhySet+":"+Str(r["set"])+"/app", ""); got != "Маршрут этой программы выбран в «Приложениях»" {
+		t.Error(got)
+	}
+	if got := b.whyText(WhySet+":claude/app", ""); got != "Набор «Claude / Anthropic»: программа из набора" {
+		t.Error(got)
+	}
+}
+
 // Программа остаётся в том же наборе «Мои программы …» — набор не создаётся заново и не теряет защиту.
 func TestQuickSetKeepsGuard(t *testing.T) {
 	b := testBackend(t, nil)

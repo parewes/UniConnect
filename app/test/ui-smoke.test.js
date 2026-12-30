@@ -327,6 +327,34 @@ test('Наборы: свой набор создаётся, защита вкл�
   assert.ok(b);
 });
 
+test('Наборы: выбранное кнопками в «Приложениях» здесь не повторяется и не сбрасывается', async () => {
+  const { t, b, calls, main } = await boot();
+  const state = b.publicState.bind(b), extras = { 'my-1': { name: 'Мои программы напрямую', quick: true, members: [{ key: 'exe:a.exe', name: 'a', exes: ['a.exe'] }] } };
+  b.publicState = () => { const s = state(); return { ...s, serviceSetCatalog: [{ id: 'mine', name: 'Мои наборы', items: Object.entries(s.settings.setExtras).filter(([id]) => id.startsWith('my-')).map(([id, x]) => ({ id, name: x.name, icon: '', apps: [], count: 0, geo: [] })) }, ...s.serviceSetCatalog] }; };
+  await b.setSettings({ setExtras: extras, serviceSets: { 'my-1': 'direct', claude: 'proxy' } }); await tick();
+  t.setPage('routing'); t.draw(); await tick();
+  assert.doesNotMatch(main.textContent, /Мои наборы|Мои программы/);
+  assert.match(main.textContent, /Включено наборов: 1/);
+  fire(button(main, 'Сбросить все'), 'click'); await tick(80);
+  assert.deepEqual(plain(calls.filter((c) => c[0] === 'setSettings').at(-1)[1]), { serviceSets: { 'my-1': 'direct' } }, 'маршруты программ остались');
+  assert.match(main.textContent, /Пока ничего не выбрано/);
+  assert.equal(button(main, 'Сбросить все'), undefined, 'сбрасывать больше нечего');
+  // свой набор и набор с сайтами видны: больше их показать негде
+  await b.setSettings({ setExtras: { ...extras, 'my-2': { name: 'Работа', members: [] }, 'my-3': { name: 'Мои программы через VPN', quick: true, domains: ['example.com'], members: [] } } }); await tick(); t.draw();
+  assert.match(main.textContent, /Мои наборы/);
+  assert.deepEqual(all(main, (n) => hasCls(n, 'mine')).map((n) => /Работа|через VPN|напрямую/.exec(n.textContent)[0]), ['Работа', 'через VPN']);
+});
+
+test('Приложения: выключенный маршрут включается прямо в строке', async () => {
+  const { b, t, main } = await boot();
+  t.mock('appGroups', () => ({ rev: 'x', list: [{ key: 'dir:tool', name: 'Tool', family: '', kind: '', sure: true, count: 0, proof: [], notes: [], set: 'my-1', routes: [{ by: 'rules', to: 'rules' }], products: [{ key: 'dir:tool', name: 'Tool', main: 'C:\\Tool.exe', where: 'C:\\', procs: [] }] }] }));
+  await b.setSettings({ setExtras: { 'my-1': { name: 'Мои программы через VPN', quick: true, members: [] } }, serviceSets: { 'my-1': 'proxy' }, routesOff: ['set:my-1'] }); await tick();
+  t.setPage('apps'); t.draw(); await tick(80);
+  fire(button(main, 'выключено'), 'click'); await tick(80);
+  assert.deepEqual(plain(b.state.settings.routesOff), []);
+  assert.equal(button(main, 'выключено'), undefined);
+});
+
 test('Оформление: своих иконок несколько, каждую можно выбрать и удалить', async () => {
   const { b, t, main, calls } = await boot();
   t.stubIcon(async (f) => { if (f.name.endsWith('.txt')) throw new Error(`«${f.name}» не подходит`); return 'data:image/png;base64,' + f.name; });

@@ -5,6 +5,9 @@
 const allSetItems = () => (S.serviceSetCatalog ?? []).flatMap((g) => g.items);
 const setById = (id) => allSetItems().find((x) => x.id === id);
 const isMine = (id) => String(id).startsWith('my-');
+/* Набор «Мои программы …», в котором одни программы: его ведут кнопки в «Приложениях». На странице наборов он был бы повтором, поэтому там его нет.
+   Сайты и имена файлов в «Приложениях» не видны: набор с ними остаётся на странице наборов. */
+const fromApps = (id) => { const x = extrasOf(id); return isMine(id) && !!x.quick && !x.domains?.length && !x.apps?.length; };
 
 /* ---- выбор набора у программы ---- */
 const QUICK = [['direct', 'Напрямую'], ['proxy', 'Через VPN'], ['block', 'Без интернета']];
@@ -46,7 +49,7 @@ function appZapTag(g, zap, free) {
 }
 function appControl(g, zap) {
   const c = appChoice(g);
-  return [appZapTag(g, zap, c.mode === 'default'), c.mode === 'block' && h('span', { class: 'tag bad' }, 'без интернета'), g.set && routeOff('set:' + g.set) && h('span', { class: 'tag', title: 'Набор этой программы выключен на странице «Маршрутизация»' }, 'выключено'),
+  return [appZapTag(g, zap, c.mode === 'default'), c.mode === 'block' && h('span', { class: 'tag bad' }, 'без интернета'), g.set && routeOff('set:' + g.set) && h('button', { class: 'tag hi', title: 'Выбранный маршрут выключен, программа идёт по правилам. Нажмите, чтобы включить его снова', onclick: () => toggleRoute('set:' + g.set, true) }, 'выключено'),
     Seg(APP_MODES, c.mode, (m) => { if (m !== c.mode) appMove(g, appTo(m, m === 'proxy' || m === 'vpn' ? c.server : ''), APP_MODES.find((x) => x[0] === m)[1]); }, 'app:' + g.key)];
 }
 // под названием, пока программа идёт через VPN: через какой сервер. У именованного набора сервер один на всех, его меняют в наборе

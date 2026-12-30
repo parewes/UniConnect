@@ -1169,7 +1169,7 @@ function refreshHome() {
     if (lost.length) kids.push(h('div', { class: 'banner warn' },
       h('div', { class: 'title' }, `Нет выбранного сервера: ${lost.map(lostRouteName).join(', ')}`),
       h('div', { class: 'sub' }, 'Сервер пропал из подписки или удалён. Ваш выбор сохранён: если сервер вернётся, он подхватится сам. Пока эти маршруты идут через общий VPN.'),
-      h('div', { class: 'flex', style: 'margin-top:8px' }, h('button', { class: 'btn small primary', onclick: () => { const k = lost[0]; if (k.startsWith('app:')) go('apps'); else { routeView = k.startsWith('bind:') ? 'expert' : 'sets'; go('routing'); } } }, 'Выбрать другой сервер'),
+      h('div', { class: 'flex', style: 'margin-top:8px' }, h('button', { class: 'btn small primary', onclick: () => { const k = lost[0]; if (k.startsWith('app:') || k.startsWith('set:') && fromApps(k.slice(4))) go('apps'); else { routeView = k.startsWith('bind:') ? 'expert' : 'sets'; go('routing'); } } }, 'Выбрать другой сервер'),
         S.subscriptions.length > 0 && h('button', { class: 'btn small', onclick: () => refreshSubs(S.subscriptions) }, 'Обновить подписки'))));
     if (core && !core.uni && !core.xray && !core.singbox) kids.push(h('div', { class: 'banner warn' }, h('div', { class: 'title' }, 'Ядра нет рядом с программой'), h('div', { class: 'sub' }, 'Файл ядра UniConnect не найден: его мог удалить антивирус. Установите UniConnect поверх ещё раз, серверы и настройки сохранятся.')));
     else if (core && server?.engines?.length && !server.engines.some(have)) {
@@ -1656,15 +1656,17 @@ function serviceSetsView() {
       h('span', { title: works ? 'Набор работает. Выключите — сервис пойдёт как в профиле' : paused ? 'Набор выключен: сервис идёт как в профиле' : it.id === 'ads' ? 'Включить блокировку' : 'Включить набор' },
         Switch(works, (v) => flip(it.id, v))), sel);
   };
-  const total = Object.keys(chosen).length;
-  const n = Object.keys(chosen).filter((id) => !routeOff('set:' + id)).length;
+  // то, что выбрано кнопками в «Приложениях», здесь не показано: не считаем и не сбрасываем
+  const here = Object.keys(chosen).filter((id) => !fromApps(id)), n = here.filter((id) => !routeOff('set:' + id)).length;
+  const groups = (S.serviceSetCatalog ?? []).map((g) => (g.id === 'mine' ? { ...g, items: g.items.filter((x) => !fromApps(x.id)) } : g)).filter((g) => g.items.length);
   return [
     h('div', { class: 'flex wrap', style: 'margin:10px 0' }, h('div', { class: 'grow meta' }, n ? `Включено наборов: ${n}` : 'Пока ничего не выбрано: всё решает профиль'),
       h('button', { class: 'btn small primary', onclick: () => { newSet = { name: '', target: 'proxy' }; draw(); } }, 'Создать набор'),
-      total > 0 && h('button', { class: 'btn small', title: 'Свои наборы и их состав останутся, выключится только выбор «куда»', onclick: safe(async () => { if (await ask('Сбросить выбор у всех наборов? Состав своих наборов сохранится.')) { await patchSettings({ serviceSets: {} }); toast('Наборы сброшены'); } }) }, 'Сбросить все')),
+      here.length > 0 && h('button', { class: 'btn small', title: 'Свои наборы и их состав останутся, выключится только выбор «куда»', onclick: safe(async () => { if (await ask('Сбросить выбор у всех наборов? Состав своих наборов и маршруты из «Приложений» сохранятся.')) {
+        await patchSettings({ serviceSets: Object.fromEntries(Object.entries(S.settings.serviceSets ?? {}).filter(([id]) => fromApps(id))) }); toast('Наборы сброшены'); } }) }, 'Сбросить все')),
     newSetCard(),
-    ...(S.serviceSetCatalog ?? []).map((g) => h('div', { class: 'card' }, h('h2', {}, g.name),
-      g.id === 'mine' && h('div', { class: 'sub', style: 'margin-bottom:8px' }, 'Важнее наборов каталога. Прежние правила программ и доменов перенесены сюда.'),
+    ...groups.map((g) => h('div', { class: 'card' }, h('h2', {}, g.name),
+      g.id === 'mine' && h('div', { class: 'sub', style: 'margin-bottom:8px' }, 'Важнее наборов каталога. Маршруты программ выбираются в «Приложениях».'),
       g.id === 'safety' && h('div', { class: 'sub', style: 'margin-bottom:8px' }, 'Блокируются рекламные и следящие домены: баннеры, счётчики, реклама в приложениях. Реклама внутри самих роликов (YouTube, Twitch) идёт с тех же адресов, что и видео, поэтому так не отделяется.'),
       h('div', { class: 'set-grid' }, g.items.flatMap((it) => [tile(it, g), setEdit?.id === it.id && setEditor(it, !!chosen[it.id])])))),
     whyCard(),
