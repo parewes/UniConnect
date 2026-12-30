@@ -597,7 +597,7 @@ func (b *Backend) whyText(rule, level string) string {
 	}
 	if level == "default" || kind == WhyMode || strings.HasPrefix(rule, "rule ") {
 		if Truthy(b.settings()["mainOff"]) {
-			return "Ни одно правило не подошло: режим «Только наборы» пускает напрямую"
+			return "Ни одно правило не подошло: VPN выключен, через него идут только наборы"
 		}
 		return "Ни одно правило не подошло: всё остальное идёт через VPN"
 	}

@@ -1639,10 +1639,7 @@ function serviceSetsView() {
   };
   const total = Object.keys(chosen).length;
   const n = Object.keys(chosen).filter((id) => !routeOff('set:' + id)).length;
-  const st = S.status.state === 'on', main = st && !S.status.mainOff;
   return [
-    h('div', { class: 'card' }, Row('Режим', !st ? 'VPN сейчас выключен' : main ? 'Весь интернет через VPN, кроме наборов «Напрямую»' : 'Через VPN — только наборы, остальное напрямую',
-      Seg([['routes', 'Только наборы'], ['main', 'Весь интернет']], st ? (main ? 'main' : 'routes') : null, safe(async (v) => { await call('setMain', v === 'main'); }), 'net-mode'))),
     h('div', { class: 'flex wrap', style: 'margin:10px 0' }, h('div', { class: 'grow meta' }, n ? `Включено наборов: ${n}` : 'Пока ничего не выбрано: всё решает профиль'),
       h('button', { class: 'btn small primary', onclick: () => { newSet = { name: '', target: 'proxy' }; draw(); } }, 'Создать набор'),
       total > 0 && h('button', { class: 'btn small', title: 'Свои наборы и их состав останутся, выключится только выбор «куда»', onclick: safe(async () => { if (await ask('Сбросить выбор у всех наборов? Состав своих наборов сохранится.')) { await patchSettings({ serviceSets: {} }); toast('Наборы сброшены'); } }) }, 'Сбросить все')),
