@@ -1,6 +1,6 @@
 'use strict';
-/* Страница «Приложения»: программа — строка, маршрут выбирается прямо в ней; под стрелкой её набор, продукты и процессы. Список один и для
-   запущенных, и для закрытых программ. Он живой: обновляется раз в несколько секунд. Поэтому он не строится заново, а правится на месте: у каждой программы, продукта и
+/* Список программ компьютера для «Приложений» и Zapret. Программа — строка: в «Приложениях» в ней выбирается маршрут, в Zapret стоит ползунок;
+   под стрелкой — продукты и процессы. Группы собирает сама программа (desktop/app/appgroups.go, appbrands.go). Список живой: обновляется раз в несколько секунд. Поэтому он не строится заново, а правится на месте: у каждой программы, продукта и
    процесса своя строка с постоянным ключом, меняется только то, что изменилось. Прокрутка, раскрытые строки, выделенный текст и фокус
    остаются на месте. */
 
@@ -11,7 +11,8 @@ const PROC_KIND = {
   own: ['UniConnect', 'Сам UniConnect'],
 };
 const PROC_EVERY = 4000;
-const PROC_VIEWS = [['all', 'Все'], ['game', 'Игры'], ['app', 'Приложения'], ['run', 'Запущенные'], ['manual', 'Вручную'], ['set', 'Настроенные'], ['back', 'Фоновые и Windows']];
+const PROC_VIEWS = [ // «set» — то, что выбрал человек: у каждой страницы своё название
+  ['all', 'Все'], ['game', 'Игры'], ['app', 'Приложения'], ['run', 'Запущенные'], ['manual', 'Вручную'], ['set', 'Настроенные'], ['back', 'Фоновые и Windows']];
 
 const setText = (el, text) => { if (el.textContent !== text) el.textContent = text; };
 const setClass = (el, name) => { if (el.className !== name) el.className = name; };
@@ -35,155 +36,162 @@ const procRoute = (r) => {
   if (r.by === 'zapret') return 'напрямую · Zapret';
   return r.to === 'direct' ? 'напрямую · по правилам' : 'по правилам';
 };
-const procWays = (c) => Object.entries(c ?? {}).sort(([a], [b]) => (a < b ? -1 : 1)).map(([way, n]) => `${way === 'direct' ? 'напрямую' : 'через ' + (PV.ops?.way?.(way) ?? way)}: ${n}`).join(', ');
+const procWays = (c) => Object.entries(c ?? {}).sort(([a], [b]) => (a < b ? -1 : 1)).map(([way, n]) => `${way === 'direct' ? 'напрямую' : 'через ' + (typeof outName === 'function' ? outName(way) : way)}: ${n}`).join(', ');
 
-const PV = { root: null, list: null, groups: [], rev: '', open: new Set(), rows: new Map(), icons: {}, q: '', view: 'all', busy: false, timer: 0, ops: null, failed: '', loaded: false, order: [], orderFor: null, kept: new Set() };
+// Программы читаются один раз на обе страницы, а поиск, фильтр, порядок и раскрытые строки у каждой свои.
+const PD = { list: [], rev: '', icons: {}, busy: false, timer: 0, failed: '', loaded: false, asked: false };
+function newView(id) {
+  const v = { id, root: null, list: null, groups: [], open: new Set(), rows: new Map(), q: '', view: 'all', ops: null, order: [], orderFor: null, kept: new Set() };
+  for (const k of ['rev', 'icons', 'busy', 'failed', 'loaded', 'asked']) Object.defineProperty(v, k, { get: () => PD[k], set: (x) => { PD[k] = x; } });
+  return v;
+}
+const PV = newView('apps'), ZV = newView('zapret');
+const refold = (V) => { V.groups = (V.ops?.fold ?? foldStray)(PD.list); };
+const picked = (V, g) => (V.ops?.chosen ?? isChosen)(g);
 
 /* procView — карточка. Всегда один и тот же элемент.
-   ops: { control(g) → кнопки маршрута, line(g) → выбор сервера под названием или null, about(g) → чем эта строка настроена, sets(g) → выбор набора,
-   sig(g) → от чего всё это зависит, way(выход) → название, add(), manual(текст), load(текст), save(), clear() } */
-function procView(ops) {
-  PV.ops = ops;
-  if (!PV.root) {
-    PV.button = h('button', { class: 'btn', title: 'Заново найти установленные программы и игры', onclick: async () => { PV.orderFor = null; await call('appRescan').catch(() => {}); await loadGroups(true); } });
-    PV.buttonText = h('span', {}, 'Обновить'); PV.button.append(icon('refresh', 16), ' ', PV.buttonText);
-    PV.count = h('div', { class: 'meta pinfo' });
-    PV.search = h('input', { type: 'text', placeholder: 'Поиск по названию, файлу или пути…', oninput: (e) => { PV.q = e.target.value; fillGroups(); } });
-    PV.chips = PROC_VIEWS.map(([id, name]) => { const el = h('button', { class: 'chip', onclick: () => { PV.view = id; fillGroups(); PV.list.scrollTop = 0; } }, name); el.view = id; el.label = name; return el; });
-    PV.list = h('div', { class: 'plist procs' });
-    PV.sep = h('div', { class: 'psep' }, 'Отдельные программы');
-    PV.empty = h('div', { class: 'sub pempty' });
+   ops: { title, sub, picked — название фильтра, views — фильтры, none — что написать, пока ничего не выбрано;
+   control(g) → то, чем управляют: кнопки маршрута или ползунок; line(g) → выбор сервера под названием или null; about(g) → слова во второй строке;
+   body(g) → что показать под стрелкой; sig(g), bodySig(g) → от чего это зависит; chosen(g), fold(список) — если не как в «Приложениях»;
+   forget(ключ) → убрать запись о программе, которой нет; add(), manual(текст), load(текст), save(), clear() } */
+function procView(V, ops) {
+  V.ops = ops; refold(V);
+  if (!V.root) {
+    V.button = h('button', { class: 'btn', title: 'Заново найти установленные программы и игры', onclick: async () => { V.orderFor = null; PD.rev = ''; await call('appRescan').catch(() => {}); await loadGroups(true); } });
+    V.buttonText = h('span', {}, 'Обновить'); V.button.append(icon('refresh', 16), ' ', V.buttonText);
+    V.count = h('div', { class: 'meta pinfo' });
+    V.search = h('input', { type: 'text', placeholder: 'Поиск по названию, файлу или пути…', oninput: (e) => { V.q = e.target.value; fillGroups(V); loadProcIcons(V); } });
+    V.chips = PROC_VIEWS.filter(([id]) => !ops.views || ops.views.includes(id)).map(([id, name]) => { const label = id === 'set' ? ops.picked ?? name : name, el = h('button', { class: 'chip', onclick: () => { V.view = id; fillGroups(V); V.list.scrollTop = 0; loadProcIcons(V); } }, label); el.view = id; el.label = label; return el; });
+    V.list = h('div', { class: 'plist procs ' + V.id });
+    V.sep = h('div', { class: 'psep' }, 'Отдельные программы');
+    V.empty = h('div', { class: 'sub pempty' });
     const hand = h('input', { type: 'text', placeholder: 'game.exe или C:\\Games\\Game\\game.exe, можно несколько через запятую', onkeydown: (e) => { if (e.key === 'Enter') enterHand(); } });
-    const enterHand = async () => { if (await PV.ops.manual(hand.value)) hand.value = ''; };
+    const enterHand = async () => { if (await V.ops.manual(hand.value)) hand.value = ''; };
     const handRow = h('div', { class: 'flex pmanual hide' }, h('div', { class: 'grow' }, hand), h('button', { class: 'btn primary', onclick: enterHand }, 'Добавить'));
-    const file = h('input', { type: 'file', accept: '.json,.txt,application/json,text/plain', style: 'display:none', onchange: async (e) => { const f = e.target.files?.[0]; if (!f) return; const text = await f.text(); e.target.value = ''; PV.ops.load(text); } });
-    PV.root = h('div', { class: 'card picker' },
-      h('div', { class: 'panel-head' }, h('div', { class: 'grow' }, h('div', { class: 'title' }, 'Программы и игры'),
-        h('div', { class: 'sub' }, 'Установленные программы и игры, запущенные процессы. Режим выбирается в строке, стрелка показывает процессы и набор; «Настроенные» — только те, для которых режим задан.'))),
-      h('div', { class: 'psearch' }, PV.search), h('div', { class: 'flex pchips' }, PV.chips),
+    const file = h('input', { type: 'file', accept: '.json,.txt,application/json,text/plain', style: 'display:none', onchange: async (e) => { const f = e.target.files?.[0]; if (!f) return; const text = await f.text(); e.target.value = ''; V.ops.load(text); } });
+    V.root = h('div', { class: 'card picker' },
+      h('div', { class: 'panel-head' }, h('div', { class: 'grow' }, h('div', { class: 'title' }, ops.title ?? 'Программы и игры'),
+        h('div', { class: 'sub' }, ops.sub ?? ''))),
+      h('div', { class: 'psearch' }, V.search), h('div', { class: 'flex pchips' }, V.chips),
       h('div', { class: 'flex ptools' },
-        h('button', { class: 'btn primary', onclick: () => PV.ops.add() }, icon('plus', 16), ' Добавить файл…'),
+        h('button', { class: 'btn primary', onclick: () => V.ops.add() }, icon('plus', 16), ' Добавить файл…'),
         h('button', { class: 'btn', onclick: () => { const on = handRow.className.includes('hide'); handRow.className = 'flex pmanual' + (on ? '' : ' hide'); if (on) hand.focus?.(); } }, 'Вручную'),
-        PV.button, h('div', { class: 'grow' }),
+        V.button, h('div', { class: 'grow' }),
         h('button', { class: 'btn', onclick: () => file.click() }, 'Импорт'),
-        h('button', { class: 'btn', onclick: () => PV.ops.save() }, 'Экспорт'),
-        h('button', { class: 'btn danger', onclick: () => PV.ops.clear() }, 'Очистить'), file),
-      handRow, PV.count, PV.empty, PV.list);
+        h('button', { class: 'btn', onclick: () => V.ops.save() }, 'Экспорт'),
+        h('button', { class: 'btn danger', onclick: () => V.ops.clear() }, 'Очистить'), file),
+      handRow, V.count, V.empty, V.list);
   }
-  if (typeof enter !== 'undefined' && enter) PV.orderFor = null; // страницу открыли заново — порядок строк считается снова
-  fillGroups();
-  if (!PV.loaded && !PV.busy) setTimeout(() => loadGroups(true), 0); // открыли страницу — список читается сам
-  return PV.root;
+  if (typeof enter !== 'undefined' && enter) V.orderFor = null; // страницу открыли заново — порядок строк считается снова
+  fillGroups(V);
+  if (!V.loaded && !V.busy) setTimeout(() => loadGroups(true), 0); // открыли страницу — список читается сам
+  return V.root;
 }
 
-/* Программ с выбранным маршрутом, которых на компьютере нет, может быть много: двадцать пять клиентов удалённого доступа. Они собираются в
-   папки-заготовки (apppicker.js), чтобы список не состоял из них. */
+/* Правила остались и для программ, которых на компьютере нет: двадцать пять клиентов удалённого доступа из прежней версии. Они собираются в одну
+   строку в конце списка: правило можно изменить всем сразу или убрать по одному. */
 function foldStray(list) {
-  const folders = typeof APP_FOLDERS === 'undefined' ? [] : APP_FOLDERS, by = new Map(), low = (x) => String(x).toLowerCase();
-  const folderOf = (g) => folders.find((f) => (g.exes ?? []).some((e) => f.exes.some((x) => low(x) === low(e))));
-  for (const g of list) if (g.stray) { const f = folderOf(g); if (f) by.set(f.id, [...(by.get(f.id) ?? []), g]); }
-  const done = new Set();
-  return list.flatMap((g) => {
-    const f = g.stray && folderOf(g), all = f && by.get(f.id);
-    if (!all || all.length < 2) return [g];
-    if (done.has(f.id)) return [];
-    done.add(f.id);
-    const routes = new Map(all.flatMap((x) => x.routes).map((r) => [JSON.stringify(r), r]));
-    return [{ ...g, key: 'folder:' + f.id, name: f.name, hint: f.hint, game: f.kind === 'game', keys: all.map((x) => x.key), exes: all.flatMap((x) => x.exes), products: all.flatMap((x) => x.products),
-      routes: [...routes.values()], set: all.every((x) => x.set === g.set) ? g.set : undefined, mixed: !all.every((x) => x.set === g.set), guarded: all.every((x) => x.guarded) }];
-  });
+  const lost = list.filter((g) => g.stray && !g.here);
+  if (lost.length < 2) return list;
+  const routes = new Map(lost.flatMap((x) => x.routes ?? []).map((r) => [JSON.stringify(r), r])), same = lost.every((x) => x.set === lost[0].set);
+  return [...list.filter((g) => !lost.includes(g)), { ...lost[0], key: 'absent', name: 'Нет на этом компьютере', absent: true, manual: lost.some((x) => x.manual), game: false, hint: lost.map((x) => x.name).join(', '),
+    keys: lost.map((x) => x.key), exes: lost.flatMap((x) => x.exes ?? []), names: lost.flatMap((x) => x.names ?? []), products: lost.flatMap((x) => x.products),
+    routes: [...routes.values()], set: same ? lost[0].set : undefined, mixed: !same || routes.size > 1, guarded: lost.every((x) => x.guarded) }];
 }
-// «папка» — семья продуктов, игра со всеми помощниками или заготовка; остальное — отдельные программы
-const isFolder = (g) => !g.kind && g.sure && !!(g.keys || g.family || g.game || g.products.length > 1);
+// «папка» — то, что собралось из нескольких частей: программы одного издателя, игра с античитом, программа из нескольких файлов
+const isFolder = (g) => !g.kind && g.sure && !!(g.keys || g.products.length > 1 || g.files > 1);
 // маршрут для программы выбрал человек
 const isChosen = (g) => !!g.set || !!g.mixed || (g.routes ?? []).some((r) => r.by === 'app');
 
-// Страница «Приложения» ушла с экрана — список больше не обновляется.
-const procsVisible = () => typeof page !== 'undefined' && page === 'apps' && !document.hidden;
+// Страница со списком ушла с экрана — он больше не обновляется.
+const viewNow = () => (typeof page === 'undefined' ? null : { apps: PV, zapret: ZV }[page] ?? null);
+const procsVisible = () => !!viewNow() && !document.hidden;
 
 async function loadGroups(byHand) {
-  if (PV.busy) return;
-  PV.busy = true; clearTimeout(PV.timer);
-  if (byHand) { setText(PV.buttonText, 'Читаю…'); if (!PV.loaded) setText(PV.empty, 'Ищу установленные и запущенные программы…'); }
+  if (PD.busy) return;
+  PD.busy = true; clearTimeout(PD.timer);
+  const V = viewNow();
+  if (byHand && V?.root) { setText(V.buttonText, 'Читаю…'); if (!PD.loaded) setText(V.empty, 'Ищу установленные и запущенные программы…'); }
   try {
-    const r = (await call('appGroups', PV.rev)) ?? {};
-    if (r.list) PV.groups = foldStray(r.list); // без list — ничего не изменилось
-    PV.rev = r.rev ?? '';
-    PV.loaded = true; PV.failed = '';
+    const r = (await call('appGroups', PD.rev)) ?? {};
+    if (r.list) { PD.list = r.list; refold(PV); refold(ZV); } // без list — ничего не изменилось
+    PD.rev = r.rev ?? '';
+    const first = !PD.loaded;
+    PD.loaded = true; PD.failed = '';
+    if (first && typeof page !== 'undefined' && page === 'zapret') draw(); // «Что настроено» называет программы так же, как список
   } catch (e) {
-    PV.failed = e.message;
+    PD.failed = e.message;
     if (byHand) toast(e.message, true);
-  } finally { PV.busy = false; }
-  fillGroups();
-  await loadProcIcons();
-  if (procsVisible()) PV.timer = setTimeout(() => loadGroups(false), PROC_EVERY);
+  } finally { PD.busy = false; }
+  if (viewNow()) { fillGroups(viewNow()); await loadProcIcons(viewNow()); }
+  if (procsVisible()) PD.timer = setTimeout(() => loadGroups(false), PROC_EVERY);
 }
 
 const mainFile = (g) => g.products.find((p) => p.main && p.procs.length)?.main || g.products.find((p) => p.main)?.main || g.products.flatMap((p) => p.procs).find((p) => p.path)?.path || '';
 
 // Значки — только для строк, которые видны: у закрытых программ их сотни.
-async function loadProcIcons() {
-  const fresh = [...new Set(PV.groups.filter(procMatches).flatMap((g) => [mainFile(g), ...(PV.open.has(g.key) ? g.products.map((p) => p.main) : [])]).filter((p) => p && !(p in PV.icons)))].slice(0, 200);
+async function loadProcIcons(V) {
+  const fresh = [...new Set(V.groups.filter((g) => procMatches(V, g)).flatMap((g) => [mainFile(g), ...(V.open.has(g.key) ? g.products.map((p) => p.main) : [])]).filter((p) => p && !(p in V.icons)))].slice(0, 200);
   if (!fresh.length) return;
-  for (const p of fresh) PV.icons[p] = '';
-  Object.assign(PV.icons, await call('appIcons', fresh).catch(() => ({})));
-  fillGroups();
+  for (const p of fresh) V.icons[p] = '';
+  Object.assign(V.icons, await call('appIcons', fresh).catch(() => ({})));
+  fillGroups(V);
 }
 
 const inBack = (g) => g.kind === 'system' || g.kind === 'own' || g.service;
-const procMatches = (g) => {
-  const q = PV.q.trim().toLowerCase();
+const procMatches = (V, g) => {
+  const q = V.q.trim().toLowerCase();
   const has = (...x) => x.some((v) => v?.toLowerCase().includes(q));
   if (q) return has(g.name, ...(g.exes ?? []), ...g.products.flatMap((p) => [p.name, p.main, p.where])) || g.products.some((p) => p.procs.some((x) => has(x.exe, x.about, x.company, x.path, String(x.pid))));
-  switch (PV.view) {
+  switch (V.view) {
     case 'run': return g.count > 0 && !inBack(g);
     case 'manual': return !!g.manual;
-    case 'set': return isChosen(g);
+    case 'set': return picked(V, g);
     case 'game': return !inBack(g) && g.game;
     case 'app': return !inBack(g) && !g.quiet && !g.game;
     case 'back': return inBack(g);
   }
-  return (!inBack(g) && !g.quiet) || isChosen(g);
+  return (!inBack(g) && !g.quiet) || picked(V, g);
 };
 /* Настроенные выше, затем запущенные, внутри — по алфавиту. Порядок считается один раз на вид: пока фильтр и поиск те же, строка не переезжает
    из-под курсора ни от запуска программы, ни от выбора маршрута; новая встаёт на своё место по алфавиту. */
-function procOrder(list) {
-  const rank = (g) => (isChosen(g) ? 0 : g.count > 0 ? 1 : 2);
+function procOrder(V, list) {
+  const rank = (g) => (g.absent ? 3 : picked(V, g) ? 0 : g.count > 0 ? 1 : 2);
   const want = [...list].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name, 'ru') || (a.key < b.key ? -1 : 1));
-  const have = new Set(PV.order);
+  const have = new Set(V.order);
   let prev = null;
   for (const g of want) {
-    if (!have.has(g.key)) { PV.order.splice(prev === null ? 0 : PV.order.indexOf(prev) + 1, 0, g.key); have.add(g.key); }
+    if (!have.has(g.key)) { V.order.splice(prev === null ? 0 : V.order.indexOf(prev) + 1, 0, g.key); have.add(g.key); }
     prev = g.key;
   }
-  const at = new Map(PV.order.map((k, i) => [k, i]));
+  const at = new Map(V.order.map((k, i) => [k, i]));
   return want.sort((a, b) => at.get(a.key) - at.get(b.key));
 }
 
-function fillGroups() {
-  if (!PV.root) return;
-  setText(PV.buttonText, PV.busy ? 'Читаю…' : 'Обновить');
-  const q = PV.q.trim(), chosen = PV.groups.filter(isChosen).length;
-  for (const el of PV.chips) { setClass(el, 'chip' + (PV.view === el.view && !q ? ' on' : '')); setText(el, el.view === 'set' ? `${el.label} · ${chosen}` : el.label); }
-  const view = `${PV.view}|${q}`;
-  if (PV.orderFor !== view) { PV.orderFor = view; PV.order = []; PV.kept = new Set(); }
+function fillGroups(V) {
+  if (!V.root) return;
+  setText(V.buttonText, V.busy ? 'Читаю…' : 'Обновить');
+  const q = V.q.trim(), chosen = V.groups.filter((g) => picked(V, g)).length;
+  for (const el of V.chips) { setClass(el, 'chip' + (V.view === el.view && !q ? ' on' : '')); setText(el, el.view === 'set' ? `${el.label} · ${chosen}` : el.label); }
+  const view = `${V.view}|${q}`;
+  if (V.orderFor !== view) { V.orderFor = view; V.order = []; V.kept = new Set(); }
   // строка, по которой щёлкнули, не исчезает из-под курсора, даже если больше не подходит под фильтр
-  const shown = procOrder(PV.groups.filter((g) => PV.kept.has(g.key) || procMatches(g)));
-  setText(PV.count, PV.loaded ? `Найдено: ${shown.length} · Настроенные: ${chosen}` : '');
-  if (PV.loaded) setText(PV.empty, PV.failed || (shown.length ? '' : q ? 'Ничего не найдено. Программу можно добавить вручную или файлом.' : PV.view === 'set' ? 'Пока ничего не настроено: выберите режим в строке программы.'
-    : PV.view === 'manual' ? 'Здесь будут программы, добавленные вручную или файлом: кнопки «Вручную» и «Добавить файл…» выше.' : 'Здесь пока пусто'));
-  setShown(PV.empty, PV.empty.textContent !== '');
-  const live = new Set(PV.groups.map((g) => g.key));
-  for (const k of [...PV.rows.keys()]) if (!live.has(k)) PV.rows.delete(k);
-  PV.moved = false;
-  const folders = shown.filter(isFolder), single = shown.filter((g) => !isFolder(g));
-  placeInOrder(PV.list, [...folders.map(groupRow), ...(folders.length && single.length ? [PV.sep] : []), ...single.map(groupRow)]);
-  if (PV.moved && typeof glide === 'function') glide(PV.list); // появились новые кнопки — бегунки под выбранными
+  const shown = procOrder(V, V.groups.filter((g) => V.kept.has(g.key) || procMatches(V, g)));
+  setText(V.count, V.loaded ? `Найдено: ${shown.length} · ${V.ops.picked ?? 'Настроенные'}: ${chosen}` : '');
+  if (V.loaded) setText(V.empty, V.failed || (shown.length ? '' : q ? 'Ничего не найдено. Программу можно добавить вручную или файлом.' : V.view === 'set' ? V.ops.none ?? 'Пока ничего не настроено: выберите режим в строке программы.'
+    : V.view === 'manual' ? 'Здесь будут программы, добавленные вручную или файлом: кнопки «Вручную» и «Добавить файл…» выше.' : 'Здесь пока пусто'));
+  setShown(V.empty, V.empty.textContent !== '');
+  const live = new Set(V.groups.map((g) => g.key));
+  for (const k of [...V.rows.keys()]) if (!live.has(k)) V.rows.delete(k);
+  V.moved = false;
+  const row = (g) => groupRow(V, g), folders = shown.filter((g) => isFolder(g) && !g.absent), single = shown.filter((g) => !isFolder(g));
+  placeInOrder(V.list, [...folders.map(row), ...(folders.length && single.length ? [V.sep] : []), ...single.map(row), ...shown.filter((g) => g.absent).map(row)]);
+  if (V.moved && typeof glide === 'function') glide(V.list); // появились новые кнопки — бегунки под выбранными
 }
 
 // значок программы, а пока его нет — буква на своём цвете; у папки ещё и маленький значок папки
 function procAvatar(r, g) {
-  const src = PV.icons[mainFile(g)] ?? '', folder = isFolder(g), sig = `${src}|${folder}|${g.name}`;
+  const src = PD.icons[mainFile(g)] ?? '', folder = isFolder(g), sig = `${src}|${folder}|${g.name}`;
   if (r.avatarSig === sig) return;
   r.avatarSig = sig;
   let hue = 7; for (const c of g.name) hue = (hue * 31 + c.codePointAt(0)) >>> 0;
@@ -193,34 +201,39 @@ function procAvatar(r, g) {
 }
 
 function procIcon(slot, path) {
-  const src = PV.icons[path] ?? '';
+  const src = PD.icons[path] ?? '';
   if (slot.src === src) return;
   slot.src = src;
   slot.el.replaceChildren(src ? h('img', { src, width: slot.size, height: slot.size, alt: '' }) : h('i', { class: 'proc-ico' }));
 }
 
 // вторая строка: что это и чем занято. Маршрут виден по кнопкам, поэтому словами — только то, чего по ним не понять
-function procLine(g) {
+function procLine(V, g) {
   if (!g.sure) return g.why;
-  const names = g.products.map((p) => p.name), main = mainFile(g), exe = main.split(/[\\/]/).pop() || (g.exes ?? [])[0] || g.products.flatMap((p) => p.procs)[0]?.exe || '';
-  const what = g.hint ?? (g.products.length > 1 ? names.join(', ') : main && main !== exe ? `${exe} — ${main}` : exe);
+  const names = [...new Map(g.products.map((p) => [p.name.toLowerCase(), p.name])).values()], main = mainFile(g), exe = main.split(/[\\/]/).pop() || (g.exes ?? [])[0] || g.products.flatMap((p) => p.procs)[0]?.exe || '';
+  const what = g.hint ?? (names.length > 1 ? names.join(', ') : main && main !== exe ? `${exe} — ${main}` : exe);
   if (g.kind) return what;
-  const routes = [...new Set((g.routes ?? []).map(procRoute).filter(Boolean))];
-  const way = routes.length > 1 ? `маршруты разные: ${routes.join('; ')}` : !isChosen(g) && g.routes?.[0]?.by === 'set' ? routes[0] : PV.ops.about?.(g) ?? '';
-  return [way, g.stray && !g.keys ? `среди установленных не найдена · ${what}` : what].filter(Boolean).join(' · ');
+  return [V.ops.about?.(g) ?? '', g.stray && !g.keys && !g.here ? `среди установленных не найдена · ${what}` : what].filter(Boolean).join(' · ');
 }
 
-function groupRow(g) {
-  let r = PV.rows.get(g.key);
+// маршрут словами, когда по кнопкам его не понять: он разный или его задал набор каталога
+function routeWords(g) {
+  const routes = [...new Set((g.routes ?? []).map(procRoute).filter(Boolean))];
+  return routes.length > 1 ? `маршруты разные: ${routes.join('; ')}` : !isChosen(g) && g.routes?.[0]?.by === 'set' ? routes[0] : '';
+}
+
+function groupRow(V, g) {
+  let r = V.rows.get(g.key);
   if (!r) {
     r = { products: new Map() };
-    const toggle = () => { if (!PV.open.delete(g.key)) PV.open.add(g.key); fillGroups(); loadProcIcons(); };
-    r.caret = h('button', { class: 'proc-caret', 'aria-expanded': 'false', title: 'Процессы и набор', onclick: toggle }, icon('chevron', 16));
+    const toggle = () => { if (!V.open.delete(g.key)) V.open.add(g.key); fillGroups(V); loadProcIcons(V); };
+    r.caret = h('button', { class: 'proc-caret', 'aria-expanded': 'false', title: V.ops.caret ?? 'Процессы и набор', onclick: toggle }, icon('chevron', 16));
     r.avatar = h('div', { class: 'avatar', onclick: toggle });
     r.name = h('span', { class: 'proc-name' });
     r.folder = h('span', { class: 'tag folder' }, 'папка');
     r.game = h('span', { class: 'tag game' }, 'игра');
     r.count = h('span', { class: 'tag' });
+    r.guard = h('span', { class: 'tag guard' });
     r.kind = h('span', { class: 'tag hi' });
     r.warn = h('span', { class: 'tag game' }, 'важно');
     r.shield = h('span', { class: 'tag hi', title: 'Набор под защитой: без VPN эта программа в интернет не выйдет' }, 'защищена');
@@ -234,17 +247,20 @@ function groupRow(g) {
     r.kids = h('div', { class: 'proc-kids' });
     r.body = h('div', { class: 'proc-body' }, r.sets, r.note, r.now, r.proof, r.kids);
     r.el = h('div', { class: 'pitem' }, h('div', { class: 'prow' }, r.caret, r.avatar,
-      h('div', { class: 'grow' }, h('div', { class: 'title ellipsis', onclick: toggle }, r.name, ' ', r.folder, ' ', r.game, ' ', r.count, ' ', r.kind, ' ', r.shield, ' ', r.warn), r.meta, r.pick), r.control), r.body);
-    PV.rows.set(g.key, r);
+      h('div', { class: 'grow' }, h('div', { class: 'title ellipsis', onclick: toggle }, r.name, ' ', r.folder, ' ', r.game, ' ', r.guard, ' ', r.count, ' ', r.kind, ' ', r.shield, ' ', r.warn), r.meta, r.pick), r.control), r.body);
+    V.rows.set(g.key, r);
   }
-  const open = PV.open.has(g.key), folder = isFolder(g), can = !g.kind && g.sure;
-  setClass(r.el, 'pitem' + (folder ? ' pfolder' : '') + (isChosen(g) ? ' on' : '') + (open ? ' open' : ''));
+  const open = V.open.has(g.key), folder = isFolder(g), can = !g.kind && g.sure;
+  setClass(r.el, 'pitem' + (folder ? ' pfolder' : '') + (picked(V, g) ? ' on' : '') + (open ? ' open' : ''));
   setAttr(r.caret, 'aria-expanded', String(open));
   procAvatar(r, g);
   setText(r.name, g.name);
   setShown(r.folder, folder); setShown(r.game, !!g.game);
   const n = g.count, many = `${n} ${plural3(n, 'процесс', 'процесса', 'процессов')}`;
-  setText(r.count, g.keys ? `выбрано: ${g.keys.length}` : !n ? '' : folder || g.kind ? many : 'запущено'); setShown(r.count, r.count.textContent !== '');
+  const guards = g.kind ? '' : (g.guards ?? []).join(', ');
+  setText(r.guard, guards && `античит: ${guards}`); setShown(r.guard, !!guards);
+  if (guards) setAttr(r.guard, 'title', 'Античит относится к этой игре: маршрут у них один. UniConnect не вмешивается ни в него, ни в игру');
+  setText(r.count, g.keys ? `${g.keys.length} ${plural3(g.keys.length, 'программа', 'программы', 'программ')}` : !n ? '' : folder || g.kind ? many : 'запущено'); setShown(r.count, r.count.textContent !== '');
   setClass(r.count, 'tag' + (n && !folder && !g.kind ? ' run' : '')); setAttr(r.count, 'title', n ? `Сейчас работает: ${many}` : '');
   const mark = g.kind ? PROC_KIND[g.kind]?.[0] ?? '' : g.sure ? '' : 'не подтверждено';
   setText(r.kind, mark); setShown(r.kind, !!mark && mark !== g.name);
@@ -252,19 +268,20 @@ function groupRow(g) {
   const notes = (g.notes ?? []).join(' ');
   setShown(r.warn, !!notes); setAttr(r.warn, 'title', notes);
   // кнопки пересоздаются, только когда что-то изменилось: иначе список серверов закрывался бы под рукой
-  const sig = can ? PV.ops.sig(g) : '';
+  const sig = can ? V.ops.sig(g) : '';
   if (r.sig !== sig) {
-    r.sig = sig; r.setsSig = null; PV.moved = true;
-    const line = can ? PV.ops.line(g) : null;
-    r.control.replaceChildren(...(can ? [PV.ops.control(g)].flat().filter(Boolean) : []));
+    r.sig = sig; V.moved = true;
+    const line = can ? V.ops.line(g) : null;
+    r.control.replaceChildren(...(can ? [V.ops.control(g)].flat().filter(Boolean) : []));
     r.pick.replaceChildren(...(line ? [line] : []));
     r.hasLine = !!line;
   }
   setShown(r.pick, r.hasLine); setShown(r.meta, !r.hasLine);
-  if (!r.hasLine) { setText(r.meta, procLine(g)); setClass(r.meta, 'meta ellipsis' + (g.sure ? '' : ' lost')); setAttr(r.meta, 'title', r.meta.textContent); }
+  if (!r.hasLine) { setText(r.meta, procLine(V, g)); setClass(r.meta, 'meta ellipsis' + (g.sure ? '' : ' lost')); setAttr(r.meta, 'title', r.meta.textContent); }
   setShown(r.body, open);
   if (open) {
-    if (can && r.setsSig !== sig) { r.setsSig = sig; r.sets.replaceChildren(h('span', { class: 'meta' }, 'Набор'), PV.ops.sets(g)); }
+    const bodySig = can ? V.ops.bodySig?.(g) ?? sig : '';
+    if (can && r.setsSig !== bodySig) { r.setsSig = bodySig; r.sets.replaceChildren(...[V.ops.body(g)].flat().filter(Boolean)); }
     setShown(r.sets, can);
     setText(r.note, notes); setShown(r.note, notes !== '');
     const total = {};
@@ -275,24 +292,26 @@ function groupRow(g) {
     setShown(r.proof, r.proof.textContent !== '');
     const keys = new Set(g.products.map((p) => p.key));
     for (const k of [...r.products.keys()]) if (!keys.has(k)) r.products.delete(k);
-    placeInOrder(r.kids, g.products.map((p) => productRow(r.products, p, g.products.length > 1)));
+    placeInOrder(r.kids, g.products.map((p) => productRow(r.products, p, g.products.length > 1, g.absent && V.ops.forget)));
   }
   return r.el;
 }
 
 // продукт внутри семейства: ChatGPT и Codex, Discord и Discord PTB
-function productRow(rows, p, titled) {
+function productRow(rows, p, titled, forget) {
   let r = rows.get(p.key);
   if (!r) {
     r = { procs: new Map(), icon: { el: h('span', { class: 'proc-slot small' }), src: null, size: 16 }, name: h('b', {}), info: h('span', { class: 'meta' }), where: h('div', { class: 'meta ellipsis proc-path' }), kids: h('div', { class: 'proc-tree' }) };
-    r.head = h('div', { class: 'proc-product' }, r.icon.el, h('div', { class: 'grow' }, h('div', { class: 'ellipsis' }, r.name, ' ', r.info), r.where));
+    r.guard = h('span', { class: 'tag guard' }, 'античит');
+    r.head = h('div', { class: 'proc-product' }, r.icon.el, h('div', { class: 'grow' }, h('div', { class: 'ellipsis' }, r.name, ' ', r.guard, ' ', r.info), r.where),
+      forget && h('button', { class: 'ibtn', title: 'Убрать это правило', onclick: () => forget(p.key, p.name) }, '×'));
     r.el = h('div', {}, r.head, r.kids);
     rows.set(p.key, r);
   }
   const n = p.procs.length;
   setShown(r.head, titled || !n);
-  setText(r.name, p.name);
-  setText(r.info, n ? `${n} ${plural3(n, 'процесс', 'процесса', 'процессов')}` : 'не запущена');
+  setText(r.name, p.name); setShown(r.guard, !!p.guard);
+  setText(r.info, forget ? '' : n ? `${n} ${plural3(n, 'процесс', 'процесса', 'процессов')}` : 'не запущена');
   setText(r.where, p.where ?? ''); setAttr(r.where, 'title', p.where ?? '');
   procIcon(r.icon, p.main);
   const pids = new Set(p.procs.map((x) => x.pid));

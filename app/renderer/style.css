@@ -708,6 +708,9 @@ textarea.mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px;
 
 /* Zapret: собственный модуль */
 .zap-own { align-items: flex-start; }
+.zap-head { gap: 10px; flex-wrap: nowrap; }
+.zap-head > .grow { min-width: 0; cursor: pointer; }
+.zap-status.shut { padding-bottom: 14px; }
 .zap-part.ok { color: var(--ok, #3fb950); }
 .zap-part.warn { color: var(--warn, #d29922); }
 .zap-part.bad { color: var(--bad, #f85149); }
@@ -729,6 +732,11 @@ textarea.mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px;
 .procs .appctl { flex: none; gap: 8px; }
 @container (max-width: 720px) { .procs .appctl .seg button { padding: 5px 8px; font-size: .84em; } .picker .procs .prow > .grow { min-width: 120px; } }
 @container (max-width: 600px) { .procs .prow { flex-wrap: wrap; row-gap: 6px; } .procs .prow > .grow { flex-basis: calc(100% - 90px); } .procs .appctl { flex-basis: 100%; padding-left: 68px; } }
+.procs.zapret .prow { flex-wrap: nowrap; }
+.procs.zapret .prow > .grow { flex-basis: 0; }
+.procs.zapret .appctl { flex-basis: auto; padding-left: 0; flex-wrap: nowrap; }
+.procs.zapret .proc-set { align-items: flex-start; }
+.tag.guard { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
 .proc-slot { width: 20px; height: 20px; flex: none; display: inline-flex; }
 .proc-name { font-weight: 600; }
 .proc-note { margin: 0 0 6px; color: var(--warn); font-size: .92em; }

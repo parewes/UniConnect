@@ -521,6 +521,11 @@ func (z *Zapret) ownPublic(cfg M) M {
 	services, made := L{}, L{}
 	for _, s := range objs(own["services"]) {
 		s["name"] = zOwnName(cfg, Str(s["service"]))
+		for _, c := range objs(cfg["custom"]) { // по имени файла окно узнаёт, из какой это группы
+			if ownApp+Str(c["id"]) == Str(s["service"]) {
+				s["exe"] = c["exe"]
+			}
+		}
 		services = append(services, s)
 	}
 	for _, o := range objs(own["own"]) {

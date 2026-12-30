@@ -47,6 +47,7 @@ func fileAbout(string) (about, company string) { return "", "" }
 func fileSigner(string) string { return "" }
 
 func isWindowsFile(string) bool { return false }
+func windowsExe(string) string  { return "" }
 
 func installedApps() []installedApp { return nil }
 

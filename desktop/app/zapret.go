@@ -43,6 +43,7 @@ type zPreset struct {
 	google         bool
 	bundle         *regexp.Regexp
 	probes         []string // что проверять при автоподборе
+	hidden         bool     // в «Сервисах» не показывается: включается вместе со своей программой в списке ниже (zapret_apps.go)
 }
 
 var zapretPresets = []zPreset{
@@ -56,7 +57,7 @@ var zapretPresets = []zPreset{
 		domains: []string{"telegram.org", "t.me", "telegram.me", "telegram.dog", "telegra.ph", "telesco.pe", "tdesktop.com", "cdn-telegram.org", "tg.dev"},
 		probes:  []string{"https://web.telegram.org", "https://telegram.org"},
 		ips:     []string{"91.108.4.0/22", "91.108.8.0/22", "91.108.12.0/22", "91.108.16.0/22", "91.108.20.0/22", "91.108.56.0/22", "149.154.160.0/20", "185.76.151.0/24"}},
-	{id: "roblox", name: "Roblox", hint: "Игра, лаунчер, Roblox Studio и сайт",
+	{id: "roblox", name: "Roblox", hint: "Игра, лаунчер, Roblox Studio и сайт", hidden: true,
 		exes:    []string{"RobloxPlayerBeta.exe", "RobloxPlayerLauncher.exe", "RobloxPlayerInstaller.exe", "RobloxStudioBeta.exe", "RobloxStudioLauncherBeta.exe", "RobloxStudioInstaller.exe", "RobloxCrashHandler.exe"},
 		domains: []string{"roblox.com", "rbxcdn.com", "rbx.com", "robloxlabs.com"}, ips: []string{"128.116.0.0/17"}, // подсеть серверов игры — та же, что в наборе Roblox (logic/rulesets.json)
 		probes: []string{"https://www.roblox.com", "https://setup.rbxcdn.com"}},
@@ -180,7 +181,7 @@ func normalizeZapret(raw M) M {
 	custom := L{}
 	reID := regexp.MustCompile(`^[\w-]{1,40}$`)
 	for i, c := range objs(raw["custom"]) {
-		if i >= 100 {
+		if i >= 400 {
 			break
 		}
 		exe := exeBase(OrS(Str(c["exe"]), Str(c["path"])))
@@ -202,7 +203,14 @@ func normalizeZapret(raw M) M {
 		if len(name) > 60 {
 			name = name[:60]
 		}
-		custom = append(custom, M{"id": id, "name": string(name), "exe": exe, "path": Str(c["path"]), "domains": zMap(zLines(c["domains"]), zNormDomain), "enabled": c["enabled"] != false})
+		x := M{"id": id, "name": string(name), "exe": exe, "path": Str(c["path"]), "domains": zMap(zLines(c["domains"]), zNormDomain), "enabled": c["enabled"] != false}
+		if g := Str(c["group"]); g != "" { // строка списка, вместе с которой файл отметили
+			x["group"] = g
+		}
+		if Truthy(c["manual"]) {
+			x["manual"] = true
+		}
+		custom = append(custom, x)
 	}
 	learned := M{}
 	for k, v := range Obj(raw["learned"]) {

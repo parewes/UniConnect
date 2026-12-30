@@ -153,7 +153,7 @@ func TestDiscovery(t *testing.T) {
 		{name: "Драйвер", root: `C:\Program Files\Vendor\Driver`, source: "Установленные"},
 	})
 	groups := byKey(groupApps(nil, d, true, noSigner))
-	for key, name := range map[string]string{`dir:c:\program files\git`: "Git Bash", `dir:c:\users\me\appdata\local\discord`: "", `dir:d:\steamlibrary\steamapps\common\dota 2 beta`: "Dota 2", "family:openai": "OpenAI (ChatGPT, Codex)"} {
+	for key, name := range map[string]string{`dir:c:\program files\git`: "Git", `dir:c:\users\me\appdata\local\discord`: "", `dir:d:\steamlibrary\steamapps\common\dota 2 beta`: "Dota 2", "family:openai": "ChatGPT"} {
 		if g := groups[key]; name != "" && (g == nil || g.name != name) {
 			t.Errorf("%s: %+v", key, g)
 		}
@@ -263,13 +263,20 @@ func TestAppsHere(t *testing.T) {
 	t0 := time.Now()
 	list := installedApps()
 	t.Logf("записей об установленном %d за %v", len(list), time.Since(t0).Round(time.Millisecond))
+	t0 = time.Now()
 	b.disc.learn(list)
+	t.Logf("каталог за %v", time.Since(t0).Round(time.Millisecond))
 	for i := range 3 {
 		t0 = time.Now()
 		b.groupsNow(true)
 		t.Logf("проход %d: %v", i+1, time.Since(t0).Round(time.Millisecond))
 	}
+	t.Logf("игры с античитом: %v", guardedExes(b.groupsNow(true)))
 	for _, g := range b.groupsNow(true) {
-		t.Logf("%-42s процессов %3d, продуктов %d, подтверждено %v %s", g.name, len(g.procs()), len(g.products), g.sure, g.why)
+		var parts []string
+		for _, p := range g.products {
+			parts = append(parts, p.name)
+		}
+		t.Logf("%-28s | %-40s | процессов %3d | %s | античит: %s | %s %s", g.name, g.key, len(g.procs()), strings.Join(parts, ", "), strings.Join(g.guards, ", "), strings.Join(g.proof, "; "), g.why)
 	}
 }

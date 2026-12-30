@@ -79,16 +79,18 @@ async function boot() {
     scanInstalledApps: () => [
       { name: 'Counter-Strike 2', title: 'Counter-Strike 2', exe: 'cs2.exe', path: 'D:\\Steam\\steamapps\\common\\CS2\\game\\bin\\win64\\cs2.exe', source: 'Steam', kind: 'game' },
       { name: 'Telegram Desktop', title: 'Telegram Desktop', exe: 'Telegram.exe', path: 'C:\\Telegram\\Telegram.exe', source: 'Windows', kind: 'app' },
-      // папки показываются только для установленного (Roblox — для проверки папок в Zapret)
       { name: 'Roblox', title: 'Roblox', exe: 'RobloxPlayerBeta.exe', path: 'C:\\Users\\user\\AppData\\Local\\Roblox\\Versions\\v1\\RobloxPlayerBeta.exe', source: 'Windows', kind: 'game' },
     ],
     appRescan: () => {},
     appGroups: (rev) => (rev === 'r1' ? { rev: 'r1' } : { rev: 'r1', list: [
-      { key: 'family:openai', name: 'OpenAI (ChatGPT, Codex)', family: 'openai', kind: '', sure: true, count: 2, proof: ['подпись: OpenAI'], routes: [{ by: 'rules', to: 'direct' }], notes: [], products: [
+      { key: 'family:openai', name: 'OpenAI', family: 'openai', kind: '', sure: true, count: 2, names: ['chatgpt.exe', 'codex.exe'], files: 2, proof: ['подпись: OpenAI'], routes: [{ by: 'rules', to: 'direct' }], notes: [], products: [
         { key: 'a', name: 'ChatGPT', main: 'C:\\A\\ChatGPT.exe', where: 'C:\\A', procs: [{ pid: 1, exe: 'ChatGPT.exe', path: 'C:\\A\\ChatGPT.exe', depth: 0, kind: '', route: { by: 'rules', to: 'direct' } }] },
         { key: 'b', name: 'Codex', main: 'C:\\B\\codex.exe', where: 'C:\\B', procs: [{ pid: 2, exe: 'codex.exe', path: 'C:\\B\\codex.exe', depth: 0, kind: '', route: { by: 'rules', to: 'direct' } }] }] },
-      { key: 'dir:cs2', name: 'Counter-Strike 2', family: '', kind: '', sure: true, count: 0, game: true, proof: [], routes: [{ by: 'rules', to: 'direct' }], notes: [], products: [{ key: 'dir:cs2', name: 'Counter-Strike 2', main: 'D:\\cs2.exe', where: 'D:\\', procs: [] }] },
+      { key: 'dir:cs2', name: 'Counter-Strike 2', family: '', kind: '', sure: true, count: 0, game: true, names: ['cs2.exe'], files: 1, guards: ['FACEIT AC'], proof: [], routes: [{ by: 'rules', to: 'direct' }], notes: [], products: [{ key: 'dir:cs2', name: 'Counter-Strike 2', main: 'D:\\cs2.exe', where: 'D:\\', procs: [] }] },
       { key: 'system', name: 'Windows', family: '', kind: 'system', sure: true, count: 1, proof: [], routes: [], notes: [], products: [{ key: 'system', name: 'Windows', procs: [{ pid: 4, exe: 'svchost.exe', path: '', depth: 0, kind: 'system' }] }] }] }),
+    // то, что делает программа (desktop/app/zapret_apps.go): строка отмечается всеми своими файлами
+    zapretApps: async (keys, on) => { const exes = keys.map((k) => ({ 'dir:cs2': 'cs2.exe', 'family:openai': 'ChatGPT.exe' }[k] ?? k.replace('exe:', ''))), rest = b.state.zapret.custom.filter((c) => !exes.some((e) => e.toLowerCase() === c.exe.toLowerCase())); await b.setZapret({ custom: on ? [...rest, ...exes.map((exe) => ({ name: exe, exe }))] : rest }); },
+    zapretFiles: async (files) => { await b.setZapret({ custom: [...b.state.zapret.custom, ...files.map((f) => ({ name: f.split('\\').pop(), exe: f.split('\\').pop(), path: f }))] }); return files.length; },
     appAssign: (key, to) => ({ set: to }), appFiles: (files) => files.length, setCreate: () => ({ id: 'my-1' }), setSetExtras: () => ({}), routeWhy: (q) => ({ host: q.host, route: 'Через VPN', why: 'Набор «Claude»: сайт из списка набора' }), geoList: () => [],
     pickFiles: () => [{ name: 'bar', exe: 'bar.exe', path: 'D:\\Games\\bar.exe', source: 'Файл', kind: 'app' }],
     setWarp: (on, mode) => { calls.push(['setWarp', on, mode]); }, // настоящий вызов ходит в Cloudflare
@@ -115,7 +117,7 @@ async function boot() {
     onEvent: (cb) => handlers.push(cb),
   };
   const ctx = vm.createContext({
-    window: { api }, document: doc, Node, localStorage: { getItem: () => null, setItem() {} },
+    window: { api }, document: doc, Node, localStorage: { m: {}, getItem(k) { return this.m[k] ?? null; }, setItem(k, v) { this.m[k] = String(v); }, removeItem(k) { delete this.m[k]; } },
     matchMedia: () => ({ matches: false }), requestAnimationFrame: (f) => { f(); return 1; }, cancelAnimationFrame() {},
     navigator: { clipboard: { readText: async () => '' }, hardwareConcurrency: 8, deviceMemory: 8, language: 'ru' }, confirm: () => true,
     setTimeout: (f, ms) => { const x = setTimeout(f, ms); x.unref(); return x; }, clearTimeout, clearInterval() {}, Date, console,
@@ -129,7 +131,7 @@ async function boot() {
   ctx.window = Object.assign(ctx, { api });
   const src = (await Promise.all(SCRIPTS.map((f) => readFile(new URL(`../renderer/${f}`, import.meta.url), 'utf8')))).join('\n')
     + '\n;ask = async () => true;' // окна подтверждения (dialog.js) в тесте сразу отвечают «да»
-    + '\n;globalThis.__t = { PAGES, draw, applyTheme, PRESETS, setPage: (p) => { page = p; }, setTab: (v) => { pnTab = v; }, PN, CAT, PK, pnPaintConns, importAll, appsFrom, appsFile, saveIcons, stubIcon: (fn) => { iconData = fn; }, get S() { return S; } };';
+    + '\n;globalThis.__t = { PAGES, draw, applyTheme, PRESETS, setPage: (p) => { page = p; }, setTab: (v) => { pnTab = v; }, PN, CAT, PD, ZV, pnPaintConns, importAll, appsFrom, appsFile, saveIcons, stubIcon: (fn) => { iconData = fn; }, get S() { return S; } };';
   vm.runInContext(src, ctx);
   await tick(60); // дать отработать начальной загрузке
   ctx.__t.mock = (name, fn) => { mocks[name] = fn; };
@@ -173,7 +175,7 @@ test('главная: чипы WARP и Zapret, кнопка автовыбора
 
 test('Zapret: сервисы, свои программы, файл и вручную доходят до бэкенда', async () => {
   const { t, b, main, calls } = await boot();
-  t.setPage('zapret'); t.draw();
+  t.setPage('zapret'); t.draw(); await tick(80);
   assert.match(main.textContent, /Стратегия обхода/);
   assert.match(main.textContent, /Свои программы и игры/);
 
@@ -204,8 +206,11 @@ test('Zapret: сервисы, свои программы, файл и вруч�
   assert.ok(b.state.zapret.custom.some((c) => c.exe === 'bar.exe'), 'bar.exe добавлена из диалога');
 
   // установленная игра из каталога включается переключателем
-  const cs = all(main, (n) => hasCls(n, 'pitem') && !hasCls(n, 'pfolder') && n.textContent.includes('Counter-Strike 2'))[0];
+  const cs = all(main, (n) => hasCls(n, 'pitem') && n.textContent.includes('Counter-Strike 2'))[0];
   assert.ok(cs, 'установленная игра видна в списке');
+  assert.match(cs.textContent, /античит: FACEIT AC/);
+  assert.equal(all(cs, (n) => hasCls(n, 'proc-caret')).length, 1, 'стрелка есть и здесь');
+  assert.equal(all(cs, (n) => n.tag === 'button' && n.textContent === 'VPN (TUN)').length, 0, 'вместо кнопок маршрута — ползунок');
   const csw = all(cs, (n) => n.tag === 'input' && n.attrs.type === 'checkbox').pop();
   csw.checked = true; fire(csw, 'change');
   await tick();
@@ -215,21 +220,22 @@ test('Zapret: сервисы, свои программы, файл и вруч�
   // игра с античитом: Zapret её пакеты не меняет никогда
   t.S.zapret.antiCheat = { on: true, direct: false, services: ['csgo.exe'], games: ['cs2.exe'] };
   t.setPage('zapret'); t.draw();
-  const folder = () => all(main, (n) => hasCls(n, 'pfolder') && n.textContent.includes('Counter-Strike 2'))[0];
-  assert.match(folder().textContent, /Игра с античитом: Zapret её пакеты не меняет/);
+  const game = () => all(main, (n) => hasCls(n, 'pitem') && n.textContent.includes('Counter-Strike 2'))[0];
+  assert.match(game().textContent, /Игра с античитом: Zapret её пакеты не меняет/);
+  assert.match(game().textContent, /Мимо Zapret/);
   delete t.S.zapret.antiCheat;
   t.setPage('zapret'); t.draw(); await tick();
 
   // счётчик и фильтр «Выбрано»
   const sel = all(main, (n) => hasCls(n, 'chip') && n.textContent.startsWith('Выбрано'))[0];
-  assert.match(sel.textContent, /3/);
+  assert.match(sel.textContent, /2/, 'игра и строка с тем, чего на компьютере нет');
 
-  // выключение удаляет из списка
-  const foo = all(main, (n) => hasCls(n, 'pitem') && n.textContent.includes('foo.exe'))[0];
-  const fsw = all(foo, (n) => n.tag === 'input' && n.attrs.type === 'checkbox').pop();
-  fsw.checked = false; fire(fsw, 'change');
-  await tick();
-  assert.ok(!b.state.zapret.custom.some((c) => c.exe === 'foo.exe'));
+  // foo.exe и bar.exe среди программ нет: они в одной строке, и убрать можно каждую отдельно
+  const lost = () => all(main, (n) => hasCls(n, 'pitem') && n.textContent.includes('Нет на этом компьютере'))[0];
+  assert.match(lost().textContent, /2 программы/);
+  fire(all(lost(), (n) => hasCls(n, 'proc-caret'))[0], 'click'); await tick();
+  fire(all(lost(), (n) => hasCls(n, 'ibtn'))[0], 'click'); await tick(80);
+  assert.ok(!b.state.zapret.custom.some((c) => c.exe === 'foo.exe') && b.state.zapret.custom.some((c) => c.exe === 'bar.exe'));
 
   // очистка
   fire(button(main, 'Очистить'), 'click');
@@ -290,12 +296,12 @@ test('Приложения: сервер под названием, папка �
   await b.setSettings({ setExtras: { 'my-1': { name: 'Мои программы: A', quick: true, members: [] }, 'my-2': { name: 'Мои программы напрямую', quick: true, members: [] } }, serviceSets: { 'my-1': sid, 'my-2': 'direct' } }); await tick();
   t.setPage('apps'); t.draw(); await tick(80);
   const row = (name) => all(main, (n) => hasCls(n, 'pitem') && n.textContent.includes(name))[0], on = (name) => all(row(name), (n) => n.tag === 'button' && hasCls(n, 'on'))[0]?.textContent;
-  assert.deepEqual([on('Tool'), on('Old'), on('Удалённый доступ')], ['VPN (TUN)', 'Прокси', 'Напрямую']);
+  assert.deepEqual([on('Tool'), on('Old'), on('Нет на этом компьютере')], ['VPN (TUN)', 'Прокси', 'Напрямую']);
   const last = (m) => plain(calls.filter((c) => c[0] === m).at(-1));
   const pick = all(row('Tool'), (n) => hasCls(n, 'appsrv'))[0];
   pick.value = ''; fire(pick, 'change'); await tick(80);
   assert.deepEqual(last('appAssign'), ['appAssign', 'dir:tool', 'proxy'], 'сервер как у основного');
-  fire(button(row('Удалённый доступ'), 'По правилам'), 'click'); await tick(80);
+  fire(button(row('Нет на этом компьютере'), 'По правилам'), 'click'); await tick(80);
   assert.deepEqual(last('appMove'), ['appMove', ['exe:putty.exe', 'exe:ssh.exe'], '']);
   assert.deepEqual(plain(t.appsFile().apps), [{ name: 'Tool', exe: 'Tool.exe', path: 'C:\\Tool.exe', mode: 'vpn', server: sid }, { name: 'Old', exe: 'Old.exe', path: 'C:\\Old.exe', mode: 'proxy' },
     { name: 'putty.exe', exe: 'putty.exe.exe', path: 'C:\\putty.exe.exe', mode: 'direct' }, { name: 'ssh.exe', exe: 'ssh.exe.exe', path: 'C:\\ssh.exe.exe', mode: 'direct' }]);
@@ -432,13 +438,32 @@ test('Мосты и WARP: переключатель и режим WARP', async 
   assert.ok(calls.some((c) => c[0] === 'setWarp' && c[2] === 'solo'));
 });
 
-test('папки в Zapret: Roblox со всеми процессами одним щелчком', async () => {
-  const { t, b, main } = await boot();
-  t.setPage('zapret'); t.draw();
-  const rf = all(main, (n) => hasCls(n, 'pfolder') && n.textContent.includes('Roblox'))[0];
-  const box = checkbox(rf); box.checked = true; fire(box, 'change'); await tick(80);
-  const ex = b.state.zapret.custom.map((c) => c.exe);
-  for (const exe of ['RobloxPlayerBeta.exe', 'RobloxStudioBeta.exe', 'RobloxCrashHandler.exe']) assert.ok(ex.includes(exe), exe);
+test('Zapret: что настроено и работает — по программам, карточка сворачивается; Roblox в «Сервисах» нет, он в списке программ', async () => {
+  const { t, main, calls } = await boot();
+  const z = t.S.zapret, ready = { web: { state: 'ready' } };
+  Object.assign(z, { engine: 'own', enabled: true, bypassVpn: true, presets: { roblox: true }, custom: [{ id: 'a', name: 'ChatGPT', exe: 'ChatGPT.exe' }, { id: 'b', name: 'codex', exe: 'codex.exe' }],
+    presetInfo: [{ id: 'youtube', name: 'YouTube', hint: '', exes: [], domains: 8, ips: 0 }, { id: 'roblox', name: 'Roblox', hint: 'Игра и сайт', exes: ['RobloxPlayerBeta.exe'], domains: 4, ips: 1, hidden: true }],
+    ownState: { services: [{ service: 'youtube', name: 'YouTube', parts: { web: { state: 'free' } } }, { service: 'app-a', name: 'ChatGPT', exe: 'ChatGPT.exe', parts: ready }, { service: 'app-b', name: 'codex', exe: 'codex.exe', parts: ready }], made: [] } });
+  t.mock('appGroups', () => ({ rev: 'z', list: [{ key: 'family:openai', name: 'OpenAI', kind: '', sure: true, count: 0, names: ['chatgpt.exe', 'codex.exe'], routes: [], notes: [], products: [{ key: 'a', name: 'ChatGPT', main: '', procs: [] }] },
+    { key: 'dir:roblox', name: 'Roblox', kind: '', sure: true, count: 0, game: true, names: ['robloxplayerbeta.exe'], routes: [], notes: [], products: [{ key: 'dir:roblox', name: 'Roblox', main: '', procs: [] }] }] }));
+  t.PD.loaded = false; t.PD.rev = '';
+  t.setPage('zapret'); t.draw(); await tick(80);
+  const card = () => all(main, (n) => hasCls(n, 'zap-status'))[0], rows = () => all(card(), (n) => hasCls(n, 'zap-own'));
+  assert.match(card().textContent, /Что настроено и работает.*Всё работает: YouTube, OpenAI/s);
+  assert.equal(rows().length, 2, 'два файла OpenAI — одна строка');
+  assert.match(rows()[1].textContent, /OpenAI Соединения: настроено и работает/);
+  fire(button(rows()[1], 'Подобрать'), 'click'); await tick(80);
+  assert.deepEqual(plain(calls.filter((c) => c[0] === 'zapretOwnPick')), [['zapretOwnPick', 'app-a'], ['zapretOwnPick', 'app-b']]);
+  fire(all(card(), (n) => hasCls(n, 'proc-caret'))[0], 'click'); await tick();
+  assert.equal(rows().length, 0, 'свёрнута');
+  assert.match(card().textContent, /Всё работает/, 'и всё равно видно, что работает');
+  const services = all(main, (n) => hasCls(n, 'card') && n.textContent.startsWith('Сервисы'))[0];
+  assert.doesNotMatch(services.textContent, /Roblox/);
+  const row = all(main, (n) => hasCls(n, 'pitem') && n.textContent.includes('Roblox'))[0];
+  assert.equal(checkbox(row).checked ?? checkbox(row).attrs.checked, true, 'ползунок показывает включённый сервис Roblox');
+  z.ownState.services[2].parts = { web: { state: 'nothing' } };
+  t.draw();
+  assert.match(card().textContent, /Работают 1 из 2. Посмотрите: OpenAI/);
 });
 
 test('WARP: при выключенном WARP режим «Выкл», им же WARP и выключается', async () => {

@@ -28,11 +28,11 @@ async function start(groups) {
   const app = await readFile(new URL('../renderer/app.js', import.meta.url), 'utf8');
   const h = app.slice(app.indexOf('const h = (tag'), app.indexOf('const call = async'));
   const data = { groups }, chosen = [];
-  const ctx = vm.createContext({ Node, document: { createElement: (t) => new El(t), createTextNode: (t) => new Text(t), hidden: false }, page: 'apps', toast() {}, icon: () => new El('i'), exeKey: (x) => String(x).toLowerCase(), APP_FOLDERS: [{ id: 'remote', name: 'Удалённый доступ', kind: 'app', hint: 'SSH и RDP', exes: ['putty.exe', 'ssh.exe'] }], setTimeout: () => 0, clearTimeout() {},
+  const ctx = vm.createContext({ Node, document: { createElement: (t) => new El(t), createTextNode: (t) => new Text(t), hidden: false }, page: 'apps', toast() {}, icon: () => new El('i'), exeKey: (x) => String(x).toLowerCase(), draw() {}, setTimeout: () => 0, clearTimeout() {},
     call: async (m, rev) => { if (m !== 'appGroups') return {}; const now = JSON.stringify(data.groups); return rev === now ? { rev: now } : { rev: now, list: structuredClone(data.groups) }; } });
-  vm.runInContext(h + await readFile(new URL('../renderer/procs.js', import.meta.url), 'utf8') + '\n;this.PV = PV; this.procView = procView; this.loadGroups = loadGroups; this.swapAround = swapAround; this.h = h;', ctx);
-  const ops = { control: (g) => { const b = new El('seg'); b.pick = (to) => chosen.push([g.key, to]); return [b]; }, line: (g) => (g.set === 'vpn' ? new El('server') : null), sets: () => new El('sets'), sig: (g) => String(g.set ?? ''), way: (w) => w, add() {} };
-  const root = ctx.procView(ops);
+  vm.runInContext(h + await readFile(new URL('../renderer/procs.js', import.meta.url), 'utf8') + '\n;this.PV = PV; this.ZV = ZV; this.setPage = (p) => { page = p; }; this.procView = procView; this.loadGroups = loadGroups; this.swapAround = swapAround; this.h = h;', ctx);
+  const ops = { control: (g) => { const b = new El('seg'); b.pick = (to) => chosen.push([g.key, to]); return [b]; }, line: (g) => (g.set === 'vpn' ? new El('server') : null), body: () => new El('sets'), sig: (g) => String(g.set ?? ''), way: (w) => w, add() {} };
+  const root = ctx.procView(ctx.PV, ops);
   await ctx.loadGroups(true);
   const group = (name) => all(root, (n) => /^pitem/.test(n.className)).find((n) => n.textContent.includes(name));
   return { ctx, data, root, group, chosen, ops, names: () => all(root, (n) => n.className === 'proc-name').map((n) => n.textContent) };
@@ -85,7 +85,7 @@ test('Закрытая программа остаётся в списке, ра
   x.data.groups = [G('a', 'Alpha', [proc(1, 'a.exe')]), G('family:openai', 'OpenAI', [P('chatgpt', 'ChatGPT', []), P('codex', 'Codex', [])])];
   await x.ctx.loadGroups(false);
   assert.equal(x.group('OpenAI'), row);
-  assert.match(row.textContent, /ChatGPT не запущена[\s\S]*Codex не запущена/);
+  assert.match(row.textContent, /ChatGPT[\s\S]*не запущена[\s\S]*Codex[\s\S]*не запущена/);
   assert.equal(all(row, (n) => n.tag === 'seg').length, 1, 'набор можно выбрать и у закрытой программы');
 });
 
@@ -119,14 +119,14 @@ test('Поиск и фильтры прячут строки, но не забы
 });
 
 test('Папки выше отдельных программ, настроенные выше остальных; строка не переезжает из-под курсора', async () => {
-  const x = await start([G('a', 'Alpha', [proc(1, 'a.exe')]), G('b', 'Beta', [P('b', 'Beta', [])]), G('c', 'Cs2', [proc(4, 'cs2.exe')], { game: true }), openai(), G('z', 'Zeta', [P('z', 'Zeta', [])], { set: 'direct' })]);
+  const x = await start([G('a', 'Alpha', [proc(1, 'a.exe')]), G('b', 'Beta', [P('b', 'Beta', [])]), G('c', 'Cs2', [proc(4, 'cs2.exe')], { game: true, files: 2 }), openai(), G('z', 'Zeta', [P('z', 'Zeta', [])], { set: 'direct' })]);
   assert.deepEqual(x.names(), ['Cs2', 'OpenAI', 'Zeta', 'Alpha', 'Beta']);
   assert.match(x.root.textContent, /OpenAI[\s\S]*Отдельные программы[\s\S]*Zeta/);
   assert.match(x.root.textContent, /Найдено: 5 · Настроенные: 1/);
   const row = x.group('Zeta'), at = row.moves;
   assert.ok(row.className.includes(' on'), 'настроенная обведена');
   // программу вернули «по правилам», другая запустилась: порядок прежний
-  x.data.groups = [G('a', 'Alpha', [proc(1, 'a.exe')]), G('b', 'Beta', [proc(8, 'b.exe')]), G('c', 'Cs2', [proc(4, 'cs2.exe')], { game: true }), openai(), G('z', 'Zeta', [P('z', 'Zeta', [])])];
+  x.data.groups = [G('a', 'Alpha', [proc(1, 'a.exe')]), G('b', 'Beta', [proc(8, 'b.exe')]), G('c', 'Cs2', [proc(4, 'cs2.exe')], { game: true, files: 2 }), openai(), G('z', 'Zeta', [P('z', 'Zeta', [])])];
   await x.ctx.loadGroups(false);
   assert.deepEqual(x.names(), ['Cs2', 'OpenAI', 'Zeta', 'Alpha', 'Beta']);
   assert.equal(row.moves, at);
@@ -145,16 +145,35 @@ test('Стрелка есть у каждой строки: под ней наб
   assert.match(x.group('Alpha').textContent, /a\.exe PID 1/);
 });
 
-test('Программы, которых нет на компьютере, собраны в папку', async () => {
+test('Программы, которых нет на компьютере, собраны в одну строку в конце', async () => {
   const stray = (exe, set) => ({ ...G('exe:' + exe, exe.replace('.exe', ''), [P('exe:' + exe, exe, [], { main: '', where: exe })]), stray: true, manual: true, exes: [exe], set });
-  const x = await start([stray('putty.exe', 'direct'), stray('ssh.exe', 'direct'), stray('game.exe', 'direct')]);
-  assert.deepEqual(x.names(), ['Удалённый доступ', 'game']);
-  assert.match(x.group('Удалённый').textContent, /выбрано: 2.*SSH и RDP/s);
-  assert.match(x.group('game').textContent, /среди установленных не найдена · game\.exe/);
-  assert.deepEqual(JSON.parse(JSON.stringify(x.ctx.PV.groups[0].keys)), ['exe:putty.exe', 'exe:ssh.exe']);
+  const x = await start([stray('putty.exe', 'direct'), { ...stray('mstsc.exe', 'direct'), here: true }, stray('game.exe', 'direct'), G('a', 'Alpha', [proc(1, 'a.exe')])]);
+  assert.deepEqual(x.names(), ['mstsc', 'Alpha', 'Нет на этом компьютере'], 'часть Windows — обычная строка');
+  assert.match(x.group('Нет на').textContent, /2 программы.*putty, game/s);
+  assert.deepEqual(JSON.parse(JSON.stringify(x.ctx.PV.groups.at(-1).keys)), ['exe:putty.exe', 'exe:game.exe']);
+  x.data.groups = [stray('game.exe', 'direct')];
+  await x.ctx.loadGroups(false);
+  assert.match(x.group('game').textContent, /среди установленных не найдена · game\.exe/, 'одна — без папки');
   x.data.groups = [stray('putty.exe', 'direct'), stray('ssh.exe', 'vpn')];
   await x.ctx.loadGroups(false);
   assert.equal(x.ctx.PV.groups[0].mixed, true, 'маршруты разные');
+});
+
+test('Две страницы читают один список, а поиск, выбор и порядок у каждой свои', async () => {
+  const x = await start([openai({}), G('z', 'Zeta', [proc(9, 'z.exe')], { guards: ['Vanguard'], files: 2 })]);
+  const zap = x.ctx.procView(x.ctx.ZV, { ...x.ops, picked: 'Выбрано', views: ['all', 'set'], chosen: (g) => g.key === 'z', fold: (l) => l.filter((g) => !g.kind), title: 'Свои программы', body: () => new El('domains') });
+  const names = () => all(zap, (n) => n.className === 'proc-name').map((n) => n.textContent);
+  assert.deepEqual(names(), ['Zeta', 'OpenAI'], 'выбранное для Zapret выше');
+  assert.deepEqual(x.names(), ['OpenAI', 'Zeta'], 'а в «Приложениях» порядок прежний');
+  assert.match(zap.textContent, /Свои программы[\s\S]*Выбрано · 1[\s\S]*Найдено: 2 · Выбрано: 1[\s\S]*Zeta[\s\S]*античит: Vanguard/);
+  assert.doesNotMatch(zap.textContent, /Фоновые и Windows/);
+  all(zap, (n) => n.tag === 'input')[0].on.input({ target: { value: 'codex' } });
+  assert.deepEqual(names(), ['OpenAI']); assert.deepEqual(x.names(), ['OpenAI', 'Zeta']);
+  // обновление идёт той странице, что открыта
+  x.ctx.setPage('zapret');
+  x.data.groups = [openai({}), G('n', 'Codex helper', [proc(5, 'n.exe')])];
+  await x.ctx.loadGroups(false);
+  assert.deepEqual(names(), ['OpenAI', 'Codex helper']);
 });
 
 test('Перерисовка страницы не вынимает список из документа', async () => {

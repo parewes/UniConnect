@@ -22,7 +22,7 @@ const zapOwn = (z) => z.engine === 'own';
 function zapState(z) {
   const r = z.runtime;
   if (zapOwn(z)) {
-    const names = (z.ownState?.services ?? []).map((s) => s.name);
+    const names = zapServiceRows(z).map((r) => r.name);
     if (r.running) return ['on', names.length ? `Работает · ${names.join(', ')}` : 'Работает'];
     if (z.ownState?.asleep && z.enabled) return ['connecting', 'Включён · запустится, когда откроете выбранное приложение'];
     if (r.error) return ['error', 'Не запущен'];
@@ -76,40 +76,62 @@ async function zapAutoPickRun() {
   } finally { zapBusy = ''; draw(); }
 }
 
-/* ---- собственный модуль: что с каждым сервисом и какие приёмы он составил ---- */
+/* ---- собственный модуль: что настроено и работает ли ---- */
 const ZAP_PART = { web: 'Сайт', quic: 'QUIC', voice: 'Голос' };
 function zapPart(id, p) {
   const how = p.name ? `«${p.name}»` : '';
   switch (p.state) {
-    case 'free': return ['ok', 'открывается и без изменений'];
-    case 'found': return ['ok', p.of ? `${how} · открывается ${p.open} из ${p.of}` : how];
-    case 'partial': return ['warn', `${how} · открывается ${p.open} из ${p.of}, без него ${p.before}`];
-    case 'set': return ['ok', id === 'voice' ? how : `${how} · проверить нечем: у программы нет сайта`];
+    case 'free': return ['ok', 'работает, обход не понадобился'];
+    case 'found': return ['ok', p.of ? `настроено и работает · ${how}, открывается ${p.open} из ${p.of}` : `настроено и работает · ${how}`];
+    case 'partial': return ['warn', `работает частично · ${how}, открывается ${p.open} из ${p.of}, без него ${p.before}`];
+    case 'set': return ['ok', id === 'voice' ? `настроено · ${how}` : `настроено · ${how}, проверить нечем: у программы нет сайта`];
     case 'offline': return ['warn', 'нет интернета, подбор отложен'];
-    case 'ready': return ['ok', 'без изменений: соединения проходят и так'];
-    case 'nothing': return ['bad', 'ни один приём не помог. Возможно, сервис закрыт по адресам: тогда нужен VPN'];
+    case 'ready': return ['ok', 'настроено и работает'];
+    case 'nothing': return ['bad', 'не работает: ни один приём не помог. Возможно, сервис закрыт по адресам: тогда нужен VPN'];
     default: return ['', ''];
   }
 }
-const zapOwnPick = (id) => safe(async () => {
-  zapBusy = 'pick:' + id; draw();
-  try { await call('zapretOwnPick', id); toast('Подбор закончен'); } finally { zapBusy = ''; draw(); }
+const zapOwnPick = (ids) => safe(async () => {
+  zapBusy = 'pick:' + ids[0]; draw();
+  try { for (const id of ids) await call('zapretOwnPick', id); toast('Подбор закончен'); } finally { zapBusy = ''; draw(); }
 })();
+// файлы одной программы (steam, steamwebhelper, steamservice) — одна строка, как в списке ниже
+function zapServiceRows(z) {
+  const rows = new Map();
+  for (const s of z.ownState?.services ?? []) {
+    const g = s.exe && PD.list.find((x) => !x.kind && x.sure && x.names?.includes(exeKey(s.exe))), key = g ? 'app:' + g.key : s.service;
+    const r = rows.get(key) ?? { name: g?.name ?? s.name, ids: [], searching: false, treated: 0, lines: new Map() };
+    r.ids.push(s.service); r.searching ||= !!s.searching; r.treated += s.treated ?? 0;
+    for (const [id, p] of Object.entries(s.parts ?? {}).sort(([a], [b]) => Object.keys(ZAP_PART).indexOf(a) - Object.keys(ZAP_PART).indexOf(b))) {
+      const [cls, text] = zapPart(id, p);
+      if (!text) continue;
+      const label = id === 'web' && s.exe ? 'Соединения' : ZAP_PART[id] ?? id, k = `${label}|${cls}|${text}`;
+      const line = r.lines.get(k) ?? { cls, text: `${label}: ${text}`, p, who: [] };
+      line.who.push(s.name); r.lines.set(k, line);
+    }
+    rows.set(key, r);
+  }
+  return [...rows.values()].map((r) => { const lines = [...r.lines.values()]; return { ...r, lines, bad: lines.some((x) => x.cls === 'bad'), ok: lines.length > 0 && lines.every((x) => x.cls === 'ok') }; });
+}
+const zapOpen = () => { try { return localStorage.getItem('zapStatusOpen') !== '0'; } catch { return true; } };
+const zapFlip = () => { try { localStorage.setItem('zapStatusOpen', zapOpen() ? '0' : '1'); } catch { /* нет хранилища */ } draw(); };
 function zapOwnServices(z) {
-  const list = z.ownState?.services ?? [];
-  if (!z.enabled || !list.length) return null;
-  const busy = zapBusy.startsWith('pick') || list.some((s) => s.searching);
-  return h('div', { class: 'card stack' },
-    h('div', { class: 'flex', style: 'justify-content:space-between' }, h('h2', { style: 'margin:0' }, 'Что открывается'),
-      h('button', { class: 'btn small', disabled: busy, onclick: () => zapOwnPick('') }, 'Подобрать всё заново')),
-    list.map((s) => h('div', { class: 'row zap-own' },
-      h('div', { class: 'grow' }, h('div', { class: 'title' }, s.name, ' ', s.searching && h('span', { class: 'tag run' }, 'идёт подбор…'), s.treated > 0 && h('span', { class: 'tag', title: 'Соединений, начало которых изменено' }, `соединений: ${s.treated}`)),
-        Object.entries(s.parts ?? {}).sort(([a], [b]) => Object.keys(ZAP_PART).indexOf(a) - Object.keys(ZAP_PART).indexOf(b)).map(([id, p]) => {
-          const [cls, text] = zapPart(id, p);
-          return text && h('div', { class: 'sub zap-part ' + cls }, `${ZAP_PART[id] ?? id}: `, text,
-            p.attempts > 1 && h('span', { class: 'meta' }, ` · попыток: ${p.attempts}, ${Math.max(1, Math.round(p.seconds ?? 0))} с`), p.new && h('span', { class: 'tag hi' }, 'приём составлен сейчас'));
-        })),
-      h('button', { class: 'btn small', disabled: busy, title: 'Проверить этот сервис и подобрать способ заново', onclick: () => zapOwnPick(s.service) }, 'Подобрать'))));
+  const rows = z.enabled ? zapServiceRows(z) : [];
+  if (!rows.length) return null;
+  const busy = zapBusy.startsWith('pick') || rows.some((r) => r.searching), open = zapOpen(), good = rows.filter((r) => r.ok), rest = rows.filter((r) => !r.ok);
+  const all = rows.length < 9 ? rows.map((r) => r.name).join(', ') : `${rows.length} ${plural(rows.length, 'сервис или программа', 'сервиса и программы', 'сервисов и программ')}`;
+  const sum = rest.length ? `Работают ${good.length} из ${rows.length}. Посмотрите: ${rest.map((r) => r.name).join(', ')}` : `Всё работает: ${all}`;
+  return h('div', { class: 'card stack zap-status' + (open ? '' : ' shut') },
+    h('div', { class: 'flex zap-head' },
+      h('button', { class: 'proc-caret', 'aria-expanded': String(open), title: open ? 'Свернуть' : 'Развернуть', onclick: zapFlip }, icon('chevron', 16)),
+      h('div', { class: 'grow', onclick: zapFlip }, h('h2', { style: 'margin:0' }, 'Что настроено и работает'),
+        h('div', { class: 'sub zap-part ' + (rows.some((r) => r.bad) ? 'bad' : rest.length ? 'warn' : 'ok') }, busy ? 'Идёт подбор…' : sum)),
+      open && h('button', { class: 'btn small', disabled: busy, onclick: () => zapOwnPick(['']) }, 'Подобрать всё заново')),
+    open && rows.map((r) => h('div', { class: 'row zap-own' },
+      h('div', { class: 'grow' }, h('div', { class: 'title' }, r.name, ' ', r.searching && h('span', { class: 'tag run' }, 'идёт подбор…'), r.treated > 0 && h('span', { class: 'tag', title: 'Соединений, начало которых изменено' }, `соединений: ${r.treated}`)),
+        r.lines.map((x) => h('div', { class: 'sub zap-part ' + x.cls }, r.lines.length > 1 && x.who.length < r.ids.length ? `${x.who.join(', ')} · ` : '', x.text,
+          x.p.attempts > 1 && h('span', { class: 'meta' }, ` · попыток: ${x.p.attempts}, ${Math.max(1, Math.round(x.p.seconds ?? 0))} с`), x.p.new && h('span', { class: 'tag hi' }, 'приём составлен сейчас')))),
+      h('button', { class: 'btn small', disabled: busy, title: 'Проверить этот сервис и подобрать способ заново', onclick: () => zapOwnPick(r.ids) }, 'Подобрать'))));
 }
 function zapOwnMade(z) {
   const list = z.ownState?.made ?? [];
@@ -228,7 +250,7 @@ function zapTelegram(z) {
 function zapPresets(z) {
   return h('div', { class: 'card' }, h('h2', {}, 'Сервисы'),
     h('div', { class: 'sub', style: 'margin-bottom:6px' }, 'Сервис берётся целиком: программа со всеми её процессами, сайт в браузере и адреса серверов. У YouTube отдельной программы нет, он обходится по доменам: в браузере и в любых приложениях.'),
-    (z.presetInfo ?? []).flatMap((p) => [Row(
+    (z.presetInfo ?? []).filter((p) => !p.hidden).flatMap((p) => [Row(
       h('span', {}, p.name, ' ',
         p.exes[0] && h('span', { class: 'tag' + (z.presets?.[p.id] ? ' hi' : ''), title: p.exes.join(', ') }, p.exes[0] + (p.exes.length > 1 ? ` +${p.exes.length - 1}` : '')),
         p.live && h('span', { class: 'tag run' }, 'запущено'),
@@ -238,59 +260,90 @@ function zapPresets(z) {
     p.id === 'telegram' && zapTelegram(z)]));
 }
 
-/* ---- свои программы и игры (список как в INCY) ---- */
-const zapEntry = (r) => ({ name: r.title ?? r.name ?? r.exe, exe: r.exe, path: r.path ?? '', domains: r.domains ?? [], enabled: true });
-const zapKeep = (c) => ({ id: c.id, name: c.name, exe: c.exe, path: c.path, domains: c.domains, enabled: c.enabled !== false });
+/* ---- программы и игры: тот же список, что в «Приложениях», только с ползунком ---- */
+const zapKeep = (c) => ({ id: c.id, name: c.name, exe: c.exe, path: c.path, domains: c.domains, enabled: c.enabled !== false, group: c.group, manual: c.manual });
+const zapMine = (g) => S.zapret.custom.filter((c) => c.enabled !== false && g.names?.includes(exeKey(c.exe)));
+// у Roblox есть свои сайты и подсеть: они включаются вместе с программой
+const zapPreset = (g) => (S.zapret.presetInfo ?? []).find((p) => p.hidden && p.exes.some((e) => g.names?.includes(exeKey(e))));
+const zapOnFor = (g) => zapMine(g).length > 0 || !!S.zapret.presets?.[zapPreset(g)?.id];
+const zapPast = (g) => (g.names ?? []).some((e) => antiCheatOf(e, true));
+const zapViaVpn = (g) => S.zapret.bypassVpn && (g.routes ?? []).some((r) => ['set', 'app'].includes(r.by) && !['direct', 'block'].includes(r.to));
+const zapMain = (g) => { const m = zapMine(g), main = exeKey(mainFile(g).split(/[\\/]/).pop()); return m.find((c) => exeKey(c.exe) === main) ?? m[0]; };
 
-const zapToggle = async (r, on) => {
-  const cur = S.zapret.custom.map(zapKeep).filter((c) => exeKey(c.exe) !== exeKey(r.exe));
-  await call('setZapret', { custom: on ? [...cur, zapEntry(r)] : cur });
-};
-const zapAdd = async (rows) => {
-  const cur = S.zapret.custom.map(zapKeep);
-  const have = new Set(cur.map((c) => exeKey(c.exe)));
-  const fresh = [];
-  for (const r of rows) { const k = exeKey(r.exe); if (k && !have.has(k)) { have.add(k); fresh.push(zapEntry(r)); } }
-  await call('setZapret', { custom: [...cur, ...fresh] });
-};
-
-// папка: включить — добавить все её процессы, выключить — убрать
-const zapFolder = async (f, on) => {
-  const keys = new Set(f.exes.map(exeKey));
-  const cur = S.zapret.custom.map(zapKeep).filter((c) => !keys.has(exeKey(c.exe)));
-  await call('setZapret', { custom: on ? [...cur, ...f.exes.map((exe) => zapEntry({ exe, title: exe.replace(/\.exe$/i, '') }))] : cur });
-  const past = f.exes.filter((e) => antiCheatOf(e, true)).length;
-  toast(!on ? `${f.name}: обход выключен` : S.zapret.antiCheat?.on && past ? `${f.name}: игра с античитом, Zapret её не трогает` : `${f.name}: обход включён для ${f.exes.length - past} процессов`);
-};
+// отмеченное, чего в списке программ нет, тоже видно: иначе его было бы не выключить
+function zapFold(list) {
+  const own = list.filter((g) => !g.kind && g.sure && !g.stray), known = new Set(own.flatMap((g) => g.names ?? []));
+  const lost = (S.zapret?.custom ?? []).filter((c) => !known.has(exeKey(c.exe))).map((c) => {
+    const key = 'exe:' + exeKey(c.exe), here = list.find((g) => g.key === key && g.here);
+    return here ?? { key, name: c.name, kind: '', sure: true, stray: true, count: 0, exes: [c.exe], names: [exeKey(c.exe)], routes: [], notes: [], proof: [], products: [{ key, name: c.name, main: c.path ?? '', where: c.path || c.exe, procs: [] }] };
+  });
+  return foldStray([...own, ...lost]).map((g) => ({ ...g, notes: [], manual: !!g.stray || zapMine(g).some((c) => c.manual) }));
+}
+const zapFlipApp = (g, on) => safe(async () => {
+  ZV.kept.add(g.key);
+  await call('zapretApps', g.keys ?? [g.key], on);
+  toast(!on ? `${g.name}: обход выключен` : zapPast(g) && !g.absent ? `${g.name}: игра с античитом, Zapret её не трогает` : `${g.name}: обход включён`);
+})();
+function zapControl(g) {
+  const on = zapOnFor(g), ips = zapMine(g).reduce((n, c) => n + (S.zapret.learned?.[c.id] ?? 0), 0);
+  return [on && zapViaVpn(g) && h('span', { class: 'tag', title: 'В «Приложениях» или в наборе для неё выбран VPN: этот выбор важнее, и Zapret её не получает' }, 'идёт через VPN'),
+    on && zapPast(g) && !g.absent && h('span', { class: 'tag', title: 'Zapret не меняет соединения этой программы: иначе античит может выкинуть из матча' }, 'Мимо Zapret'),
+    on && ips > 0 && h('span', { class: 'tag hi', title: 'Адреса, которые Zapret запомнил у этой программы' }, `IP: ${ips}`),
+    Switch(on, (v) => zapFlipApp(g, v))];
+}
+// под стрелкой: домены серверов программы, если человек их знает
+function zapBody(g) {
+  if (g.absent) return h('span', { class: 'meta' }, 'Отмечены раньше, но среди программ этого компьютера их нет. Если они появятся, обход для них уже включён.');
+  const main = zapMain(g);
+  if (!main) return h('span', { class: 'meta' }, 'Включите ползунок, чтобы Zapret обходил блокировку для всех процессов этой строки.');
+  const area = h('textarea', { rows: 2, placeholder: 'game-api.example.com\ncdn.example.com' }, zapMine(g).flatMap((c) => c.domains ?? []).join('\n'));
+  return h('div', { class: 'stack grow' }, h('div', { class: 'sub' }, 'Домены серверов программы, по одному в строке, если вы их знаете. Остальные адреса Zapret запомнит сам, пока программа запущена.'), area,
+    h('div', { class: 'flex' }, h('button', { class: 'btn small', onclick: safe(async () => {
+      const mine = new Set(zapMine(g).map((c) => c.id)), domains = area.value.split(/[\r\n,; ]+/).map((x) => x.trim()).filter(Boolean);
+      await call('setZapret', { custom: S.zapret.custom.map((c) => zapKeep(!mine.has(c.id) ? c : { ...c, domains: c.id === zapMain(g).id ? domains : [] })) });
+      toast('Сохранено');
+    }) }, 'Сохранить домены')));
+}
 
 function zapPicker(z) {
-  return appPicker({
-    id: 'zapret', title: 'Свои программы и игры',
-    subtitle: 'Отметьте программы и игры, которым нужен обход. Zapret действует по их адресам (домены, подсети и адреса, которые он запомнит сам), а при включённом VPN они идут напрямую.',
-    selectedLabel: 'Выбрано', fileTitle: 'Выберите программу или игру для Zapret', fileName: 'zapret-apps.json',
-    selected: () => new Map(S.zapret.custom.map((c) => [exeKey(c.exe), c])),
-    onToggle: zapToggle, onAdd: zapAdd, onFolder: zapFolder,
-    onClear: () => call('setZapret', { custom: [] }),
-    exportData: () => S.zapret.custom.map(({ name, exe, path, domains }) => ({ name, exe, path, domains })),
-    emptyHint: 'Список пуст. Нажмите «Обновить», чтобы найти установленные игры и программы, или добавьте файл.',
-    folderExtra: (f) => f.exes.some((e) => antiCheatOf(e, true)) && 'Игра с античитом: Zapret её пакеты не меняет',
-    control: (r, sel, ctx) => h('div', { class: 'flex pctl' },
-      sel && antiCheatOf(r.exe, true) && h('span', { class: 'tag', title: 'Zapret не меняет соединения этой программы: иначе античит может выкинуть из матча' }, antiCheatOf(r.exe, true) === 'service' ? 'Античит: мимо Zapret' : 'Мимо Zapret'),
-      sel && z.learned?.[sel.id] > 0 && h('span', { class: 'tag hi', title: 'Адреса, которые Zapret запомнил у этой программы' }, `IP: ${z.learned[sel.id]}`),
-      sel && h('button', { class: 'ibtn', title: 'Домены этой программы', onclick: () => ctx.toggleOpen(exeKey(r.exe)) }, icon('gear', 16)),
-      Switch(!!sel, safe(async (on) => { await zapToggle(r, on); }))),
-    detail: (r, sel) => {
-      const area = h('textarea', { rows: 3, placeholder: 'game-api.example.com\ncdn.example.com' }, (sel.domains ?? []).join('\n'));
-      return h('div', { class: 'stack' },
-        h('div', { class: 'sub' }, 'Если знаете домены серверов программы, впишите их по одному в строке. Остальные адреса Zapret запомнит сам, пока программа запущена (если включено «Запоминать адреса»).'),
-        area,
-        h('div', { class: 'flex' }, h('button', { class: 'btn small primary', onclick: safe(async () => {
-          const domains = area.value.split(/[\r\n,; ]+/).map((x) => x.trim()).filter(Boolean);
-          await call('setZapret', { custom: S.zapret.custom.map((c) => zapKeep(c.id === sel.id ? { ...c, domains } : c)) });
-          toast('Сохранено');
-        }) }, 'Сохранить'), h('span', { class: 'meta' }, `Запомнено адресов: ${z.learned?.[sel.id] ?? 0}`)));
-    },
+  const added = async (files) => { const n = await call('zapretFiles', files); PD.rev = ''; await loadGroups(false); return n; };
+  const add = safe(async () => {
+    const files = await call('pickFiles', { title: 'Выберите программу или игру для Zapret', multi: true });
+    if (!files?.length) return;
+    await added(files.map((f) => f.path || f.exe));
+    toast(files.length === 1 ? `Добавлено: ${files[0].exe ?? files[0].name}` : `Добавлено файлов: ${files.length}`);
   });
+  const manual = safe(async (text) => {
+    const rows = parseManual(text);
+    if (!rows.length) throw new Error('Введите имя программы, например game.exe');
+    await added(rows.map((r) => r.path || r.exe));
+    toast(rows.length === 1 ? `Добавлено: ${rows[0].exe}` : `Добавлено: ${rows.length}`);
+    return true;
+  });
+  const load = safe(async (text) => {
+    const rows = parseImport(text);
+    if (!rows.length) throw new Error('В файле не нашлось ни одной программы');
+    await added(rows.map((r) => r.path || r.exe));
+    const domains = new Map(rows.filter((r) => r.domains?.length).map((r) => [exeKey(r.exe), r.domains]));
+    if (domains.size) await call('setZapret', { custom: (await call('getState')).zapret.custom.map((c) => zapKeep({ ...c, domains: domains.get(exeKey(c.exe)) ?? c.domains })) });
+    toast(`Импортировано: ${rows.length}`);
+  });
+  const save = safe(async () => {
+    const text = JSON.stringify(S.zapret.custom.map(({ name, exe, path, domains }) => ({ name, exe, path, domains })), null, 2), name = 'zapret-apps.json';
+    const r = await call('saveTextFile', { name, text, title: 'Сохранить список программ' });
+    if (r?.canceled) return;
+    if (r?.path) toast(`Список сохранён: ${r.path}`); else { downloadText(name, text); toast('Файл со списком скачан'); }
+  });
+  const clear = safe(async () => {
+    if (!ZV.groups.some(zapOnFor) || !await ask('Выключить обход для всех программ и игр из списка?')) return;
+    await call('setZapret', { custom: [], presets: Object.fromEntries((z.presetInfo ?? []).filter((p) => p.hidden).map((p) => [p.id, false])) }); toast('Список очищен');
+  });
+  return procView(ZV, { add, manual, load, save, clear, title: 'Свои программы и игры', picked: 'Выбрано', none: 'Пока ничего не выбрано. Включите ползунок у нужной программы или добавьте файл.', views: ['all', 'game', 'app', 'run', 'manual', 'set'], caret: 'Процессы и домены',
+    sub: 'Те же группы, что в «Приложениях»: они собраны сами из программ на этом компьютере. Ползунок включает обход для всей группы. Zapret действует по адресам программы (домены, подсети и адреса, которые он запомнит сам), а при включённом VPN она идёт напрямую.',
+    fold: zapFold, chosen: zapOnFor, control: zapControl, line: () => null, body: zapBody, about: (g) => (zapPast(g) && !g.absent ? 'Игра с античитом: Zapret её пакеты не меняет' : ''),
+    forget: (key, name) => safe(async () => { await call('zapretApps', [key], false); toast(`${name}: обход выключен`); })(),
+    sig: (g) => JSON.stringify([zapOnFor(g), zapPast(g), zapViaVpn(g), g.keys, zapMine(g).map((c) => [c.id, S.zapret.learned?.[c.id] ?? 0])]),
+    bodySig: (g) => JSON.stringify([zapOnFor(g), zapMine(g).map((c) => [c.id, c.domains])]) });
 }
 
 /* ---- свои домены, адреса и исключения ---- */

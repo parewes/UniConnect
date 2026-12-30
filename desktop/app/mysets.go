@@ -261,11 +261,15 @@ func (g *appGroup) assignment() (assignment, bool) {
 // only-proxy и proto:… — правило по имени файла.
 func (b *Backend) AssignApp(key, to string) (M, error) {
 	var g *appGroup
-	for _, x := range b.groupsNow(true) {
+	groups := b.groupsNow(true)
+	for _, x := range groups {
 		if x.key == key {
 			g = x
 		}
 	}
+	b.mu.Lock()
+	kin := kinOf(groups, b.looseExes())
+	b.mu.Unlock()
 	if g == nil {
 		return b.MoveApps([]string{key}, to)
 	}
@@ -273,6 +277,7 @@ func (b *Backend) AssignApp(key, to string) (M, error) {
 		return nil, errors.New("Для этой строки маршрут не выбирается")
 	}
 	a, ok := g.assignment()
+	a.names = append(a.names, kin[g]...)
 	if !ok {
 		return nil, errors.New("Windows не показывает, где лежит эта программа: добавьте её файл вручную")
 	}
@@ -420,27 +425,13 @@ func (b *Backend) AddFiles(files []string, to string) (int, error) {
 	type want struct{ file, key, exe string }
 	var wants []want
 	for _, f := range files {
-		f = strings.Trim(strings.TrimSpace(f), `"`)
-		exe := exeBase(f)
-		if !strings.Contains(exe, ".") {
-			exe += ".exe"
-		}
-		if strings.ContainsAny(exe, `/:*?"<>|`) || len(exe) < 5 {
+		f, exe, ok := givenFile(f)
+		if !ok {
 			continue
 		}
 		w := want{file: f, exe: exe}
 		if _, err := os.Stat(f); err == nil && strings.Contains(f, `\`) {
-			key, root, store, known := b.disc.find(f)
-			w.key = key
-			if known == nil {
-				a := &knownApp{key: key, name: strings.TrimSuffix(exe, ".exe"), store: store, main: f, exes: []string{exe}, sources: []string{"Запускалась"}}
-				if root != "" {
-					a.roots = []string{root}
-				} else if store == "" {
-					a.file = f
-				}
-				b.disc.remember(a)
-			}
+			w.key = b.disc.meet(f, exe)
 		}
 		wants = append(wants, w)
 	}
@@ -480,6 +471,47 @@ func (b *Backend) AddFiles(files []string, to string) (int, error) {
 	return len(list), err
 }
 
+// wholeBy — запись набора, которая отвечает за всю группу, хотя сделана раньше, чем группа собралась: программу положили в набор, когда она была
+// одна, или выбрали прежние имена файлов. «» — человек выбрал только часть группы или разные маршруты: добавлять остальное самим нельзя.
+func (g *appGroup) wholeBy(extras M) string {
+	if g.kind != "" || !g.sure {
+		return ""
+	}
+	key, set, byPart := "", "", false
+	covered := map[*appProduct]bool{}
+	for _, id := range sortedKeys(extras) {
+		for _, m := range objs(Obj(extras[id])["members"]) {
+			hit := false
+			for _, p := range g.products {
+				if p.guard != "" {
+					continue
+				}
+				if p.key == Str(m["key"]) {
+					hit, byPart, covered[p] = true, true, true
+				} else if Truthy(m["byName"]) && slices.ContainsFunc(StrList(m["exes"]), func(e string) bool { return hasFold(append(slices.Clone(p.exes), exeBase(p.main)), e) }) {
+					hit, covered[p] = true, true
+				}
+			}
+			if Str(m["key"]) == g.key || hit && set != "" && set != id {
+				return ""
+			}
+			if hit {
+				key, set = OrS(key, Str(m["key"])), id
+			}
+		}
+	}
+	f := familyByID(g.family)
+	for _, p := range g.products {
+		if p.guard != "" || covered[p] || byPart || key == "" {
+			continue
+		}
+		if f == nil || slices.ContainsFunc(append(slices.Clone(p.exes), exeBase(p.main)), func(e string) bool { return hasFold(f.exes, e) }) {
+			return "" // самостоятельная часть, которую человек не выбирал: Discord при правиле для DiscordPTB
+		}
+	}
+	return key
+}
+
 // refreshMembers — программа из набора переехала или получила новую папку: набор узнаёт об этом сам.
 func (b *Backend) refreshMembers() {
 	b.mu.Lock()
@@ -489,14 +521,21 @@ func (b *Backend) refreshMembers() {
 	for _, x := range d.extras {
 		any = any || len(Arr(Obj(x)["members"])) > 0
 	}
+	groups := b.groupsNow(true) // заодно запоминается то, чего нет в каталоге
+	SetGuardedGames(guardedExes(groups))
+	b.growZapret(groups)
 	if !any {
-		b.groupsNow(false) // запомнить то, чего нет в каталоге
 		return
 	}
 	now := map[string]M{}
-	for _, g := range b.groupsNow(true) {
+	for _, g := range groups {
 		if g.kind == "" && g.sure {
 			now[g.key] = g.member()
+			for _, p := range g.products {
+				if p.guard == "" && now[p.key] == nil {
+					now[p.key] = (&appGroup{key: p.key, name: p.name, products: []*appProduct{p}}).member()
+				}
+			}
 			for _, p := range g.products { // правило, перенесённое по имени файла, узнаёт свою программу
 				for _, e := range p.exes {
 					if k := "exe:" + strings.ToLower(e); now[k] == nil {
@@ -504,6 +543,11 @@ func (b *Backend) refreshMembers() {
 					}
 				}
 			}
+		}
+	}
+	for _, g := range groups {
+		if k := g.wholeBy(d.extras); k != "" {
+			now[k] = g.member()
 		}
 	}
 	changed := []string{}

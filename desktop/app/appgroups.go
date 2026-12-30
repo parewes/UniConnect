@@ -25,24 +25,26 @@ type appFamily struct {
 	signers  []string // чьей должна быть подпись (начало имени, маленькими): у сертификата после обновления имя то же
 	roots    []string // последняя часть папки установки: помощники, у которых своё имя файла
 	cli      []string // часть пути в командной строке node: консольные программы
+	vendor   bool     // name — это издатель: если программа нашлась одна, группа называется её именем
+	alone    bool     // браузер: другие программы того же издателя к нему не присоединяются
 }
 
 var appFamilies = []appFamily{
-	{id: "openai", name: "OpenAI (ChatGPT, Codex)", exes: []string{"chatgpt.exe", "codex.exe", "codex-windows-sandbox-service.exe", "codex-computer-use-swift.exe", "codex-command-runner.exe"}, packages: []string{"openai."}, signers: []string{"openai"}, cli: []string{`@openai\codex`}},
-	{id: "claude", name: "Anthropic (Claude, Claude Code)", exes: []string{"claude.exe", "claude-make-data-folder.exe", "claude-ssh-askpass.exe", "claude-ssh-broker.exe", "claude-ssh-proxy.exe", "cowork-svc.exe"}, packages: []string{"claude_", "anthropic"}, signers: []string{"anthropic"}, cli: []string{`@anthropic-ai\claude-code`}},
-	{id: "gemini", name: "Google AI (Gemini, AI Studio, Antigravity)", exes: []string{"gemini.exe", "antigravity.exe"}, packages: []string{"google.gemini", "google.antigravity"}, signers: []string{"google"}, roots: []string{"antigravity", "gemini"}, cli: []string{`@google\gemini-cli`}},
+	{id: "openai", name: "OpenAI", vendor: true, exes: []string{"chatgpt.exe", "codex.exe", "codex-windows-sandbox-service.exe", "codex-computer-use-swift.exe", "codex-command-runner.exe"}, packages: []string{"openai."}, signers: []string{"openai"}, cli: []string{`@openai\codex`}},
+	{id: "claude", name: "Anthropic", vendor: true, exes: []string{"claude.exe", "claude-make-data-folder.exe", "claude-ssh-askpass.exe", "claude-ssh-broker.exe", "claude-ssh-proxy.exe", "cowork-svc.exe"}, packages: []string{"claude_", "anthropic"}, signers: []string{"anthropic"}, cli: []string{`@anthropic-ai\claude-code`}},
+	{id: "gemini", name: "Google AI", vendor: true, exes: []string{"gemini.exe", "antigravity.exe"}, packages: []string{"google.gemini", "google.antigravity"}, signers: []string{"google"}, roots: []string{"antigravity", "gemini"}, cli: []string{`@google\gemini-cli`}},
 	{id: "discord", name: "Discord", exes: []string{"discord.exe", "discordptb.exe", "discordcanary.exe", "discorddevelopment.exe", "discordsystemhelper.exe"}, packages: []string{"discordinc."}, signers: []string{"discord"}, roots: []string{"discord", "discordptb", "discordcanary"}},
-	{id: "chrome", name: "Google Chrome", exes: []string{"chrome.exe", "chrome_proxy.exe"}, signers: []string{"google"}, roots: []string{"chrome"}},
-	{id: "edge", name: "Microsoft Edge", exes: []string{"msedge.exe"}, packages: []string{"microsoft.microsoftedge"}, signers: []string{"microsoft"}},
-	{id: "firefox", name: "Firefox", exes: []string{"firefox.exe"}, packages: []string{"mozilla."}, signers: []string{"mozilla"}, roots: []string{"mozilla firefox"}},
-	{id: "yandex", name: "Яндекс Браузер", exes: []string{"browser.exe"}, signers: []string{"yandex"}, roots: []string{"yandexbrowser"}},
-	{id: "opera", name: "Opera", exes: []string{"opera.exe"}, signers: []string{"opera"}},
-	{id: "brave", name: "Brave", exes: []string{"brave.exe"}, signers: []string{"brave"}},
-	{id: "vivaldi", name: "Vivaldi", exes: []string{"vivaldi.exe"}, signers: []string{"vivaldi"}},
+	{id: "chrome", name: "Google Chrome", alone: true, exes: []string{"chrome.exe", "chrome_proxy.exe"}, signers: []string{"google"}, roots: []string{"chrome"}},
+	{id: "edge", name: "Microsoft Edge", alone: true, exes: []string{"msedge.exe"}, packages: []string{"microsoft.microsoftedge"}, signers: []string{"microsoft"}},
+	{id: "firefox", name: "Firefox", alone: true, exes: []string{"firefox.exe"}, packages: []string{"mozilla."}, signers: []string{"mozilla"}, roots: []string{"mozilla firefox"}},
+	{id: "yandex", name: "Яндекс Браузер", alone: true, exes: []string{"browser.exe"}, signers: []string{"yandex"}, roots: []string{"yandexbrowser"}},
+	{id: "opera", name: "Opera", alone: true, exes: []string{"opera.exe"}, signers: []string{"opera"}},
+	{id: "brave", name: "Brave", alone: true, exes: []string{"brave.exe"}, signers: []string{"brave"}},
+	{id: "vivaldi", name: "Vivaldi", alone: true, exes: []string{"vivaldi.exe"}, signers: []string{"vivaldi"}},
 	{id: "telegram", name: "Telegram", exes: []string{"telegram.exe"}, packages: []string{"telegrammessengerllp."}, signers: []string{"telegram"}},
 	{id: "steam", name: "Steam", exes: []string{"steam.exe", "steamwebhelper.exe", "steamservice.exe"}, signers: []string{"valve"}},
-	{id: "epic", name: "Epic Games", exes: []string{"epicgameslauncher.exe", "epicwebhelper.exe", "epiconlineserviceshost.exe", "epiconlineservicesuserhelper.exe"}, signers: []string{"epic games"}, roots: []string{"launcher"}},
-	{id: "riot", name: "Riot Games", exes: []string{"valorant.exe", "valorant-win64-shipping.exe", "leagueclient.exe", "leagueclientux.exe", "leagueclientuxrender.exe", "league of legends.exe", "riotclientservices.exe",
+	{id: "epic", name: "Epic Games", vendor: true, exes: []string{"epicgameslauncher.exe", "epicwebhelper.exe", "epiconlineserviceshost.exe", "epiconlineservicesuserhelper.exe"}, signers: []string{"epic games"}, roots: []string{"launcher"}},
+	{id: "riot", name: "Riot Games", vendor: true, exes: []string{"valorant.exe", "valorant-win64-shipping.exe", "leagueclient.exe", "leagueclientux.exe", "leagueclientuxrender.exe", "league of legends.exe", "riotclientservices.exe",
 		"riot client.exe", "riotclientux.exe", "riotclientuxrender.exe", "riotclientcrashhandler.exe", "vgc.exe", "vgtray.exe", "vgm.exe"}, signers: []string{"riot games"}, roots: []string{"valorant", "riot client", "riot vanguard", "league of legends"}},
 }
 
@@ -71,7 +73,7 @@ func storePackage(path string) (name, publisher string) {
 var reVersionDir = regexp.MustCompile(`(?i)^(app-|v)?\d+([._-]\w+)*$`)
 
 // папки, которые ничего не говорят о приложении: части одной программы лежат по разным таким папкам
-var innerDirs = []string{"bin", "app", "application", "resources", "x64", "x86", "win64", "win32", "current", "live", "binaries", "programs", "client", "release", "tools", "lib", "cmd", "usr", "mingw64"}
+var innerDirs = []string{"bin", "app", "application", "resources", "x64", "x86", "win64", "win32", "current", "live", "binaries", "programs", "client", "release", "tools", "lib", "cmd", "usr", "mingw64", "cli", "versions"}
 
 // общие папки пользователя: лежащие рядом файлы друг к другу не относятся
 var loosePlaces = []string{"downloads", "desktop", "documents", "temp", "tmp", "загрузки", "рабочий стол", "документы"}
@@ -174,6 +176,10 @@ func needsSigner(path, exe, root string) bool {
 type appProduct struct {
 	key, name, store, file, main string
 	roots, exes, sources         []string
+	files                        []string // программы прямо в папке, внутри которой лежат и чужие (Steam)
+	guard                        string   // это античит
+	shared                       bool     // античит, который охраняет несколько игр: он стоит у каждой, но маршрута ни одной не определяет
+	guarded                      []string // античиты, найденные в папке игры
 	procs                        []groupedProc
 	game, menu, service, quiet   bool // quiet — встроенная программа Microsoft: пока она закрыта, в общем списке её нет
 }
@@ -185,6 +191,8 @@ type appGroup struct {
 	sure              bool
 	why               string   // почему не подтверждено
 	proof             []string // почему считаем, что это она
+	guards            []string // чем защищена игра
+	joined            bool     // античит, который уже показан у своей игры
 	products          []*appProduct
 }
 
@@ -214,6 +222,7 @@ func (g *appGroup) member() M {
 		if p.file != "" {
 			files = append(files, p.file)
 		}
+		files = append(files, p.files...)
 		exes = append(exes, p.exes...)
 	}
 	return M{"key": g.key, "name": g.name, "roots": ToL(uniqStr(roots)), "store": ToL(uniqStr(store)), "files": ToL(uniqStr(files)), "exes": ToL(uniqStr(exes))}
@@ -233,11 +242,23 @@ func (g *appGroup) names() (out []string) {
 	return uniqStr(out)
 }
 
+// среда, на которой программа написана: её название в свойствах файла о самой программе не говорит
+var runtimeNames = []string{"bun", "electron", "deno", "node.js javascript runtime", "node.js", "python", "java(tm) platform se binary", "openjdk platform binary"}
+
 func firstWord(p procView, or string) string {
+	if slices.Contains(runtimeNames, strings.ToLower(strings.TrimSpace(p.about))) {
+		return p.exe
+	}
 	if a := strings.TrimSpace(p.about); a != "" && len([]rune(a)) <= 48 && !strings.EqualFold(a, p.exe) {
 		return cleanName(a)
 	}
 	return or
+}
+
+// windowsPart — стандартные программы Windows, которые лежат в Program Files: WordPad, проигрыватель, Hyper-V.
+func windowsPart(root string) bool {
+	low := strings.ToLower(root)
+	return slices.ContainsFunc([]string{`\windows nt`, `\windows nt\accessories`, `\common files\microsoft shared`, `\internet explorer`, `\windows media player`, `\windows photo viewer`, `\hyper-v`}, func(s string) bool { return strings.HasSuffix(low, s) })
 }
 
 // groupApps — процессы и установленные программы по строкам. closed — показывать и то, что сейчас не запущено.
@@ -319,8 +340,10 @@ func groupApps(list []procView, d *discovery, closed bool, signer func(string) s
 			p.name, p.main, p.game, p.menu, p.sources = OrS(x.known.name, p.name), OrS(x.known.main, p.main), p.game || x.known.game, p.menu || x.known.menu, x.known.sources
 			p.exes = uniqStr(append(p.exes, x.known.exes...))
 			p.roots = uniqStr(append(p.roots, x.known.roots...))
+			p.guard, p.guarded = x.known.guard, x.known.guarded
+			p.files = x.known.files
 		}
-		if x.root != "" {
+		if x.root != "" && (x.known == nil || !x.known.split) { // в общей папке (Steam) маршрут берут только её собственные части
 			p.roots = uniqStr(append(p.roots, x.root))
 		}
 		p.store = OrS(x.store, p.store)
@@ -422,11 +445,9 @@ func groupApps(list []procView, d *discovery, closed bool, signer func(string) s
 		fill(pr, pl, p.path)
 		put(gr, pr)
 	}
-	joinAntiCheat(groups, &order)
-
 	// 3. установленное, но не запущенное
 	for _, a := range installed {
-		if !a.menu && !a.game && len(a.sources) > 0 && a.sources[0] != "Запускалась" {
+		if !a.menu && !a.game && a.guard == "" && len(a.sources) > 0 && a.sources[0] != "Запускалась" {
 			continue
 		}
 		key, name := a.key, a.name
@@ -447,8 +468,12 @@ func groupApps(list []procView, d *discovery, closed bool, signer func(string) s
 		}
 		pr := product(gr, a.key, a.name)
 		fill(pr, place{key: a.key, root: root, store: a.store, known: a}, a.file)
-		pr.quiet = f == nil && !a.game && strings.HasSuffix(a.store, "_8wekyb3d8bbwe")
+		pr.quiet = f == nil && !a.game && (strings.HasSuffix(a.store, "_8wekyb3d8bbwe") || slices.ContainsFunc(a.roots, windowsPart))
 	}
+
+	// 4. что к чему относится: один издатель, игра и её античит
+	joinBrands(groups, &order, signer)
+	joinAntiCheat(groups, &order)
 
 	out := make([]*appGroup, 0, len(order))
 	for _, k := range order {
@@ -458,6 +483,9 @@ func groupApps(list []procView, d *discovery, closed bool, signer func(string) s
 		}
 		sort.SliceStable(g.products, func(i, j int) bool {
 			a, b := g.products[i], g.products[j]
+			if (a.guard == "") != (b.guard == "") { // сначала игра, потом её античит
+				return a.guard == ""
+			}
 			if x, y := strings.ToLower(a.name), strings.ToLower(b.name); x != y {
 				return x < y
 			}
@@ -481,6 +509,16 @@ func groupApps(list []procView, d *discovery, closed bool, signer func(string) s
 		}
 		if g.kind == "" && g.sure && len(g.proof) == 0 {
 			g.proof = groupProof(g)
+		}
+		for _, pr := range g.products { // «codex.exe» → «Codex»
+			if n := strings.TrimSuffix(pr.name, ".exe"); n != pr.name && n != "" {
+				pr.name = strings.ToUpper(n[:1]) + n[1:]
+			}
+		}
+		if f := familyByID(g.family); f != nil && f.vendor && g.sure {
+			if own := g.productNames(); len(own) == 1 {
+				g.name = own[0]
+			}
 		}
 		out = append(out, g)
 	}
@@ -506,31 +544,6 @@ func groupProof(g *appGroup) (out []string) {
 		}
 	}
 	return uniqStr(out)
-}
-
-// joinAntiCheat — служба античита работает отдельно от игры, но относится к ней: если такая игра запущена одна, показываем вместе.
-func joinAntiCheat(groups map[string]*appGroup, order *[]string) {
-	for _, key := range slices.Clone(*order) {
-		g := groups[key]
-		if g.family != "" || g.kind != "" || !slices.ContainsFunc(g.procs(), func(p groupedProc) bool { return p.kind == "anticheat" }) ||
-			slices.ContainsFunc(g.procs(), func(p groupedProc) bool { return IsAntiCheatGame(p.exe) }) {
-			continue
-		}
-		var games []string
-		for _, k := range *order {
-			if k != key && slices.ContainsFunc(groups[k].procs(), func(p groupedProc) bool {
-				return slices.ContainsFunc(g.procs(), func(a groupedProc) bool { return SameAntiCheat(a.exe, p.exe) })
-			}) {
-				games = append(games, k)
-			}
-		}
-		if len(games) != 1 {
-			continue
-		}
-		groups[games[0]].products = append(groups[games[0]].products, g.products...)
-		delete(groups, key)
-		*order = slices.DeleteFunc(*order, func(k string) bool { return k == key })
-	}
 }
 
 // ---------- маршрут программы ----------
@@ -676,6 +689,7 @@ func (b *Backend) AppGroups(rev string) M {
 	set := CopyM(b.settings())
 	apps := objs(b.state["apps"])
 	fake := StrList(b.state["fakeApps"])
+	kin := kinOf(groups, b.looseExes())
 	b.mu.Unlock()
 	var zexes []string
 	zapret := Truthy(Path(b.zapret.cfg(), "enabled"))
@@ -697,7 +711,7 @@ func (b *Backend) AppGroups(rev string) M {
 				if g.kind == "" {
 					r := route(x.path, x.exe)
 					m["route"] = r
-					if !x.guest {
+					if !x.guest && !p.shared {
 						all[jsonStr(r)] = r
 					}
 				}
@@ -715,28 +729,50 @@ func (b *Backend) AppGroups(rev string) M {
 				procs = append(procs, m)
 			}
 			total += len(p.procs)
-			if len(p.procs) == 0 && g.kind == "" { // закрыта: маршрут тот, который будет после запуска
+			if len(p.procs) == 0 && g.kind == "" && !p.shared { // закрыта: маршрут тот, который будет после запуска
 				r := route(p.main, exeBase(p.main))
 				all[jsonStr(r)] = r
 			}
-			products = append(products, M{"key": p.key, "name": p.name, "main": p.main, "where": OrS(strings.Join(p.roots, ", "), p.file, p.store), "procs": procs, "game": p.game, "sources": ToL(p.sources)})
+			products = append(products, M{"key": p.key, "name": p.name, "main": p.main, "where": OrS(strings.Join(p.roots, ", "), p.file, p.store), "procs": procs, "game": p.game, "guard": guardName(p.guard), "sources": ToL(p.sources)})
+		}
+		names, files := []string{}, map[string]bool{}
+		if g.kind == "" && g.sure {
+			for _, n := range uniqStr(append(g.ownExes(), kin[g]...)) {
+				names = append(names, strings.ToLower(n))
+			}
+			for _, a := range apps { // правило по имени файла, которого сейчас не видно, тоже относится к этой строке
+				if e := Str(a["exe"]); hasFold(kin[g], e) && !hasFold(g.names(), e) {
+					r := route("", e)
+					all[jsonStr(r)] = r
+				}
+			}
+			for _, p := range g.products {
+				for _, e := range append(slices.Clone(p.exes), exeBase(p.main)) {
+					if e != "" {
+						files[strings.ToLower(e)] = true
+					}
+				}
+			}
 		}
 		ways := L{}
 		for _, k := range sortedKeys(anyKeys(all)) {
 			ways = append(ways, all[k])
 		}
 		m := M{"key": g.key, "name": g.name, "family": g.family, "kind": g.kind, "sure": g.sure, "why": g.why, "proof": ToL(g.proof), "count": total, "products": products, "routes": ways,
-			"game":    slices.ContainsFunc(g.products, func(p *appProduct) bool { return p.game }),
+			"game":    len(g.guards) > 0 || slices.ContainsFunc(g.products, func(p *appProduct) bool { return p.game }),
 			"service": total > 0 && !slices.ContainsFunc(g.products, func(p *appProduct) bool { return !p.service || p.menu }),
 			"quiet":   total == 0 && !slices.ContainsFunc(g.products, func(p *appProduct) bool { return !p.quiet }),
-			"notes":   ToL(gameNotes(g, route, zapret))}
-		id, byHand := in(g)
-		if r := Obj(first(ways)); id == "" && len(ways) == 1 && Str(r["by"]) == "set" && IsMySet(Str(r["id"])) {
-			id = Str(r["id"]) // правило, перенесённое по имени файла: программа в своём наборе, хотя запись о ней другая
+			"notes":   ToL(gameNotes(g, route, zapret)), "names": ToL(names), "files": len(files), "guards": ToL(uniqStr(g.guards))}
+		id, byHand, mixed := in(g)
+		for _, w := range ways { // правило, перенесённое по имени файла: программа в своём наборе, хотя запись о ней другая
+			if r := Obj(w); id == "" && Str(r["by"]) == "set" && IsMySet(Str(r["id"])) {
+				id, mixed = Str(r["id"]), len(ways) > 1
+			}
 		}
 		if id != "" {
 			m["set"], m["manual"] = id, byHand
 			m["guarded"] = guardOn && slices.Contains(guard, id)
+			m["mixed"] = mixed && len(ways) > 1
 		}
 		out = append(out, m)
 	}
@@ -768,24 +804,32 @@ func first(l L) any {
 	return l[0]
 }
 
-// memberOf — в какой набор человек положил программу и добавил ли он её сам.
-func memberOf(extras M) func(g *appGroup) (string, bool) {
+// memberOf — в какой набор человек положил программу, добавил ли он её сам и вся ли группа там лежит.
+func memberOf(extras M) func(g *appGroup) (id string, byHand, mixed bool) {
 	by, hand := map[string]string{}, map[string]bool{}
 	for _, id := range sortedKeys(extras) {
 		for _, m := range objs(Obj(extras[id])["members"]) {
 			by[Str(m["key"])], hand[Str(m["key"])] = id, Truthy(m["manual"])
 		}
 	}
-	return func(g *appGroup) (string, bool) {
+	return func(g *appGroup) (id string, byHand, mixed bool) {
 		if id := by[g.key]; id != "" {
-			return id, hand[g.key]
+			return id, hand[g.key], false
 		}
+		n := 0
 		for _, p := range g.products {
-			if id := by[p.key]; id != "" {
-				return id, hand[p.key]
+			if p.guard != "" && len(g.products) > 1 { // у общего античита свои правила, маршрут игры он не определяет
+				continue
+			}
+			n++
+			if x := by[p.key]; x != "" {
+				mixed = mixed || id != "" && id != x
+				if id == "" {
+					id, byHand = x, hand[p.key]
+				}
 			}
 		}
-		return "", false
+		return id, byHand, mixed || id != "" && n > 1
 	}
 }
 
@@ -806,7 +850,7 @@ func strayApps(groups []*appGroup, extras M, apps []M, route func(path, exe stri
 	}
 	add := func(m M, set string) {
 		key, exes := Str(m["key"]), StrList(m["exes"])
-		if keys[key] || Truthy(m["byName"]) && slices.ContainsFunc(exes, func(e string) bool { return names[strings.ToLower(e)] }) {
+		if keys[key] || Truthy(m["byName"]) && slices.ContainsFunc(exes, func(e string) bool { return names[strings.ToLower(e)] || ownerOf(groups, e) != nil }) {
 			return
 		}
 		keys[key] = true
@@ -819,9 +863,17 @@ func strayApps(groups []*appGroup, extras M, apps []M, route func(path, exe stri
 		if r := StrList(m["roots"]); at == "" && len(r) > 0 {
 			at = r[0] + `\` + exe
 		}
-		row := M{"key": key, "name": m["name"], "family": "", "kind": "", "sure": true, "why": "", "proof": L{}, "count": 0, "routes": L{route(at, exe)}, "game": IsAntiCheatGame(exe), "service": false, "quiet": false, "notes": L{},
+		title, here := m["name"], false
+		if at == "" { // mstsc.exe, ssh.exe: это части самой Windows, а не пропавшие программы
+			if file = windowsExe(exe); file != "" {
+				about, _ := fileAbout(file)
+				title = OrS(strings.TrimSpace(about), Str(title))
+				at, here = file, true
+			}
+		}
+		row := M{"key": key, "name": title, "family": "", "here": here, "names": ToL([]string{strings.ToLower(exe)}), "files": 1, "guards": L{}, "kind": "", "sure": true, "why": "", "proof": L{}, "count": 0, "routes": L{route(at, exe)}, "game": IsAntiCheatGame(exe), "service": false, "quiet": false, "notes": L{},
 			"stray": true, "manual": Truthy(m["byName"]) || Truthy(m["manual"]), "exes": ToL(exes),
-			"products": L{M{"key": key, "name": m["name"], "main": file, "where": OrS(file, where, strings.Join(exes, ", ")), "procs": L{}, "game": false, "sources": L{}}}}
+			"products": L{M{"key": key, "name": title, "main": file, "where": OrS(file, where, strings.Join(exes, ", ")), "procs": L{}, "game": false, "sources": L{}}}}
 		if set != "" {
 			row["set"] = set
 		}

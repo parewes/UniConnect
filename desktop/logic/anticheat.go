@@ -4,6 +4,7 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"sync/atomic"
 )
 
 // Игры с античитом уровня ядра (Vanguard, EasyAntiCheat, BattlEye, FACEIT). Античит следит за своими соединениями: лишняя
@@ -44,6 +45,8 @@ var antiCheatGroups = []antiCheatGroup{
 		services: []string{"FaceitService.exe", "faceitclient.exe"},
 		games:    []string{"FACEIT.exe", "cs2.exe"},
 	},
+	{services: []string{"EAAntiCheat.GameService.exe"}},     // игры Electronic Arts
+	{services: []string{"SGuardSvc64.exe", "SGuard64.exe"}}, // Anti-Cheat Expert
 }
 
 func antiCheatHas(exe string, list func(antiCheatGroup) []string) bool {
@@ -57,10 +60,22 @@ func IsAntiCheat(exe string) bool {
 	return antiCheatHas(exe, func(g antiCheatGroup) []string { return g.services })
 }
 
-// IsAntiCheatGame — это игра с античитом или её лаунчер.
+// IsAntiCheatGame — это игра с античитом или её лаунчер: из списка или найденная на этом компьютере.
 func IsAntiCheatGame(exe string) bool {
-	return antiCheatHas(exe, func(g antiCheatGroup) []string { return g.games })
+	return antiCheatHas(exe, func(g antiCheatGroup) []string { return g.games }) || slices.ContainsFunc(GuardedGames(), func(e string) bool { return strings.EqualFold(e, exe) })
 }
+
+var guardedGames atomic.Pointer[[]string]
+
+// GuardedGames — файлы игр, в папках которых нашёлся античит. Для них действует то же, что для игр из списка: Zapret их пакеты не меняет.
+func GuardedGames() []string {
+	if p := guardedGames.Load(); p != nil {
+		return *p
+	}
+	return nil
+}
+
+func SetGuardedGames(exes []string) { guardedGames.Store(&exes) }
 
 // SameAntiCheat — a — процесс античита, а game — игра, которую он охраняет.
 func SameAntiCheat(a, game string) bool {

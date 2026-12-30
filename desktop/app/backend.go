@@ -660,12 +660,12 @@ func (b *Backend) zapretPublic() M {
 	b.zapret.mu.Unlock()
 	info := L{}
 	for _, p := range zapretPresets {
-		info = append(info, M{"id": p.id, "name": p.name, "hint": p.hint, "exes": ToL(p.exes), "domains": len(p.domains), "ips": len(p.ips),
+		info = append(info, M{"id": p.id, "name": p.name, "hint": p.hint, "exes": ToL(p.exes), "domains": len(p.domains), "ips": len(p.ips), "hidden": p.hidden,
 			"live": Truthy(cfg["enabled"]) && slices.ContainsFunc(p.exes, func(e string) bool { return live[strings.ToLower(e)] })})
 	}
 	cfg["presetInfo"] = info
 	cfg["ownState"] = b.zapret.ownPublic(cfg)
-	cfg["antiCheat"] = M{"on": true, "direct": Truthy(b.settings()["antiCheatDirect"]), "services": ToL(AntiCheatServices()), "games": ToL(AntiCheatGames())}
+	cfg["antiCheat"] = M{"on": true, "direct": Truthy(b.settings()["antiCheatDirect"]), "services": ToL(AntiCheatServices()), "games": ToL(append(AntiCheatGames(), GuardedGames()...))}
 	cfg["tgState"] = b.tgPublic(Obj(b.state["zapret"]))
 	if key, label := networkKeyCached(); key != "" {
 		cfg["netNow"] = M{"key": key, "label": label}

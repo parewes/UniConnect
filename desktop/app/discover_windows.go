@@ -4,6 +4,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unsafe"
@@ -29,6 +30,19 @@ var uninstallPlaces = []regPlace{{registry.LOCAL_MACHINE, uninstallKey, registry
 func isWindowsFile(path string) bool {
 	low := strings.ToLower(path)
 	return strings.HasPrefix(low, strings.ToLower(os.Getenv("SystemRoot"))+`\`)
+}
+
+// windowsExe — программа из самой Windows с таким именем.
+func windowsExe(exe string) string {
+	if exe == "" || strings.ContainsAny(exe, `\/:`) {
+		return ""
+	}
+	for _, dir := range []string{`System32`, `System32\OpenSSH`} {
+		if f := filepath.Join(os.Getenv("SystemRoot"), dir, exe); exists(f) {
+			return f
+		}
+	}
+	return ""
 }
 
 func expandEnv(s string) string {
@@ -69,6 +83,10 @@ func installedApps() (out []installedApp) {
 			if a.root != "" && !exists(a.root) {
 				a.root = ""
 			}
+			if a.root != "" && a.exe == "" {
+				a.exe = namedExe(a.root, a.name)
+				a.launch = a.exe != ""
+			}
 			if a.root != "" || a.exe != "" {
 				out = append(out, a)
 			}
@@ -76,6 +94,8 @@ func installedApps() (out []installedApp) {
 	}
 	out = append(out, storeApps()...)
 	out = append(out, menuApps()...)
+	out = append(out, guardApps()...)
+	out = append(out, windowsGames()...)
 	steam := ""
 	if k, err := registry.OpenKey(registry.CURRENT_USER, `Software\Valve\Steam`, registry.QUERY_VALUE); err == nil {
 		steam, _, _ = k.GetStringValue("SteamPath")
@@ -86,6 +106,30 @@ func installedApps() (out []installedApp) {
 	games = append(games, epicGames(filepath.Join(OrS(os.Getenv("ProgramData"), `C:\ProgramData`), "Epic", "EpicGamesLauncher", "Data", "Manifests"))...)
 	for _, g := range games {
 		out = append(out, installedApp{name: Str(g["name"]), exe: Str(g["path"]), root: Str(g["root"]), source: Str(g["source"]), game: !steamTool(Str(g["name"]))})
+	}
+	return
+}
+
+// windowsGames — игры, которые узнала сама Windows (игровая панель и игровой режим), где бы они ни были куплены.
+func windowsGames() (out []installedApp) {
+	const store = `System\GameConfigStore\Children`
+	k, err := registry.OpenKey(registry.CURRENT_USER, store, registry.READ)
+	if err != nil {
+		return nil
+	}
+	defer k.Close()
+	names, _ := k.ReadSubKeyNames(-1)
+	for _, n := range names {
+		x, err := registry.OpenKey(k, n, registry.QUERY_VALUE)
+		if err != nil {
+			continue
+		}
+		file, _, _ := x.GetStringValue("MatchedExeFullPath")
+		_ = x.Close()
+		// javaw.exe и подобные — общая оболочка: по ней одной игру не узнать
+		if file != "" && !slices.Contains(sharedExes, strings.ToLower(exeBase(file))) && !isWindowsFile(file) && exists(file) {
+			out = append(out, installedApp{exe: file, source: "Игры Windows", game: true})
+		}
 	}
 	return
 }
@@ -116,6 +160,9 @@ func storeApps() (out []installedApp) {
 		}
 		if show == "" || strings.HasPrefix(show, "@") || strings.HasPrefix(show, "ms-resource") {
 			show = parts[0][strings.LastIndex(parts[0], ".")+1:]
+			if p := strings.Split(parts[0], "."); len(p) == 3 && reHexName.MatchString(p[0]) { // A025C540.Yandex.Music → Yandex Music
+				show = p[1] + " " + p[2]
+			}
 		}
 		if strings.Contains(low, "vclibs") || strings.Contains(low, ".net.native") || strings.Contains(low, "ui.xaml") || strings.Contains(low, "runtime") || strings.Contains(low, "extension") {
 			continue

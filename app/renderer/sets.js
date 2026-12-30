@@ -58,7 +58,7 @@ function appServer(g) {
     h('optgroup', { label: 'По протоколу (берётся самый быстрый)' }, (S.protocols ?? []).map((p) => h('option', { value: 'proto:' + p, selected: c.server === 'proto:' + p }, p.toUpperCase()))),
     targetOptions(c.server, g.set ? 'set:' + g.set : 'app:' + (appExes(g)[0] ?? '')));
 }
-const appAbout = (g) => (appChoice(g).named ? `набор «${setById(g.set)?.name ?? 'свой'}» · ${setTargetName(S.settings.serviceSets?.[g.set] ?? '', 'set:' + g.set).toLowerCase()}` : '');
+const appAbout = (g) => (g.kind ? '' : routeWords(g) || (appChoice(g).named ? `набор «${setById(g.set)?.name ?? 'свой'}» · ${setTargetName(S.settings.serviceSets?.[g.set] ?? '', 'set:' + g.set).toLowerCase()}` : ''));
 
 // Список настроенных программ: файлом его переносят на другой компьютер
 function appsFile() {
@@ -107,8 +107,8 @@ const appSigEnv = (zap) => JSON.stringify([S.settings.serviceSets, S.settings.ro
 
 // Список программ нужен и на странице наборов. Просим один раз: не вышло — не повторяем при каждой перерисовке.
 function needGroups() {
-  if (PV.loaded || PV.busy || PV.asked) return;
-  PV.asked = true;
+  if (PD.loaded || PD.busy || PD.asked) return;
+  PD.asked = true;
   loadGroups(false).then(draw);
 }
 

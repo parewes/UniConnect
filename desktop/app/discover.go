@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/binary"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -29,6 +30,7 @@ type installedApp struct {
 	store           string // «Имя_издатель» пакета Store
 	source          string
 	game            bool
+	launch          bool // её запускает человек, хотя ярлыка с путём нет
 }
 
 // knownApp — программа в каталоге.
@@ -42,7 +44,11 @@ type knownApp struct {
 	publisher string
 	sources   []string
 	game      bool
-	menu      bool // есть в меню «Пуск»: человек её запускает сам
+	menu      bool     // есть в меню «Пуск»: человек её запускает сам
+	split     bool     // внутри папки лежат другие программы: roots — только её собственные части
+	files     []string // программы прямо в такой папке
+	guard     string   // это античит (appbrands.go)
+	guarded   []string // античиты в папке игры
 }
 
 // discovery — каталог и то, что известно о файлах.
@@ -67,6 +73,9 @@ var broadDirs = []string{"common files", "windowsapps", "package cache", "micros
 // okRoot — можно ли считать папку папкой одного приложения.
 func okRoot(dir string) bool {
 	dir = strings.TrimRight(strings.ReplaceAll(dir, "/", `\`), `\`)
+	if up, base, ok := cutPath(dir); ok && slices.Contains([]string{"bin", "scripts"}, strings.ToLower(base)) && strings.Count(up, `\`) > 1 && okRoot(up) {
+		return true // своя bin внутри папки программы
+	}
 	parts := strings.Split(dir, `\`)
 	if len(parts) < 2 || len(parts[0]) != 2 || parts[0][1] != ':' {
 		return false
@@ -93,6 +102,55 @@ func okRoot(dir string) bool {
 		}
 	}
 	return len(low) > from && !slices.Contains(broadDirs, low[len(low)-1]) && !slices.Contains(loosePlaces, low[len(low)-1])
+}
+
+func cutPath(dir string) (up, base string, ok bool) {
+	i := strings.LastIndex(dir, `\`)
+	if i < 0 {
+		return "", dir, false
+	}
+	return dir[:i], dir[i+1:], true
+}
+
+var reVersionRoot = regexp.MustCompile(`(?i)^(version-\w+|versions|(app-|v)?\d+(\.\d+)+([._-]\w+)*)$`)
+
+// steadyRoot — папка программы без номера версии: Roblox\Versions\version-52ce… → Roblox. Иначе после обновления это была бы другая программа.
+func steadyRoot(dir string) string {
+	dir = strings.TrimRight(dir, `\`)
+	for {
+		up, base, ok := cutPath(dir)
+		if !ok || !reVersionRoot.MatchString(base) || !okRoot(up) {
+			return dir
+		}
+		dir = up
+	}
+}
+
+// splitRoot — в папке программы лежат и чужие (Steam и его игры, Epic Games и Fortnite). Своими остаются части без чужих папок.
+func splitRoot(root string, inner []string) (roots, files []string) {
+	list, err := os.ReadDir(root)
+	if err != nil {
+		return nil, nil
+	}
+	for _, e := range list {
+		full := root + `\` + e.Name()
+		low := strings.ToLower(full)
+		switch {
+		case !e.IsDir():
+			if strings.HasSuffix(low, ".exe") && !reJunk.MatchString(e.Name()) {
+				files = append(files, full)
+			}
+		case slices.ContainsFunc(inner, func(r string) bool { return r == low || strings.HasPrefix(r, low+`\`) }) || !okRoot(full):
+		default:
+			var found []foundExe
+			budget := 2000
+			listExes(full, 0, 4, &found, &budget)
+			if len(found) > 0 {
+				roots = append(roots, full)
+			}
+		}
+	}
+	return
 }
 
 // rootOf — папка приложения, которому принадлежит файл; «» — файл сам по себе.
@@ -141,7 +199,12 @@ func steamTool(name string) bool {
 func (d *discovery) learn(list []installedApp) {
 	apps := map[string]*knownApp{}
 	var roots []string
-	for _, x := range list { // сначала папки: по ним решается, чей файл
+	list = slices.Clone(list)
+	for i, x := range list { // сначала папки: по ним решается, чей файл
+		if x.root != "" {
+			x.root = steadyRoot(x.root)
+			list[i].root = x.root
+		}
 		if x.root != "" && okRoot(x.root) {
 			roots = append(roots, strings.ToLower(strings.TrimRight(x.root, `\`)))
 		}
@@ -154,7 +217,7 @@ func (d *discovery) learn(list []installedApp) {
 	d.roots = roots
 	d.mu.Unlock()
 	rank := map[string]int{"Steam": 5, "Epic Games": 5, "Microsoft Store": 4, "Меню «Пуск»": 3, "Установленные": 2}
-	best := map[string]int{}
+	best, titles := map[string]int{}, map[string][]string{}
 	for _, x := range list {
 		var key, root, file string
 		switch {
@@ -193,7 +256,10 @@ func (d *discovery) learn(list []installedApp) {
 			}
 			a.name, best[key] = cleanName(x.name), r
 		}
-		if x.exe != "" && !reJunk.MatchString(exeBase(x.exe)) {
+		if x.name != "" && x.source != "Античит" {
+			titles[key] = append(titles[key], x.name)
+		}
+		if x.exe != "" && (x.source == "Античит" || !reJunk.MatchString(exeBase(x.exe))) {
 			if a.main == "" || x.source == "Меню «Пуск»" && !a.menu {
 				a.main = x.exe
 			}
@@ -201,7 +267,7 @@ func (d *discovery) learn(list []installedApp) {
 		}
 		a.publisher = OrS(a.publisher, x.publisher)
 		a.game = a.game || x.game
-		a.menu = a.menu || x.source == "Меню «Пуск»" || x.source == "Microsoft Store" && x.exe != "" || x.source == "Steam" || x.game
+		a.menu = a.menu || x.launch || x.source == "Меню «Пуск»" || x.source == "Microsoft Store" && x.exe != "" || x.source == "Steam" || x.game
 		if x.source != "" && !slices.Contains(a.sources, x.source) {
 			a.sources = append(a.sources, x.source)
 		}
@@ -211,6 +277,43 @@ func (d *discovery) learn(list []installedApp) {
 			delete(apps, k)
 		} else if a.name == "" {
 			a.name = strings.TrimSuffix(exeBase(a.main), filepath.Ext(a.main))
+			if len(a.roots) > 0 {
+				_, a.name, _ = cutPath(a.roots[0])
+			}
+		}
+	}
+	for k, a := range apps {
+		for _, e := range append(slices.Clone(a.exes), exeBase(a.main)) {
+			a.guard = OrS(a.guard, guardOf(e))
+		}
+		if len(a.roots) == 0 {
+			continue
+		}
+		root := a.roots[0]
+		// ярлыков несколько и все начинаются с имени папки (Roblox Player, Roblox Studio): это части одной программы
+		_, folder, _ := cutPath(root)
+		if t := titles[k]; len(uniqStr(t)) > 1 && plainName(folder) != "" && !slices.ContainsFunc(t, func(n string) bool { return !strings.HasPrefix(plainName(n), plainName(folder)) }) {
+			a.name = folder
+		}
+		low := strings.ToLower(root)
+		var inner []string
+		for _, r := range roots {
+			if strings.HasPrefix(r, low+`\`) {
+				inner = append(inner, r)
+			}
+		}
+		if len(inner) > 0 {
+			if r, f := splitRoot(root, inner); len(r)+len(f) > 0 {
+				a.split, a.roots, a.files = true, r, f
+			}
+		}
+		if a.guard == "" && !a.split {
+			depth, budget := 2, 400
+			if a.game {
+				depth, budget = 5, 5000
+			}
+			a.guarded = guardsIn(root, depth, budget)
+			a.game = a.game || len(a.guarded) > 0 // античит рядом с программой — это игра, где бы она ни была куплена
 		}
 	}
 	d.mu.Lock()
@@ -254,6 +357,16 @@ func (d *discovery) remember(a *knownApp) {
 		d.seen[a.key] = a
 		d.version++
 	}
+}
+
+// guardedExes — файлы игр, которые охраняет античит.
+func guardedExes(groups []*appGroup) (out []string) {
+	for _, g := range groups {
+		if len(g.guards) > 0 {
+			out = append(out, g.ownExes()...)
+		}
+	}
+	return uniqStr(out)
 }
 
 func (d *discovery) all() []*knownApp {

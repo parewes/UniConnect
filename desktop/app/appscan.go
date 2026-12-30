@@ -68,7 +68,43 @@ func tokens(s string) map[string]bool {
 }
 
 var reWin64 = regexp.MustCompile(`(?i)[\\/](binaries[\\/]win64|bin[\\/]win64|win64|x64)[\\/][^\\/]+$`)
-var reBadExe = regexp.MustCompile(`(?i)launcher|crash|report|config|benchmark|editor|server|tool`)
+var reBadExe = regexp.MustCompile(`(?i)launcher|crash|report|config|benchmark|editor|server|tool|[-_]test\b`)
+var reHexName = regexp.MustCompile(`^[0-9A-F]{8}$`)
+
+// namedExe — программа с тем же именем, что в списке Windows («Epic Games Launcher» → EpicGamesLauncher.exe), если Windows назвала только
+// папку. Ищем по слоям: в общей папке рядом могут лежать игры на десятки тысяч файлов.
+func namedExe(root, name string) string {
+	want, level, budget := plainName(cleanName(name)), []string{root}, 6000
+	for depth := 0; depth <= 4 && len(level) > 0 && want != ""; depth++ {
+		var next []string
+		found := ""
+		for _, dir := range level {
+			list, err := os.ReadDir(dir)
+			if err != nil {
+				continue
+			}
+			for _, e := range list {
+				if budget--; budget < 0 {
+					return found
+				}
+				n := e.Name()
+				if !e.IsDir() && strings.EqualFold(filepath.Ext(n), ".exe") && plainName(strings.TrimSuffix(n, filepath.Ext(n))) == want {
+					if found == "" || reWin64.MatchString(filepath.Join(dir, n)) { // рядом лежат Win32 и Win64: запускается вторая
+						found = filepath.Join(dir, n)
+					}
+				}
+				if e.IsDir() && !reSkipDir.MatchString(n) && !reGameData.MatchString(n) && !strings.EqualFold(n, "steamapps") {
+					next = append(next, filepath.Join(dir, n))
+				}
+			}
+		}
+		if found != "" {
+			return found
+		}
+		level = next
+	}
+	return ""
+}
 
 // gameExes — основные процессы игры: exe в корне и «боевой» в Binaries\Win64 (Unreal, Source 2…).
 func gameExes(dir, title string) []M {
@@ -92,10 +128,24 @@ func gameExes(dir, title string) []M {
 		if x.depth == 0 {
 			s += 2
 		}
+		hits, other := 0, 0
 		for t := range tokens(strings.TrimSuffix(x.name, filepath.Ext(x.name))) {
 			if want[t] {
-				s += 3
+				hits += 3
+				continue
 			}
+			near := false
+			for w := range want { // «OBS Studio» → obs64.exe
+				near = near || strings.HasPrefix(t, w)
+			}
+			if near {
+				hits += 2
+			} else {
+				other++ // obs-ffmpeg-mux.exe — помощник, а не сама программа
+			}
+		}
+		if hits > 0 {
+			s += max(0, hits-other)
 		}
 		if reBadExe.MatchString(x.name) {
 			s -= 4

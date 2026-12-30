@@ -1477,7 +1477,8 @@ function pageApps() {
   });
   const zap = zapExes(), env = appSigEnv(zap);
   return [h('h1', {}, 'Приложения'),
-    procView({ add, manual, load, save, clear, control: (g) => appControl(g, zap), line: appServer, about: appAbout, sets: appSetControl, sig: (g) => JSON.stringify([g.set, g.mixed, g.family, g.routes, g.keys]) + env, way: outName })]; // procs.js, sets.js
+    procView(PV, { add, manual, load, save, clear, title: 'Программы и игры', sub: 'Группы собраны сами из программ, которые есть на этом компьютере: по издателю, папке установки и античиту игры. Режим выбирается в строке, стрелка показывает, что внутри; «Настроенные» — только те, для которых режим задан.',
+      control: (g) => appControl(g, zap), line: appServer, about: appAbout, body: (g) => [h('span', { class: 'meta' }, 'Набор'), appSetControl(g)], forget: (key, name) => safe(async () => { await call('appMove', [key], ''); toast(`${name}: правило убрано`); await loadGroups(false); })(), sig: (g) => JSON.stringify([g.set, g.mixed, g.family, g.routes, g.keys]) + env })]; // procs.js, sets.js
 }
 // выход ядра словами: в соединениях видно имя выхода, а не набора
 const outName = (tag) => {
@@ -2545,10 +2546,11 @@ function draw() {
   // «Главная» открывается без анимации появления: из-за неё она мерцала при переходах, а блоки, обновляющиеся на ходу, проигрывали её заново
   const body = [page !== 'home' && offline && h('div', { class: 'banner err' }, OFFLINE_TEXT), PAGES[page]()];
   // список процессов остаётся в документе (procs.js), остальное на странице строится заново
-  if (enter || page !== 'apps' || !swapAround(PV.root?.parentNode, body, PV.root)) {
+  const live = viewNow()?.root;
+  if (enter || !live || !swapAround(live.parentNode, body, live)) {
     main.replaceChildren(h('div', { class: 'page ' + page + (enter && page !== 'home' ? ' enter' : '') }, ...body));
   }
-  if (page === 'apps' && enter && PV.loaded) loadGroups(false);
+  if (enter && viewNow() && PD.loaded) loadGroups(false);
   main.scrollTop = enter ? 0 : top;
   if (goTo) {
     const at = main.querySelector?.(`[data-card="${goTo}"]`);
