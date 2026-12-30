@@ -118,7 +118,8 @@ async function boot() {
     window: { api }, document: doc, Node, localStorage: { getItem: () => null, setItem() {} },
     matchMedia: () => ({ matches: false }), requestAnimationFrame: (f) => { f(); return 1; }, cancelAnimationFrame() {},
     navigator: { clipboard: { readText: async () => '' }, hardwareConcurrency: 8, deviceMemory: 8, language: 'ru' }, confirm: () => true,
-    setTimeout: (f, ms) => { const x = setTimeout(f, ms); x.unref(); return x; }, clearTimeout, setInterval: () => 0, // живой список программ не держит проверку открытой clearInterval() {}, Date, console,
+    setTimeout: (f, ms) => { const x = setTimeout(f, ms); x.unref(); return x; }, clearTimeout, clearInterval() {}, Date, console,
+    setInterval: () => 0, // живой список программ не держит проверку открытой
     // окно браузера: эффекты, анимации и оформление (motion.js, look.js, onboard.js) только подписываются на события
     addEventListener() {}, removeEventListener() {}, innerWidth: 1280, innerHeight: 800, devicePixelRatio: 1,
     performance: { now: () => Date.now() }, getComputedStyle: () => ({ getPropertyValue: () => '' }),
@@ -128,9 +129,10 @@ async function boot() {
   ctx.window = Object.assign(ctx, { api });
   const src = (await Promise.all(SCRIPTS.map((f) => readFile(new URL(`../renderer/${f}`, import.meta.url), 'utf8')))).join('\n')
     + '\n;ask = async () => true;' // окна подтверждения (dialog.js) в тесте сразу отвечают «да»
-    + '\n;globalThis.__t = { PAGES, draw, applyTheme, PRESETS, setPage: (p) => { page = p; }, setTab: (v) => { pnTab = v; }, PN, CAT, PK, pnPaintConns, importAll, get S() { return S; } };';
+    + '\n;globalThis.__t = { PAGES, draw, applyTheme, PRESETS, setPage: (p) => { page = p; }, setTab: (v) => { pnTab = v; }, PN, CAT, PK, pnPaintConns, importAll, saveIcons, stubIcon: (fn) => { iconData = fn; }, get S() { return S; } };';
   vm.runInContext(src, ctx);
   await tick(60); // дать отработать начальной загрузке
+  ctx.__t.mock = (name, fn) => { mocks[name] = fn; };
   return { b, ctx, t: ctx.__t, doc, handlers, calls, saved, main: doc.getElementById('main') };
 }
 
@@ -277,6 +279,29 @@ test('Наборы: свой набор создаётся, защита вкл�
   fire(button(main, 'Проверить', true), 'click'); await tick(80);
   assert.match(main.textContent, /claude\.ai: через vpn[\s\S]*Набор «Claude»/);
   assert.ok(b);
+});
+
+test('Оформление: своих иконок несколько, каждую можно выбрать и удалить', async () => {
+  const { b, t, main, calls } = await boot();
+  t.stubIcon(async (f) => { if (f.name.endsWith('.txt')) throw new Error(`«${f.name}» не подходит`); return 'data:image/png;base64,' + f.name; });
+  const saved = []; // файл сохраняет сервер: здесь важно, что окно сделает со ссылкой
+  t.mock('saveAsset', (kind, data, name) => { saved.push([kind, name]); return { url: `/user-assets/icon-${name}.png` }; });
+  await b.setSettings({ appIcon: 'custom', theme: { iconImg: '/user-assets/icon-old.png' } }); await tick();
+  await assert.rejects(t.saveIcons([{ name: 'cat.ico' }, { name: 'note.txt' }, { name: 'dog.svg' }]), /note\.txt/, 'о неподходящем файле сказано, остальные добавлены');
+  await tick();
+  assert.deepEqual(saved, [['icon', 'cat.ico'], ['icon', 'dog.svg']]);
+  assert.deepEqual(plain(b.state.settings.ownIcons).map((x) => x.name), ['Своя', 'cat', 'dog'], 'прежняя своя иконка осталась в списке');
+  assert.deepEqual([b.state.settings.appIcon, b.state.settings.theme.iconImg, b.state.settings.theme.preset], ['custom', '/user-assets/icon-cat.ico.png', 'dark']);
+  t.setPage('set-look'); t.draw();
+  const tiles = () => all(main, (n) => hasCls(n, 'iconown'));
+  assert.equal(tiles().length, 3);
+  assert.ok(button(main, 'Добавить…'));
+  fire(all(tiles()[2], (n) => hasCls(n, 'iconopt'))[0], 'click'); await tick();
+  assert.equal(b.state.settings.theme.iconImg, '/user-assets/icon-dog.svg.png');
+  t.draw();
+  fire(all(tiles()[2], (n) => hasCls(n, 'iconx'))[0], 'click'); await tick();
+  assert.deepEqual([b.state.settings.appIcon, b.state.settings.theme.iconImg, b.state.settings.ownIcons.length], ['classic', '', 2], 'удалена выбранная — вернулась «Классика»');
+  assert.deepEqual(plain(calls.filter((c) => c[0] === 'removeAsset').at(-1)), ['removeAsset', 'icon', '/user-assets/icon-dog.svg.png']);
 });
 
 test('О программе: строка «Ядро» открывает «Соединение» на выборе ядра', async () => {

@@ -149,7 +149,7 @@ func (s *Server) api() map[string]apiFn {
 		"openLicenses":      func(L) (any, error) { return nil, b.OpenLicenses() },
 		"setAppIcon":        func(a L) (any, error) { return nil, b.SetAppIcon(marg(a, 0), s.OnIcons) },
 		"saveAsset":         func(a L) (any, error) { return b.SaveAsset(sarg(a, 0), sarg(a, 1), sarg(a, 2)) },
-		"removeAsset":       func(a L) (any, error) { b.RemoveAsset(sarg(a, 0)); return nil, nil },
+		"removeAsset":       func(a L) (any, error) { b.RemoveAsset(sarg(a, 0), sarg(a, 1)); return nil, nil },
 		"appIcons":          func(a L) (any, error) { return b.AppIcons(Arr(arg(a, 0))), nil },
 		"scanInstalledApps": func(a L) (any, error) { return b.ScanInstalledApps(Truthy(arg(a, 0))) },
 		"pickFiles":         func(a L) (any, error) { return pickFiles(marg(a, 0)) },

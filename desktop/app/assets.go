@@ -56,7 +56,9 @@ func (b *Backend) SaveAsset(kind, dataURL, fileName string) (M, error) {
 		ext = m[1]
 	}
 	_ = os.MkdirAll(b.AssetDir(), 0o755)
-	b.RemoveAsset(kind)
+	if kind != "icon" { // своих иконок может быть много, остальные картинки — по одной
+		b.RemoveAsset(kind, "")
+	}
 	sum := sha1.Sum(data)
 	name := fmt.Sprintf("%s-%s.%s", kind, hex.EncodeToString(sum[:4]), ext)
 	if err := os.WriteFile(filepath.Join(b.AssetDir(), name), data, 0o644); err != nil {
@@ -65,12 +67,62 @@ func (b *Backend) SaveAsset(kind, dataURL, fileName string) (M, error) {
 	return M{"url": "/user-assets/" + name, "kind": kind, "size": len(data), "animated": ext == "gif" || ext == "webp"}, nil
 }
 
-func (b *Backend) RemoveAsset(kind string) {
+// RemoveAsset убирает картинку по ссылке, а без ссылки — все картинки этого вида.
+func (b *Backend) RemoveAsset(kind, url string) {
 	entries, _ := os.ReadDir(b.AssetDir())
 	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), kind+"-") {
+		if strings.HasPrefix(e.Name(), kind+"-") && (url == "" || url == "/user-assets/"+e.Name()) {
 			_ = os.Remove(filepath.Join(b.AssetDir(), e.Name()))
 		}
+	}
+}
+
+var reIconURL = regexp.MustCompile(`^/user-assets/icon-[0-9a-f]{8}\.(png|jpg|gif|webp)$`)
+
+const maxIcons = 24
+
+func (b *Backend) hasAsset(url string) bool {
+	_, err := os.Stat(filepath.Join(b.AssetDir(), filepath.Base(url)))
+	return err == nil
+}
+
+// normalizeIcons — список своих иконок: только сохранённые файлы и без повторов.
+func (b *Backend) normalizeIcons(list L) L {
+	out, seen := L{}, map[string]bool{}
+	for _, x := range objs(list) {
+		url, name := Str(x["url"]), []rune(strings.TrimSpace(Str(x["name"])))
+		if !reIconURL.MatchString(url) || seen[url] || len(out) >= maxIcons || !b.hasAsset(url) {
+			continue
+		}
+		seen[url] = true
+		if len(name) == 0 {
+			name = []rune("Своя")
+		}
+		out = append(out, M{"url": url, "name": string(name[:min(len(name), 40)])})
+	}
+	return out
+}
+
+// keepAssets — картинки лежат файлами и в резервную копию не входят. Настройки с другого компьютера не должны ссылаться
+// на файлы, которых здесь нет, и терять свои иконки этого компьютера.
+func (b *Backend) keepAssets(patch M) {
+	theme := CopyM(Obj(patch["theme"]))
+	for _, k := range []string{"bg", "powerImg", "iconImg", "trayImg", "fontUrl"} {
+		if u := Str(theme[k]); strings.HasPrefix(u, "/user-assets/") && !b.hasAsset(u) {
+			delete(theme, k)
+		}
+	}
+	if Obj(patch["theme"]) != nil {
+		patch["theme"] = theme
+	}
+	if Str(patch["appIcon"]) == "custom" && Str(theme["iconImg"]) == "" {
+		delete(patch, "appIcon")
+	}
+	if v, ok := patch["ownIcons"]; ok {
+		b.mu.Lock()
+		have := Arr(b.settings()["ownIcons"])
+		b.mu.Unlock()
+		patch["ownIcons"] = append(append(L{}, have...), Arr(v)...)
 	}
 }
 

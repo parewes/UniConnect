@@ -218,6 +218,65 @@ async function sendIcons(src, traySrc) {
     tray: { off: png(32, null, trayImg), on: png(32, '#2ecc71', trayImg), connecting: png(32, '#f39c12', trayImg), error: png(32, '#e74c3c', trayImg) } });
 }
 
+const readDataURL = (f) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(new Error('Не удалось прочитать файл')); r.readAsDataURL(f); });
+
+// свои иконки: файлы в config/assets, список в settings.ownIcons, выбранная — theme.iconImg
+const ICON_TYPES = { png: 'png', jpg: 'jpeg', jpeg: 'jpeg', gif: 'gif', webp: 'webp', ico: 'x-icon', svg: 'svg+xml', bmp: 'bmp' }, ICON_MAX = 24;
+const ownIcons = () => {
+  const list = S.settings.ownIcons ?? [], one = themeImg('iconImg'); // раньше своя картинка была одна и в список не попадала
+  return one && !list.some((x) => x.url === one) ? [{ url: one, name: 'Своя' }, ...list] : list;
+};
+// Файл → картинка для сохранения. ICO, SVG и BMP программа не хранит, поэтому всё неподвижное становится квадратным PNG;
+// GIF и WebP остаются как есть: на кнопке подключения они анимируются.
+async function iconData(f) {
+  const ext = f.name.split('.').pop().toLowerCase();
+  if (!ICON_TYPES[ext]) throw new Error(`«${f.name}» не подходит: нужна картинка PNG, JPG, GIF, WebP, ICO, SVG или BMP`);
+  if (f.size > 20 * 1024 * 1024) throw new Error(`«${f.name}» больше 20 МБ`);
+  const raw = (await readDataURL(f)).replace(/^data:[^,]*/, `data:image/${ICON_TYPES[ext]};base64`); // тип по расширению: Windows знает его не для всех файлов
+  const im = new Image(); im.src = raw;
+  try { await im.decode(); } catch { throw new Error(`«${f.name}» не открывается как картинка`); }
+  if (ext === 'gif' || ext === 'webp') return raw;
+  const w = im.naturalWidth || 512, hh = im.naturalHeight || 512, side = Math.min(w, hh), size = ext === 'svg' ? 512 : Math.max(64, Math.min(512, side));
+  const c = document.createElement('canvas'); c.width = c.height = size;
+  const g = c.getContext('2d'); g.imageSmoothingQuality = 'high';
+  g.drawImage(im, (size - w * size / side) / 2, (size - hh * size / side) / 2, w * size / side, hh * size / side);
+  return c.toDataURL('image/png');
+}
+async function saveIcons(files) {
+  const added = [], failed = [];
+  for (const f of files) {
+    try {
+      if (new Set([...ownIcons(), ...added].map((x) => x.url)).size >= ICON_MAX) throw new Error(`Своих иконок может быть не больше ${ICON_MAX}. Удалите ненужные`);
+      const { url } = await call('saveAsset', 'icon', await iconData(f), f.name);
+      if (!added.some((x) => x.url === url)) added.push({ url, name: f.name.replace(/\.[^.]+$/, '').slice(0, 40) });
+    } catch (e) { failed.push(e.message); }
+  }
+  if (added.length) {
+    await call('setSettings', { ownIcons: [...ownIcons().filter((x) => !added.some((a) => a.url === x.url)), ...added], appIcon: 'custom', theme: { iconImg: added[0].url } });
+    toast(added.length > 1 ? `Иконки добавлены: ${added.length}` : 'Иконка добавлена');
+  }
+  if (failed.length) throw new Error([...new Set(failed)].join('. '));
+}
+function addIcons() {
+  const inp = h('input', { type: 'file', accept: Object.keys(ICON_TYPES).map((x) => '.' + x).join(','), style: 'display:none' });
+  inp.multiple = true;
+  inp.onchange = safe(async () => { const files = [...(inp.files ?? [])]; inp.remove(); await saveIcons(files); });
+  inp.oncancel = () => inp.remove();
+  document.body.append(inp);
+  inp.click();
+}
+const dropIcon = safe(async (it) => {
+  if (!await ask(`Удалить иконку «${it.name}»?`)) return;
+  const s = S.settings, on = themeImg('iconImg') === it.url;
+  await call('setSettings', { ownIcons: ownIcons().filter((x) => x.url !== it.url), ...(on ? { theme: { iconImg: '' } } : {}), ...(on && s.appIcon === 'custom' ? { appIcon: 'classic' } : {}) });
+  await call('removeAsset', 'icon', it.url);
+  toast('Иконка удалена');
+});
+const ownIconTile = (it, cur) => h('div', { class: 'iconown' },
+  h('button', { class: 'iconopt' + (cur === 'custom' && themeImg('iconImg') === it.url ? ' on' : ''), title: it.name, onclick: () => patchSettings({ appIcon: 'custom', theme: { iconImg: it.url } }) },
+    h('img', { src: it.url, alt: '' }), h('span', { class: 'notr' }, it.name)),
+  h('button', { class: 'iconx', title: 'Удалить эту иконку', 'aria-label': 'Удалить эту иконку', onclick: () => dropIcon(it) }, icon('x', 12)));
+
 // своя картинка: файл → config/assets (в настройках остаётся только ссылка)
 function pickImage(kind, onDone, accept = 'image/png,image/jpeg,image/gif,image/webp') {
   const inp = h('input', { type: 'file', accept, style: 'display:none' });
@@ -226,8 +285,7 @@ function pickImage(kind, onDone, accept = 'image/png,image/jpeg,image/gif,image/
     inp.remove();
     if (!f) return;
     if (f.size > 20 * 1024 * 1024) throw new Error('Картинка больше 20 МБ');
-    const data = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(new Error('Не удалось прочитать файл')); r.readAsDataURL(f); });
-    const r = await call('saveAsset', kind, data, f.name);
+    const r = await call('saveAsset', kind, await readDataURL(f), f.name);
     onDone(r.url, f.name);
     toast('Картинка сохранена');
   });
@@ -274,12 +332,10 @@ function langIconRows(s) {
       h('div', { class: 'sub' }, 'Значок окна, трея и кнопки подключения'),
       h('div', { class: 'iconpick' }, APP_ICONS.map(([id, name, src]) => h('button', { class: 'iconopt' + (cur === id ? ' on' : ''), title: name, onclick: () => patchSettings({ appIcon: id }) },
         h('img', { src, alt: '' }), h('span', {}, name))),
-        // своя картинка: значок окна, панели задач, ярлыков и трея
-        s.theme?.iconImg && h('button', { class: 'iconopt' + (cur === 'custom' ? ' on' : ''), title: 'Своя картинка', onclick: () => patchSettings({ appIcon: 'custom' }) },
-          h('img', { src: s.theme.iconImg, alt: '' }), h('span', {}, 'Своя')),
-        h('button', { class: 'iconopt add', title: 'Своя картинка (PNG, JPG, GIF): значок окна, ярлыков, трея и кнопки подключения',
-          onclick: () => pickImage('icon', (url) => { s.theme.iconImg = url; patchSettings({ theme: { ...s.theme }, appIcon: 'custom' }); }) },
-          h('i', { class: 'iconadd' }, '+'), h('span', {}, 'Своя…'))))),
+        ownIcons().map((it) => ownIconTile(it, cur)),
+        h('button', { class: 'iconopt add', title: 'Свои картинки: PNG, JPG, GIF, WebP, ICO, SVG или BMP. Можно выбрать сразу несколько', onclick: addIcons },
+          h('i', { class: 'iconadd' }, '+'), h('span', {}, 'Добавить…'))),
+      h('div', { class: 'sub', style: 'margin-top:8px' }, 'Свои иконки: PNG, JPG, GIF, WebP, ICO, SVG или BMP до 20 МБ. Чтобы удалить свою, наведите на неё и нажмите крестик'))),
   ];
 }
 

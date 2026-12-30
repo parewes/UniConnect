@@ -34,7 +34,7 @@ func defaultSettings() M {
 		"onboarded": false, "geoUpdateDays": 7, "remoteDirect": false, "launcherDirect": false, "antiCheatDirect": false, "defaultsV": 4, "blockQuic": true, "gameMode": true, "toasts": "all", "serviceSets": M{}, "setExtras": M{}, "sendHwid": true, "tlsFingerprint": "auto",
 		"logLevel": "warning", "sniffQuic": false, "socksPort": 10808, "httpPort": 10809, "userAgent": "auto", "lan": false,
 		"autoHealth": true, "accessLog": false, "bypassMesh": true, "checkUpdates": true,
-		"autostart": false, "bootStart": false, "lang": "system", "appIcon": "classic", "uiMode": "advanced", "mainOff": false, "routesKeep": true, "warmCore": true, "tunnelV": 2, "routesOff": L{}, "autoProto": false, "autoProtoMode": "together", "autoPick": false, "smartSwitch": true, "svc": M{"server": ""}, "killSwitch": false, "sealed": true, "updates": M{"auto": true, "autoInstall": false}, "webPanel": "uniconnect",
+		"autostart": false, "bootStart": false, "lang": "system", "appIcon": "classic", "ownIcons": L{}, "uiMode": "advanced", "mainOff": false, "routesKeep": true, "warmCore": true, "tunnelV": 2, "routesOff": L{}, "autoProto": false, "autoProtoMode": "together", "autoPick": false, "smartSwitch": true, "svc": M{"server": ""}, "killSwitch": false, "sealed": true, "updates": M{"auto": true, "autoInstall": false}, "webPanel": "uniconnect",
 		"trayOnClose": true, "trayOnMinimize": false,
 		"auto": M{"mode": "selected", "ids": L{}, "failover": false}, "warp": M{"on": false, "mode": "chain"},
 		"ping":  Copy(defaultPing),
@@ -900,6 +900,9 @@ func (b *Backend) SetSettings(patch M) error {
 	if v, ok := patch["setExtras"]; ok {
 		next["setExtras"], _ = normalizeSetExtras(Obj(v))
 	}
+	if v, ok := patch["ownIcons"]; ok {
+		next["ownIcons"] = b.normalizeIcons(Arr(v))
+	}
 	if v, ok := patch["serviceSets"]; ok {
 		next["serviceSets"] = normalizeSets(Obj(v))
 	}
@@ -1340,6 +1343,7 @@ func (b *Backend) ImportSettings(input any, o M) (M, error) {
 		if g := Obj(st["guard"]); g != nil {
 			patch["guard"] = g
 		}
+		b.keepAssets(patch)
 		if err := b.SetSettings(patch); err != nil {
 			return nil, err
 		}
