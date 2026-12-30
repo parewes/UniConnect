@@ -577,9 +577,6 @@ html[data-pfx=spark] .orb.connecting .pfx b { animation-duration: 1.4s; }
 /* одна колонка без правых блоков: подписка по центру, а не прижата влево */
 .home-cols.solo { grid-template-columns: minmax(0, 760px); justify-content: center; }
 
-#side .nav.tg { color: #2aabee; opacity: .85; }
-#side .nav.tg:hover { opacity: 1; background: color-mix(in srgb, #2aabee 12%, transparent); }
-
 /* ===== эффекты (Оформление → Эффекты) ===== */
 /* сила свечения: ореол кнопки подключения и подсвеченные элементы */
 .orb::before { filter: blur(calc(22px * var(--fx-glow, 1))); }

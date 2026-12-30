@@ -526,7 +526,6 @@ function drawSide() {
     ...(simpleUI() ? [] : [h('button', { class: 'nav' + (webOpening ? ' busy' : ''), title: 'Веб-панель в браузере (zashboard и др.): трафик, соединения, правила', onclick: openWebPanel }, icon('globe', 22), label('Веб-панель')),
       navBtn(['logs', 'logs', 'Логи'])]),
     navBtn(['settings', 'gear', 'Настройки']),
-    h('button', { class: 'nav tg', title: 'Канал проекта в Telegram: новости и обновления', onclick: () => openLink(TG_CHANNEL) }, icon('send', 20), label('Канал')),
     h('div', { class: 'side-ver', title: 'Версия UniConnect' }, S.version ? `v${S.version}` : ''),
   );
   glide(side);
