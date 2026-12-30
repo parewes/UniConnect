@@ -42,11 +42,12 @@ class El extends Node {
 const fire = (el, type, extra = {}) => { for (const fn of el.handlers[type] ?? []) fn({ target: el, stopPropagation() {}, preventDefault() {}, key: '', ...extra }); };
 const all = (n, pred, out = []) => { if (n instanceof El && pred(n)) out.push(n); for (const c of n.children ?? []) all(c, pred, out); return out; };
 const hasCls = (n, c) => n.className.split(/\s+/).includes(c);
+const plain = (x) => JSON.parse(JSON.stringify(x)); // объекты окна — из другого контекста
 const tick = (ms = 40) => new Promise((r) => setTimeout(r, ms));
 const checkbox = (root) => all(root, (n) => n.tag === 'input' && n.attrs.type === 'checkbox')[0];
 const button = (root, text, exact = false) => all(root, (n) => n.tag === 'button' && (exact ? n.textContent.trim() === text : n.textContent.includes(text)))[0];
 
-const SCRIPTS = ['icons.js', 'dialog.js', 'motion.js', 'theme.js', 'i18n-data.js', 'i18n.js', 'apppicker.js', 'zapret.js', 'unblock.js', 'panel.js', 'brands.js', 'look.js', 'onboard.js', 'procs.js', 'app.js']; // как в index.html
+const SCRIPTS = ['icons.js', 'dialog.js', 'motion.js', 'theme.js', 'i18n-data.js', 'i18n.js', 'apppicker.js', 'zapret.js', 'unblock.js', 'panel.js', 'brands.js', 'look.js', 'onboard.js', 'procs.js', 'sets.js', 'app.js']; // как в index.html
 
 async function boot() {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'vpn-ui-'));
@@ -81,6 +82,14 @@ async function boot() {
       // папки показываются только для установленного (Roblox — для проверки папок в Zapret)
       { name: 'Roblox', title: 'Roblox', exe: 'RobloxPlayerBeta.exe', path: 'C:\\Users\\user\\AppData\\Local\\Roblox\\Versions\\v1\\RobloxPlayerBeta.exe', source: 'Windows', kind: 'game' },
     ],
+    appRescan: () => {},
+    appGroups: (rev) => (rev === 'r1' ? { rev: 'r1' } : { rev: 'r1', list: [
+      { key: 'family:openai', name: 'OpenAI (ChatGPT, Codex)', family: 'openai', kind: '', sure: true, count: 2, proof: ['подпись: OpenAI'], routes: [{ by: 'rules', to: 'direct' }], notes: [], products: [
+        { key: 'a', name: 'ChatGPT', main: 'C:\\A\\ChatGPT.exe', where: 'C:\\A', procs: [{ pid: 1, exe: 'ChatGPT.exe', path: 'C:\\A\\ChatGPT.exe', depth: 0, kind: '', route: { by: 'rules', to: 'direct' } }] },
+        { key: 'b', name: 'Codex', main: 'C:\\B\\codex.exe', where: 'C:\\B', procs: [{ pid: 2, exe: 'codex.exe', path: 'C:\\B\\codex.exe', depth: 0, kind: '', route: { by: 'rules', to: 'direct' } }] }] },
+      { key: 'dir:cs2', name: 'Counter-Strike 2', family: '', kind: '', sure: true, count: 0, game: true, proof: [], routes: [{ by: 'rules', to: 'direct' }], notes: [], products: [{ key: 'dir:cs2', name: 'Counter-Strike 2', main: 'D:\\cs2.exe', where: 'D:\\', procs: [] }] },
+      { key: 'system', name: 'Windows', family: '', kind: 'system', sure: true, count: 1, proof: [], routes: [], notes: [], products: [{ key: 'system', name: 'Windows', procs: [{ pid: 4, exe: 'svchost.exe', path: '', depth: 0, kind: 'system' }] }] }] }),
+    appAssign: (key, to) => ({ set: to }), appFiles: (files) => files.length, setCreate: () => ({ id: 'my-1' }), setSetExtras: () => ({}), routeWhy: (q) => ({ host: q.host, route: 'Через VPN', why: 'Набор «Claude»: сайт из списка набора' }), geoList: () => [],
     pickFiles: () => [{ name: 'bar', exe: 'bar.exe', path: 'D:\\Games\\bar.exe', source: 'Файл', kind: 'app' }],
     setWarp: (on, mode) => { calls.push(['setWarp', on, mode]); }, // настоящий вызов ходит в Cloudflare
     autoConnect: () => { calls.push(['autoConnect']); return b.state.servers[0].id; },
@@ -109,7 +118,7 @@ async function boot() {
     window: { api }, document: doc, Node, localStorage: { getItem: () => null, setItem() {} },
     matchMedia: () => ({ matches: false }), requestAnimationFrame: (f) => { f(); return 1; }, cancelAnimationFrame() {},
     navigator: { clipboard: { readText: async () => '' }, hardwareConcurrency: 8, deviceMemory: 8, language: 'ru' }, confirm: () => true,
-    setTimeout, clearTimeout, setInterval: () => 0, clearInterval() {}, Date, console,
+    setTimeout: (f, ms) => { const x = setTimeout(f, ms); x.unref(); return x; }, clearTimeout, setInterval: () => 0, // живой список программ не держит проверку открытой clearInterval() {}, Date, console,
     // окно браузера: эффекты, анимации и оформление (motion.js, look.js, onboard.js) только подписываются на события
     addEventListener() {}, removeEventListener() {}, innerWidth: 1280, innerHeight: 800, devicePixelRatio: 1,
     performance: { now: () => Date.now() }, getComputedStyle: () => ({ getPropertyValue: () => '' }),
@@ -201,26 +210,11 @@ test('Zapret: сервисы, свои программы, файл и вруч�
   for (let i = 0; i < 100 && !t.S.zapret.custom.some((c) => c.exe === 'cs2.exe'); i++) await tick();
   assert.ok(b.state.zapret.custom.some((c) => c.exe === 'cs2.exe'));
 
-  // во вкладке «Приложения» программа из Zapret помечена меткой
-  t.setPage('apps'); t.draw(); await tick();
-  const csApp = () => all(main, (n) => hasCls(n, 'pitem') && !hasCls(n, 'pfolder') && n.textContent.includes('Counter-Strike 2'))[0];
-  Object.assign(t.S.zapret, { enabled: true, bypassVpn: true }); // метка есть, только пока Zapret включён
-  t.draw();
-  assert.ok(csApp() && all(csApp(), (n) => hasCls(n, 'zap')).length === 1, 'метка Zapret у CS2 в «Приложениях»');
-
-  // игра с античитом: Zapret её пакеты не меняет никогда, а «напрямую» она идёт, только если это включено в настройках
-  t.S.zapret.antiCheat = { on: true, direct: true, services: ['csgo.exe'], games: ['cs2.exe'] };
-  t.draw();
-  assert.match(csApp().textContent, /Античит: напрямую/);
-  assert.equal(all(csApp(), (n) => hasCls(n, 'zap')).length, 0);
+  // игра с античитом: Zapret её пакеты не меняет никогда
+  t.S.zapret.antiCheat = { on: true, direct: false, services: ['csgo.exe'], games: ['cs2.exe'] };
   t.setPage('zapret'); t.draw();
   const folder = () => all(main, (n) => hasCls(n, 'pfolder') && n.textContent.includes('Counter-Strike 2'))[0];
   assert.match(folder().textContent, /Игра с античитом: Zapret её пакеты не меняет/);
-  t.S.zapret.antiCheat.direct = false; // маршрут игры выбирает человек
-  t.draw();
-  assert.match(folder().textContent, /Игра с античитом: Zapret её пакеты не меняет/);
-  t.setPage('apps'); t.draw();
-  assert.doesNotMatch(csApp().textContent, /Античит/);
   delete t.S.zapret.antiCheat;
   t.setPage('zapret'); t.draw(); await tick();
 
@@ -253,23 +247,43 @@ test('Zapret: главный переключатель показывает о�
   assert.equal(b.state.zapret.enabled, false, 'включение не удалось, выключатель вернулся');
 });
 
-test('Приложения: каталог установленных, режим в строке, добавление файла', async () => {
-  const { t, b, main } = await boot();
-  t.setPage('apps'); t.draw();
-  await tick();
-  assert.match(main.textContent, /Counter-Strike 2/);
-  const cs = all(main, (n) => hasCls(n, 'pitem') && !hasCls(n, 'pfolder') && n.textContent.includes('Counter-Strike 2'))[0];
-  fire(button(cs, 'Напрямую', true), 'click');
-  await tick();
-  assert.ok(b.state.apps.some((a) => a.exe === 'cs2.exe' && a.mode === 'direct'));
-  fire(button(main, 'Добавить файл'), 'click');
-  await tick();
-  assert.ok(b.state.apps.some((a) => a.exe === 'bar.exe' && a.mode === 'vpn'));
-  // фильтр «Игры» оставляет только игры
-  fire(all(main, (n) => hasCls(n, 'chip') && n.textContent === 'Игры')[0], 'click');
-  const list = all(main, (n) => hasCls(n, 'plist'))[0];
-  assert.match(list.textContent, /Counter-Strike 2/);
-  assert.doesNotMatch(list.textContent, /Telegram Desktop/);
+test('Приложения: программы строками, набор выбирается в строке, файл добавляется в «через VPN»', async () => {
+  const { t, calls, main } = await boot();
+  t.setPage('apps'); t.draw(); await tick(80);
+  const row = (name) => all(main, (n) => n.className.startsWith?.('proc-group') && n.textContent.includes(name))[0];
+  assert.ok(row('OpenAI') && row('Counter-Strike 2'), 'список прочитан сам, без кнопки');
+  assert.equal(row('svchost.exe'), undefined, 'процессы Windows не мешают');
+  assert.match(row('Counter-Strike 2').textContent, /не запущена/);
+  const pick = all(row('OpenAI'), (n) => n.tag === 'select')[0];
+  pick.value = 'direct'; fire(pick, 'change'); await tick();
+  assert.deepEqual(calls.filter((c) => c[0] === 'appAssign').at(-1), ['appAssign', 'family:openai', 'direct']);
+  fire(button(main, 'Добавить файл'), 'click'); await tick(80);
+  assert.deepEqual(plain(calls.filter((c) => c[0] === 'appFiles').at(-1)), ['appFiles', ['D:\\Games\\bar.exe'], 'proxy']);
+});
+
+test('Наборы: свой набор создаётся, защита включается щитом, маршрут объясняется', async () => {
+  const { t, b, calls, main } = await boot();
+  t.setPage('routing'); t.draw(); await tick();
+  fire(button(main, 'Создать набор'), 'click'); await tick();
+  const name = all(main, (n) => n.tag === 'input' && n.attrs.placeholder === 'Название набора')[0];
+  name.value = 'Работа'; fire(name, 'input');
+  fire(button(main, 'Создать', true), 'click'); await tick(80);
+  assert.deepEqual(plain(calls.filter((c) => c[0] === 'setCreate').at(-1)), ['setCreate', { name: 'Работа', target: 'proxy' }]);
+  const tile = all(main, (n) => hasCls(n, 'set-tile') && n.textContent.includes('Claude'))[0];
+  fire(all(tile, (n) => hasCls(n, 'shield'))[0], 'click'); await tick(80);
+  assert.deepEqual(plain(calls.filter((c) => c[0] === 'setSettings').at(-1)[1]), { guard: { on: true, sets: ['claude'] } });
+  const host = all(main, (n) => n.tag === 'input' && /claude\.ai/.test(n.attrs.placeholder ?? ''))[0];
+  host.value = 'claude.ai'; fire(host, 'input');
+  fire(button(main, 'Проверить', true), 'click'); await tick(80);
+  assert.match(main.textContent, /claude\.ai: через vpn[\s\S]*Набор «Claude»/);
+  assert.ok(b);
+});
+
+test('О программе: строка «Ядро» открывает «Соединение» на выборе ядра', async () => {
+  const { t, main } = await boot();
+  t.setPage('settings'); t.draw(); await tick();
+  fire(all(main, (n) => hasCls(n, 'rowlink'))[0], 'click'); await tick(80);
+  assert.match(main.textContent, /Соединение[\s\S]*Защита от утечек[\s\S]*Ядро/);
 });
 
 test('Панель: обзор принимает трафик, вкладки рисуются', async () => {
@@ -353,18 +367,8 @@ test('Мосты и WARP: переключатель и режим WARP', async 
   assert.ok(calls.some((c) => c[0] === 'setWarp' && c[2] === 'solo'));
 });
 
-test('папки: Valorant со всем Riot и Vanguard одним щелчком — в «Приложениях» и в Zapret', async () => {
+test('папки в Zapret: Roblox со всеми процессами одним щелчком', async () => {
   const { t, b, main } = await boot();
-  t.setPage('apps'); t.draw();
-  const folder = () => all(main, (n) => hasCls(n, 'pfolder') && n.textContent.includes('Valorant + Riot Client'))[0];
-  assert.ok(folder(), 'папка Valorant есть');
-  fire(button(folder(), 'Напрямую', true), 'click'); await tick(80);
-  const modes = new Map(b.state.apps.map((a) => [a.exe, a.mode]));
-  for (const exe of ['VALORANT.exe', 'VALORANT-Win64-Shipping.exe', 'RiotClientServices.exe', 'vgc.exe']) assert.equal(modes.get(exe), 'direct', exe);
-  t.draw();
-  assert.ok(hasCls(button(folder(), 'Напрямую', true), 'on'), 'режим папки виден');
-  fire(button(folder(), 'По правилам', true), 'click'); await tick(80);
-  assert.ok(!b.state.apps.some((a) => a.exe === 'vgc.exe'), 'и снимается одним щелчком');
   t.setPage('zapret'); t.draw();
   const rf = all(main, (n) => hasCls(n, 'pfolder') && n.textContent.includes('Roblox'))[0];
   const box = checkbox(rf); box.checked = true; fire(box, 'change'); await tick(80);
@@ -418,6 +422,7 @@ test('Настройки: «Окно и трей» видно только в с
 test('Маршрутизация: готовые профили применяются, свой профиль сохраняется', async () => {
   const { t, main, b } = await boot();
   t.setPage('routing'); t.draw();
+  fire(button(main, 'Профили и DNS'), 'click'); await tick();
   assert.match(main.textContent, /Профили/);
   for (const n of ['Стандартный', 'Только заблокированное', 'Игры напрямую', 'Без рекламы']) assert.ok(main.textContent.includes(n), n);
   // профили стран — в выборе «Страна, где вы сейчас»
@@ -484,21 +489,6 @@ test('проверка пинга: кружок у ещё не проверен�
   assert.equal(all(main, (n) => hasCls(n, 'ring')).length, 0, 'после проверки кружков нет');
 });
 
-test('папка в «Приложениях»: после «VPN (TUN)» появляется выбор сервера для всей папки', async () => {
-  const { b, t, main } = await boot();
-  t.setPage('apps'); t.draw(); await tick();
-  const folderRow = () => all(main, (n) => hasCls(n, 'pfolder') && n.textContent.includes('Discord'))[0];
-  fire(all(folderRow(), (n) => n.tag === 'button' && n.textContent.trim() === 'VPN (TUN)')[0], 'click');
-  await tick(80); t.draw(); await tick();
-  const sel = all(folderRow(), (n) => n.tag === 'select' && hasCls(n, 'appsrv'))[0];
-  assert.ok(sel, 'есть выбор сервера у папки');
-  sel.value = b.state.servers[0].id;
-  fire(sel, 'change');
-  await tick(80);
-  const discord = b.state.apps.filter((a) => /discord/i.test(a.exe));
-  assert.ok(discord.length > 1 && discord.every((a) => a.mode === 'vpn' && a.server === b.state.servers[0].id), 'всем процессам папки задан сервер');
-});
-
 test('маршрутизация → «Наборы»: Claude через конкретный сервер одним выбором', async () => {
   const { b, t, main } = await boot();
   t.setPage('routing'); t.draw(); await tick();
@@ -510,8 +500,9 @@ test('маршрутизация → «Наборы»: Claude через кон�
   fire(sel, 'change');
   await tick(80);
   assert.equal(b.state.settings.serviceSets.claude, b.state.servers[0].id);
-  fire(button(main, 'Профили и списки'), 'click'); await tick();
-  assert.ok(main.textContent.includes('Профили'), 'переключение вкладок работает');
+  fire(button(main, 'Профили и DNS'), 'click'); await tick();
+  assert.match(main.textContent, /Мои профили[\s\S]*Профили провайдеров/, 'профили провайдеров — сразу под своими');
+  assert.doesNotMatch(main.textContent, /Правила провайдеров/);
 });
 
 test('мастер первого запуска: компьютер → стиль → страна → наборы → готово, правила и профиль применяются', async () => {

@@ -84,7 +84,7 @@ let logs = [];
 let search = '';
 let protoFilter = 'all';
 let routeTab = 'direct';
-let routeView = 'expert'; // «Наборы» (просто) или «Профиль и списки» (подробно)
+let routeView = 'sets'; // «Наборы» или «Профили и DNS»
 let bindingsDraft = null;
 let dirty = false;
 let timerEl = null;
@@ -105,6 +105,7 @@ document.addEventListener('focusout', () => setTimeout(() => { if (dirty && !typ
 
 const patchSettings = safe((p) => call('setSettings', p));
 let enter = false; // анимация появления только при смене страницы, а не при каждом обновлении данных
+let goTo = ''; // к какой карточке прокрутить открытую страницу
 const go = (p) => { enter = p !== page; page = p; draw(); }; // щелчок по уже открытому разделу его не перестраивает заново
 
 /* ================= компоненты ================= */
@@ -408,7 +409,8 @@ function routesCard() {
   const st = S.status.state, mainOff = !!S.status.mainOff && st === 'on';
   const active = items.filter((x) => !routeOff(x.keys)).length;
   const btns = st === 'on'
-    ? (mainOff ? [h('button', { class: 'btn small primary', onclick: safe(() => call('setMain', true)) }, 'Включить VPN'), h('button', { class: 'btn small', onclick: safe(() => call('disconnect')) }, 'Выключить всё')]
+    ? (S.status.onlyGuard ? [h('button', { class: 'btn small primary', onclick: safe(() => call('setMain', true)) }, 'Включить VPN'), h('button', { class: 'btn small', onclick: safe(() => call('setMain', false)) }, 'Включить только маршруты')]
+    : mainOff ? [h('button', { class: 'btn small primary', onclick: safe(() => call('setMain', true)) }, 'Включить VPN'), h('button', { class: 'btn small', onclick: safe(() => call('disconnect')) }, 'Выключить всё')]
       : [h('button', { class: 'btn small', onclick: safe(() => call('setMain', false)) }, 'Выключить VPN, оставить маршруты'), h('button', { class: 'btn small', onclick: safe(() => call('disconnect')) }, 'Выключить всё')])
     : st === 'off' || st === 'error' ? [active > 0 && h('button', { class: 'btn small primary', onclick: safe(() => call('setMain', false)) }, 'Включить маршруты')] : [];
   const groups = S.servers.filter((x) => x.autoGroup), plain = S.servers.filter((x) => !x.autoGroup && x.supported !== false);
@@ -1039,7 +1041,7 @@ function refreshHome() {
   if (HM.bar) {
     setCls(HM.bar, 'cbar-power ' + look);
   }
-  const stText = routesOnly ? (st.routes ? `VPN выключен · сервисы со своим VPN работают (${st.routes})` : 'VPN выключен · включится мгновенно')
+  const stText = st.onlyGuard ? 'VPN выключен · защищённые наборы закрыты' : routesOnly ? (st.routes ? `VPN выключен · сервисы со своим VPN работают (${st.routes})` : 'VPN выключен · включится мгновенно')
     : st.applying ? 'Подключено · готовлю изменения…' : st.swap ? 'Применяю изменения…' : STATE_TEXT[st.state];
   if (HM.barState && HM.barState.textContent !== stText) HM.barState.textContent = stText;
   HM.power.title = routesOnly ? 'Нажмите, чтобы включить VPN' : STATE_TEXT[st.state];
@@ -1188,10 +1190,10 @@ function coreCard() {
   if (!coreAsked) loadCores();
   const c = coreList;
   const head = h('h2', {}, 'Ядро');
-  if (!c) return h('div', { class: 'card' }, head, h('div', { class: 'sub' }, 'Читаю сведения о ядрах…'));
-  if (c.single) return h('div', { class: 'card' }, head, Row('UniConnect Core', c.version ? `Версия ${c.version}` : 'Файл ядра не найден. Переустановите программу.', null));
-  return h('div', { class: 'card' }, head,
-    h('div', { class: 'sub', style: 'margin-bottom:8px' }, `UniConnect Core ${c.version} · ${c.arch}. Собственное ядро UniConnect в трёх сборках. Подписки, маршруты и настройки при переходе не меняются.`),
+  if (!c) return h('div', { class: 'card', 'data-card': 'core' }, head, h('div', { class: 'sub' }, 'Читаю сведения о ядрах…'));
+  if (c.single) return h('div', { class: 'card', 'data-card': 'core' }, head, Row('UniConnect Core', c.version ? `Версия ${c.version}` : 'Файл ядра не найден. Переустановите программу.', null));
+  return h('div', { class: 'card', 'data-card': 'core' }, head,
+    h('div', { class: 'sub', style: 'margin-bottom:8px' }, `UniConnect Core ${c.version} · ${c.arch}. Собственное ядро в трёх сборках. Подписки, наборы и настройки при переходе не меняются.`),
     h('div', { class: 'corelist' }, c.list.map((x) => {
       const open = coreOpen === x.id;
       return h('div', { class: 'corerow' + (x.current ? ' on' : '') },
@@ -1386,102 +1388,29 @@ function pageServers() {
 const APP_MODES = [['default', 'По правилам'], ['vpn', 'VPN (TUN)'], ['proxy', 'Прокси', 'proxy'], ['direct', 'Напрямую', 'direct']];
 const keepApp = ({ exe, mode, server, path }) => ({ exe, mode, server, path });
 function pageApps() {
-  const saved = new Map(S.apps.map((a) => [exeKey(a.exe), a]));
-  const setApp = safe(async (exe, patch) => {
-    const cur = S.apps.find((a) => exeKey(a.exe) === exeKey(exe)) ?? { exe, mode: 'default' };
-    const merged = { ...cur, ...patch };
-    const next = S.apps.filter((a) => exeKey(a.exe) !== exeKey(exe)).map(keepApp);
-    if (merged.mode !== 'default') next.push({ exe, path: merged.path, mode: merged.mode, server: merged.mode === 'direct' ? undefined : merged.server || undefined });
-    await call('setApps', next);
+  // добавленный файл сразу попадает в «Мои программы через VPN»: за этим его и добавляли
+  const add = safe(async () => {
+    const files = await call('pickFiles', { title: 'Выберите программу или игру', multi: true });
+    if (!files?.length) return;
+    await call('appFiles', files.map((f) => f.path), 'proxy');
+    PV.rev = ''; await loadGroups(false);
+    toast(files.length === 1 ? `${files[0].name}: через VPN` : `Добавлено программ: ${files.length}`);
   });
-  // автопоиск нашёл не тот файл (запускалка вместо самой игры): человек показывает нужный, и выбор остаётся за ним
-  const fixPath = (r) => {
-    const cur = saved.get(exeKey(r.exe));
-    return cur && h('button', { class: 'link', title: `Правило действует на все процессы с именем ${r.exe}. Если программа найдена неверно, укажите её файл сами`, onclick: safe(async () => {
-      const got = (await call('pickFiles', { title: `Какой файл запускает «${r.title ?? r.exe}»`, multi: false }))?.[0];
-      if (!got) return;
-      const keys = new Set([exeKey(r.exe), exeKey(got.exe)]);
-      await call('setApps', [...S.apps.filter((a) => !keys.has(exeKey(a.exe))).map(keepApp), { ...keepApp(cur), exe: got.exe, path: got.path }]);
-      toast(`Правило теперь для ${got.exe}`);
-    }) }, 'Другой файл…');
-  };
-  const setMode = (exe, mode) => setApp(exe, { mode });
-  const serverPick = (r) => {
-    const cur = saved.get(exeKey(r.exe));
-    if (!cur || !['vpn', 'proxy'].includes(cur.mode)) return null;
-    return h('select', { class: 'appsrv', title: 'Через какой сервер пускать эту программу', onchange: (e) => setApp(r.exe, { server: e.target.value }) }, serverOptions(cur.server ?? '', 'app:' + String(cur.exe).toLowerCase()));
-  };
-  // свой сервер для всей папки (Valorant + Riot, Discord…): ставится всем её процессам
-  const serverOptions = (cur, key) => [
-    h('option', { value: '' }, 'Сервер: как у основного'),
-    h('optgroup', { label: 'По протоколу (берётся самый быстрый)' }, (S.protocols ?? []).map((p) => h('option', { value: 'proto:' + p, selected: cur === 'proto:' + p }, p.toUpperCase()))),
-    targetOptions(cur, key)];
-  const folderServerPick = (f, sel) => {
-    const mode = folderState(f, sel, (x) => x?.mode ?? 'default');
-    if (!['vpn', 'proxy'].includes(mode)) return null;
-    const cur = folderState(f, sel, (x) => x?.server ?? '');
-    return h('select', { class: 'appsrv', title: 'Через какой сервер пускать всю папку', onchange: safe(async (e) => {
-      const keys = new Set(f.exes.map(exeKey));
-      const next = S.apps.map((a) => (keys.has(exeKey(a.exe)) ? { ...keepApp(a), server: e.target.value || undefined } : keepApp(a)));
-      await call('setApps', next);
-      toast(e.target.value ? `${f.name}: свой сервер` : `${f.name}: сервер как у основного`);
-    }) }, serverOptions(typeof cur === 'string' ? cur : '', 'app:' + f.exes[0].toLowerCase()));
-  };
-  const setFolderMode = safe(async (f, mode) => {
-    const keys = new Set(f.exes.map(exeKey));
-    const next = S.apps.filter((a) => !keys.has(exeKey(a.exe))).map(keepApp);
-    // свой сервер и путь процессов папки при смене режима не теряются
-    if (mode !== 'default') for (const exe of f.exes) { const was = saved.get(exeKey(exe)); next.push({ exe, mode, path: was?.path, server: mode === 'direct' ? undefined : was?.server }); }
-    await call('setApps', next);
-    toast(mode === 'default' ? `${f.name}: по правилам` : `${f.name}: ${APP_MODES.find((m) => m[0] === mode)[1]} для ${f.exes.length} процессов`);
-  });
-  // программа отмечена во вкладке Zapret: пока режим не задан, она идёт мимо VPN и её обрабатывает Zapret
-  const zap = S.zapret?.enabled && S.zapret.bypassVpn ? S.zapret : null;
-  const zapSet = new Set([...(zap?.custom ?? []).filter((c) => c.enabled !== false).map((c) => c.exe),
-    ...(zap?.presetInfo ?? []).filter((p) => zap.presets?.[p.id]).flatMap((p) => p.exes)].map(exeKey));
-  const zapTag = (exes, sel) => {
-    // игра с античитом: пока режим не выбран, она идёт напрямую, и Zapret её не трогает, даже если она отмечена в нём
-    const free = !sel || sel !== true && (!sel.mode || sel.mode === 'default');
-    if (free && exes.some((e) => antiCheatOf(e))) return h('span', { class: 'tag hi', title: 'Идёт мимо VPN и мимо Zapret, чтобы античит не выкинул из матча. Общая настройка: «Игры с античитом напрямую». Чтобы пустить через VPN, выберите режим справа' }, 'Античит: напрямую');
-    const n = exes.filter((e) => zapSet.has(exeKey(e)) && !antiCheatOf(e)).length;
-    if (!n) return null;
-    const own = sel && sel !== true ? sel.mode && sel.mode !== 'default' : !!sel;
-    return h('span', { class: 'tag zap' + (own ? '' : ' hi'), title: own
-      ? 'Отмечена во вкладке Zapret, но здесь для неё задан свой режим — он важнее'
-      : 'Отмечена во вкладке Zapret: идёт мимо VPN, обход блокировок делает Zapret. Чтобы пустить через VPN, выберите режим справа.' },
-    exes.length > 1 && n < exes.length ? `Zapret ${n}/${exes.length}` : 'Zapret');
-  };
-  // добавленные файлы и вручную введённые программы по умолчанию идут через VPN; режим меняется в строке
-  const addApps = async (rows) => {
-    const next = S.apps.map(keepApp);
-    const have = new Set(next.map((a) => exeKey(a.exe)));
-    for (const r of rows) if (!have.has(exeKey(r.exe))) { have.add(exeKey(r.exe)); next.push({ exe: r.exe, mode: 'vpn', path: r.path || undefined }); }
-    await call('setApps', next);
-  };
-
+  const old = S.apps ?? []; // правила «прокси» и «по протоколу»: у набора такой цели нет
+  const drop = safe(async (exe) => { await call('setApps', old.filter((a) => a.exe !== exe).map(keepApp)); PV.rev = ''; });
   return [h('h1', {}, 'Приложения'),
-    h('div', { class: 'banner warn' }, h('div', { class: 'title' }, 'Как это работает'),
-      h('div', { class: 'sub' }, 'Для каждой программы или игры можно выбрать, как она ходит в сеть. VPN (TUN): весь трафик, включая UDP, идёт через VPN. Прокси: только через системный прокси, всё остальное идёт напрямую. Напрямую: мимо VPN полностью. По правилам: решает профиль маршрутизации. Игры автоматически не трогаются, режим выбираете вы. Для «VPN» и «Прокси» можно выбрать отдельный сервер или протокол: например, игру пустить через WireGuard, а браузер через VLESS. Обход блокировок Discord и YouTube без VPN настраивается на вкладке Zapret.'),),
-    appPicker({
-      id: 'apps', title: 'Программы и игры',
-      subtitle: 'Установленные программы и игры, запущенные процессы. Режим выбирается в строке; «Настроенные» показывает только те, для которых он задан.',
-      selectedLabel: 'Настроенные', fileTitle: 'Выберите программу или игру', fileName: 'uniconnect-apps.json',
-      selected: () => new Map(S.apps.map((a) => [exeKey(a.exe), a])),
-      onAdd: addApps,
-      onClear: () => call('setApps', []),
-      exportData: () => S.apps.map(keepApp),
-      control: (r, sel) => h('div', { class: 'flex appctl' }, zapTag([r.exe], sel), Seg(APP_MODES, sel?.mode ?? 'default', (m) => setMode(r.exe, m), 'app:' + exeKey(r.exe))),
-      folderControl: (f, sel) => h('div', { class: 'flex appctl' }, zapTag(f.exes, folderState(f, sel, (x) => x?.mode ?? 'default') === 'default' ? null : true), Seg(APP_MODES, folderState(f, sel, (x) => x?.mode ?? 'default'), (m) => setFolderMode(f, m), 'folder:' + f.id)),
-      // выбор сервера — во второй строке под названием: рядом с режимами он выталкивал название из строки
-      extra: (r) => { const kids = [serverPick(r), fixPath(r)].filter(Boolean); return kids.length ? h('div', { class: 'flex appextra' }, kids) : null; },
-      folderExtra: (f, sel) => folderServerPick(f, sel),
-    }),
-    !simpleUI() && procView({ // procs.js
-      mode: (exes) => { const m = new Set(exes.map((e) => saved.get(exeKey(e))?.mode ?? 'default')); return m.size === 1 ? [...m][0] : 'mixed'; },
-      setMode: (name, exes, mode) => setFolderMode({ name, exes }, mode),
-      seg: (value, on, key) => Seg(APP_MODES, value, on, key),
-    })];
+    h('div', { class: 'sub page-sub' }, 'Программы этого компьютера со всеми процессами. Справа выберите набор: он решает, пойдёт программа через VPN или напрямую. Сайт из набора важнее маршрута браузера.'),
+    procView({ add, control: appSetControl, sig: appSetSig, way: outName }), // procs.js, sets.js
+    old.length > 0 && h('div', { class: 'card stack' }, h('h2', {}, 'Отдельные правила'),
+      h('div', { class: 'sub' }, 'Правила «только через прокси» и «по протоколу» в набор не переводятся и действуют как раньше.'),
+      old.map((a) => h('div', { class: 'row' }, h('div', { class: 'grow' }, h('div', { class: 'title' }, a.exe), h('div', { class: 'meta' }, a.mode === 'proxy' ? 'через прокси' : `через VPN${a.server ? ', ' + String(a.server).replace('proto:', '').toUpperCase() : ''}`)),
+        h('button', { class: 'btn small danger', onclick: () => drop(a.exe) }, 'Удалить'))))];
 }
+// выход ядра словами: в соединениях видно имя выхода, а не набора
+const outName = (tag) => {
+  if (tag === 'proxy' || tag === 'svc') return 'VPN';
+  return S.servers?.find((s) => s.id === tag || s.name === tag)?.name ?? tag;
+};
 
 /* ================= Маршрутизация ================= */
 const ORDERS = ['block-direct-proxy', 'block-proxy-direct', 'direct-block-proxy', 'direct-proxy-block', 'proxy-block-direct', 'proxy-direct-block'];
@@ -1522,7 +1451,7 @@ function profilesCard() {
       h('select', { style: 'width:220px', onchange: (e) => { const x = countries.find((c) => c.id === e.target.value); if (x) Promise.resolve(apply(async () => { const r = await call('applyProfilePreset', x.id); await patchSettings({ country: x.country }); return r; }, x.name)()).finally(draw); else draw(); } },
         h('option', { value: '', selected: !selCountry }, selCountry ? '' : 'Выберите страну'),
         countries.map((x) => h('option', { value: x.id, selected: x === selCountry }, `${x.flag} ${x.countryName}`)))),
-    h('div', { class: 'sub' }, `Сейчас: ${p.name}. Готовый профиль заменяет правила «напрямую / через VPN / блок»; привязки серверов к доменам сохраняются. Свои настройки можно сохранить под именем и переключаться между ними.`),
+    h('div', { class: 'sub' }, `Сейчас: ${p.name}. Готовый профиль заменяет правила «напрямую / через VPN / блок»; наборы не меняются. Свои настройки можно сохранить под именем и переключаться между ними.`),
     h('div', { class: 'profgrid' }, general.map((x) => h('div', { class: 'prof' + (x.name === p.name ? ' on' : '') },
       h('div', { class: 'title' }, x.name), h('div', { class: 'meta grow' }, x.hint),
       h('button', { class: 'btn small' + (x.name === p.name ? '' : ' primary'), onclick: apply(() => call('applyProfilePreset', x.id), x.name) }, x.name === p.name ? 'Включён' : 'Применить')))),
@@ -1595,34 +1524,23 @@ const toggleRoute = safe(async (keys, on) => {
 });
 
 // что покрывает набор: сайты (geosite и домены) и программы на ПК
-const setCover = (it) => (it.apps?.length ? 'сайты + программа' : 'сайты');
+const setCover = (it) => {
+  if (!isMine(it.id)) return it.apps?.length ? 'сайты + программа' : 'сайты';
+  const n = it.apps?.length ?? 0;
+  return [n && `${n} ${plural(n, 'программа', 'программы', 'программ')}`, it.count && `${it.count} ${plural(it.count, 'адрес', 'адреса', 'адресов')}`].filter(Boolean).join(', ') || 'пока пусто';
+};
 function setCoverHint(it) {
   const geo = (it.geo ?? []).map((g) => g.slice(8));
   const sites = `Сайты: ${geo.length ? 'geosite ' + geo.join(', ') + ' и ' : ''}${Math.max(0, (it.count ?? 0) - geo.length)} доменов/адресов`;
   return it.apps?.length ? `${sites}\nПрограммы на ПК: ${it.apps.join(', ')}` : sites;
 }
 
-/* ---- свои домены, шаблоны CDN и программы набора ---- */
-let setEdit = null; // { id, domains, apps } — черновик до «Сохранить»
+/* ---- состав набора: программы, сайты и адреса (редактор — sets.js) ---- */
+let setEdit = null; // { id, name, domains, apps } — черновик до «Сохранить»
 const extrasOf = (id) => S.settings.setExtras?.[id] ?? {};
-const extrasCount = (id) => (extrasOf(id).domains?.length ?? 0) + (extrasOf(id).apps?.length ?? 0);
-const openSetEdit = (id) => { setEdit = setEdit?.id === id ? null : { id, domains: (extrasOf(id).domains ?? []).join('\n'), apps: (extrasOf(id).apps ?? []).join('\n') }; draw(); };
-function setEditor(it, active) {
-  const split = (t) => t.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
-  const save = safe(async () => {
-    await call('setSetExtras', it.id, { domains: split(setEdit.domains), apps: split(setEdit.apps) });
-    setEdit = null; toast(`${it.name}: сохранено`); draw();
-  });
-  return h('div', { class: 'set-edit stack' },
-    h('div', { class: 'title' }, `Добавить в набор «${it.name}»`),
-    h('div', { class: 'sub' }, 'Домены и CDN, по одному на строку. example.com — сайт со всеми поддоменами; img*.example.com — узлы CDN по шаблону; example.{com,ru,kz} — один сервис в нескольких зонах; full:api.example.com — только этот адрес; 203.0.113.0/24 — подсеть. Целую зону (.com, .ru) и общую CDN (cloudfront.net) добавить нельзя: через них ходят чужие сайты.'),
-    h('textarea', { rows: 5, placeholder: 'cdn.example.com', value: setEdit.domains, oninput: (e) => { setEdit.domains = e.target.value; } }),
-    h('div', { class: 'sub' }, 'Программы набора: имя файла, по одному на строку.'),
-    h('textarea', { rows: 2, placeholder: 'player.exe', value: setEdit.apps, oninput: (e) => { setEdit.apps = e.target.value; } }),
-    !active && h('div', { class: 'sub' }, 'Набор сейчас выключен: добавленное заработает, когда вы его включите.'),
-    h('div', { class: 'flex' }, h('button', { class: 'btn small primary', onclick: save }, 'Сохранить'), h('button', { class: 'btn small', onclick: () => { setEdit = null; draw(); } }, 'Отмена')));
-}
-const setEditBtn = (it) => h('button', { class: 'set-more', title: 'Свои домены, CDN и программы этого набора', onclick: () => openSetEdit(it.id) }, extrasCount(it.id) ? `своих: ${extrasCount(it.id)}` : '+ свои домены');
+const extrasCount = (id) => (extrasOf(id).domains?.length ?? 0) + (extrasOf(id).apps?.length ?? 0) + (extrasOf(id).members?.length ?? 0);
+const openSetEdit = (id) => { setEdit = setEdit?.id === id ? null : draftOf(id); draw(); };
+const setEditBtn = (it) => h('button', { class: 'set-more', title: 'Программы, сайты и адреса этого набора', onclick: () => openSetEdit(it.id) }, isMine(it.id) ? 'Состав' : extrasCount(it.id) ? `Состав · своих ${extrasCount(it.id)}` : 'Состав');
 
 function serviceSetsView() {
   const chosen = S.settings.serviceSets ?? {};
@@ -1657,21 +1575,29 @@ function serviceSetsView() {
       SET_TARGETS.filter(([v]) => !filter || v !== 'proxy').map(([v, l]) => h('option', { value: v, selected: cur === v }, l)), !filter && targetOptions(cur, 'set:' + it.id));
     const paused = !!cur && routeOff('set:' + it.id);
     const works = !!cur && !paused;
-    return h('div', { title: setCoverHint(it), class: 'set-tile' + (cur ? ' on t-' + (['direct', 'proxy', 'block'].includes(cur) ? cur : 'server') : '') + (paused ? ' paused' : '') },
+    return h('div', { title: setCoverHint(it), class: 'set-tile' + (isMine(it.id) ? ' mine' : '') + (cur ? ' on t-' + (['direct', 'proxy', 'block'].includes(cur) ? cur : 'server') : '') + (paused ? ' paused' : '') },
       setIcon(it), h('div', { class: 'grow' }, h('div', { class: 'title ellipsis', title: it.name }, it.name), h('div', { class: 'meta ellipsis' + (S.lostRoutes?.['set:' + it.id] ? ' lost' : '') }, (cur ? targetName(cur, 'set:' + it.id) + (paused ? ' · выключен' : '') : 'решает профиль') + ' · ' + setCover(it)), setEditBtn(it)),
+      !filter && shieldBtn(it),
       // выключенный набор помнит, куда его слали
       h('span', { title: works ? 'Набор работает. Выключите — сервис пойдёт как в профиле' : paused ? 'Набор выключен: сервис идёт как в профиле' : it.id === 'ads' ? 'Включить блокировку' : 'Включить набор' },
         Switch(works, (v) => flip(it.id, v))), sel);
   };
   const total = Object.keys(chosen).length;
   const n = Object.keys(chosen).filter((id) => !routeOff('set:' + id)).length;
+  const st = S.status.state === 'on', main = st && !S.status.mainOff;
   return [
-    h('div', { class: 'banner info small' },'Каждый набор — это и сайты сервиса (geosite и домены, работает в любом браузере), и его программа на ПК, если она есть (весь её трафик, даже голос и игры). Выберите, куда отправлять трафик: напрямую, через VPN, через конкретный сервер (например, Claude через Польшу) или блокировать. Порядок такой: программы из «Приложений» → свои домены и адреса → сервисы, выбранные в Zapret → наборы → правила профиля и провайдеров → всё остальное. DNS каждого набора идёт тем же путём, что и сам набор.'),
-    h('div', { class: 'flex', style: 'margin:10px 0' }, h('div', { class: 'grow meta' }, n ? `Включено наборов: ${n}` : 'Пока ничего не выбрано — всё решает профиль'),
-      total > 0 && h('button', { class: 'btn small', onclick: safe(async () => { await patchSettings({ serviceSets: {} }); toast('Наборы сброшены'); }) }, 'Сбросить все')),
+    h('div', { class: 'card' }, Row('Режим', !st ? 'VPN сейчас выключен' : main ? 'Весь интернет через VPN, кроме наборов «Напрямую»' : 'Через VPN — только наборы, остальное напрямую',
+      Seg([['routes', 'Только наборы'], ['main', 'Весь интернет']], st ? (main ? 'main' : 'routes') : null, safe(async (v) => { await call('setMain', v === 'main'); }), 'net-mode'))),
+    h('div', { class: 'flex wrap', style: 'margin:10px 0' }, h('div', { class: 'grow meta' }, n ? `Включено наборов: ${n}` : 'Пока ничего не выбрано: всё решает профиль'),
+      h('button', { class: 'btn small primary', onclick: () => { newSet = { name: '', target: 'proxy' }; draw(); } }, 'Создать набор'),
+      total > 0 && h('button', { class: 'btn small', title: 'Свои наборы и их состав останутся, выключится только выбор «куда»', onclick: safe(async () => { if (await ask('Сбросить выбор у всех наборов? Состав своих наборов сохранится.')) { await patchSettings({ serviceSets: {} }); toast('Наборы сброшены'); } }) }, 'Сбросить все')),
+    newSetCard(),
     ...(S.serviceSetCatalog ?? []).map((g) => h('div', { class: 'card' }, h('h2', {}, g.name),
+      g.id === 'mine' && h('div', { class: 'sub', style: 'margin-bottom:8px' }, 'Важнее наборов каталога. Прежние правила программ и доменов перенесены сюда.'),
       g.id === 'safety' && h('div', { class: 'sub', style: 'margin-bottom:8px' }, 'Блокируются рекламные и следящие домены: баннеры, счётчики, реклама в приложениях. Реклама внутри самих роликов (YouTube, Twitch) идёт с тех же адресов, что и видео, поэтому так не отделяется.'),
       h('div', { class: 'set-grid' }, g.items.flatMap((it) => [tile(it, g), setEdit?.id === it.id && setEditor(it, !!chosen[it.id])])))),
+    whyCard(),
+    h('div', { class: 'sub', style: 'margin:4px 2px' }, 'Порядок правил: блокировки → свои исключения → Zapret → сайты и адреса наборов → программы → профиль → профили провайдеров → всё остальное. DNS идёт тем же путём, что и само соединение.'),
   ];
 }
 
@@ -1735,6 +1661,7 @@ function homeCountryRow(p) {
 
 // Правила провайдеров: ссылка happ://routing/…, адрес с правилами или вставленный текст — слоем поверх профиля
 let provDraft = { source: '', action: 'proxy', name: '' };
+let provAdd = false; // раскрыта ли форма «Добавить правила»
 let provOpen = null; // чей список правил раскрыт: { id, rules }
 const PROV_KIND = { url: 'по ссылке, обновляется сама', link: 'ссылка routing', text: 'вставлено вручную', sub: 'пришло с подпиской' };
 function providerRulesView() {
@@ -1742,7 +1669,7 @@ function providerRulesView() {
   const add = safe(async () => {
     if (!provDraft.source.trim()) { toast('Вставьте ссылку или правила', true); return; }
     const r = await call('providerRulesAdd', provDraft);
-    provDraft = { source: '', action: provDraft.action, name: '' };
+    provDraft = { source: '', action: provDraft.action, name: '' }; provAdd = false;
     toast(`Добавлено: «${r.name}» — ${r.counts.direct + r.counts.proxy + r.counts.block} правил`);
   });
   const ta = h('textarea', { rows: 5, placeholder: 'Ссылка на правила (https://…), ссылка happ://routing/add/…, JSON Xray или sing-box, правила Clash (DOMAIN-SUFFIX,site.com,PROXY) или просто список доменов и подсетей — по одному на строку',
@@ -1768,8 +1695,8 @@ function providerRulesView() {
         x.counts.proxy > 0 && h('span', { class: 'pc proxy' }, `через VPN ${x.counts.proxy}`),
         x.counts.direct > 0 && h('span', { class: 'pc direct' }, `напрямую ${x.counts.direct}`),
         x.counts.block > 0 && h('span', { class: 'pc block' }, `блок ${x.counts.block}`),
-        x.updatedAt && h('span', { class: 'sub' }, `· обновлено ${when(x.updatedAt)}`)),
-      x.error && h('div', { class: 'sub', style: 'color:var(--bad)' }, x.error)),
+        h('span', { class: 'sub' }, `· ${x.enabled ? 'включён' : 'выключен'}`), x.updatedAt && h('span', { class: 'sub' }, `· обновлено ${when(x.updatedAt)}`)),
+      x.error && h('div', { class: 'sub', style: 'color:var(--bad)' }, `${x.error}. Работают прежние правила`)),
     h('button', { class: 'btn small', title: 'Посмотреть, что внутри набора', onclick: () => showRules(x.id) }, icon('logs', 14), provOpen?.id === x.id ? ' Скрыть' : ' Смотреть'),
     x.url && h('button',{ class: 'btn small', title: 'Скачать заново', onclick: safe(async () => { const n = await call('providerRulesRefresh', x.id); toast(n ? 'Правила обновились' : 'Изменений нет'); }) }, icon('refresh', 14)),
     h('button', { class: 'btn small danger', title: 'Удалить', onclick: safe(async () => { if (await ask(`Удалить правила «${x.name}»?`)) await call('providerRulesRemove', x.id); }) }, icon('trash', 14)),
@@ -1777,48 +1704,19 @@ function providerRulesView() {
   return [
     h('div', { class: 'card stack' },
       h('div', { class: 'sec-head' }, h('span', { class: 'sec-ico' }, icon('layers', 20)),
-        h('div', { class: 'grow' }, h('h2', {}, 'Правила провайдеров'),
-          h('div', { class: 'sub' }, 'Многие провайдеры и панели публикуют свои правила: что пускать напрямую, что через VPN, что блокировать. Добавьте их сюда — они не заменят ваш профиль, а лягут поверх него. Каждый набор включается отдельно, правила по ссылке обновляются сами раз в 12 часов'))),
-      ta,
-      h('div', { class: 'flex', style: 'flex-wrap:wrap;gap:10px' },
+        h('div', { class: 'grow' }, h('h2', {}, 'Профили провайдеров'),
+          h('div', { class: 'sub' }, 'Правила из подписок и по ссылкам. Они действуют после ваших: ваш профиль и наборы важнее. По ссылке обновляются сами раз в 12 часов, при ошибке остаются прежними.'))),
+      list.length ? list.map(row) : h('div', { class: 'sub' }, 'Пока нет. Если подписка пришлёт свои правила, они появятся здесь выключенными: включите, если доверяете провайдеру.'),
+      !provAdd && h('div', {}, h('button', { class: 'btn', onclick: () => { provAdd = true; draw(); } }, icon('plus', 15), ' Добавить правила')),
+      provAdd && ta,
+      provAdd && h('div', { class: 'flex', style: 'flex-wrap:wrap;gap:10px' },
         h('input', { type: 'text', style: 'width:200px', placeholder: 'Название (необязательно)', value: provDraft.name, oninput: (e) => { provDraft.name = e.target.value; } }),
         h('span', { class: 'sub' }, 'Записи без указания пускать:'),
         Seg([['proxy', 'Через VPN'], ['direct', 'Напрямую'], ['block', 'Блок']], provDraft.action, (v) => { provDraft.action = v; draw(); }),
         h('div', { class: 'flex', style: 'margin-left:auto;gap:8px' },
           h('button', { class: 'btn', onclick: paste }, icon('clip', 15), ' Вставить'),
-          h('button', { class: 'btn primary', onclick: add }, icon('plus', 15), ' Добавить')))),
-    h('div', { class: 'card stack' }, h('h2', {}, list.length ? `Наборы правил · ${list.length}` : 'Наборов пока нет'),
-      list.length ? list.map(row) : h('div', { class: 'sub' }, 'Когда подписка пришлёт свои правила (заголовок routing или ссылка happ://routing), они появятся здесь выключенными — включите, если доверяете провайдеру.'),
-      list.length > 0 && h('div', { class: 'sub' }, 'Правила применяются в порядке вашего профиля (его можно поменять в «Профили и списки → Порядок правил»). Ваши собственные списки работают вместе с этими, повторы убираются.')),
+          h('button', { class: 'btn primary', onclick: add }, icon('plus', 15), ' Добавить'), h('button', { class: 'btn', onclick: () => { provAdd = false; draw(); } }, 'Отмена')))),
   ];
-}
-
-// Два режима: через VPN идёт только отмеченное или весь интернет, кроме явных исключений. Исключения — списком, чтобы ни одно не было
-// сюрпризом.
-function directList() {
-  const s = S.settings, off = new Set(s.routesOff ?? []);
-  const sets = (S.serviceSetCatalog ?? []).flatMap((g) => g.items);
-  const out = [];
-  for (const [id, to] of Object.entries(s.serviceSets ?? {})) if (to === 'direct' && !off.has('set:' + id)) out.push(['набор', sets.find((x) => x.id === id)?.name ?? id]);
-  for (const a of S.apps ?? []) if (a.mode === 'direct' && !off.has('app:' + exeKey(a.exe))) out.push(['программа', a.exe]);
-  if (S.zapret?.enabled && S.zapret.bypassVpn) for (const p of S.zapret.presetInfo ?? []) if (S.zapret.presets?.[p.id]) out.push(['Zapret', p.name]);
-  const r = S.profile?.rules?.direct;
-  if (s.mode !== 'global' && (r?.domains?.length || r?.ips?.length)) out.push(['профиль', S.profile.name]);
-  if (s.launcherDirect !== false) out.push(['настройка', 'лаунчеры игр']);
-  if (s.antiCheatDirect) out.push(['настройка', 'игры с античитом']);
-  if (s.remoteDirect !== false) out.push(['настройка', 'удалённый доступ']);
-  return out;
-}
-function modesCard() {
-  const on = S.status.state === 'on', main = on && !S.status.mainOff, list = directList();
-  return h('div', { class: 'card stack' }, h('h2', {}, 'Что идёт через VPN'),
-    Seg([['routes', 'Только отмеченное'], ['main', 'Весь интернет']], on ? (main ? 'main' : 'routes') : null, safe(async (v) => { await call('setMain', v === 'main'); }), 'net-mode'),
-    h('div', { class: 'sub' }, !on ? 'VPN сейчас выключен: всё идёт напрямую.'
-      : main ? 'Через VPN идёт всё, кроме исключений ниже. Это то же, что большая кнопка на главной.'
-        : 'Через VPN идут только наборы и программы, для которых вы его выбрали. Остальное — напрямую, системный прокси Windows не включается, пока работает адаптер.'),
-    h('div', { class: 'title' }, `Прямые исключения: ${list.length || 'нет'}`),
-    list.length ? h('div', { class: 'flex', style: 'flex-wrap:wrap' }, list.slice(0, 40).map(([kind, name]) => h('span', { class: 'tag', title: kind }, `${kind}: ${name}`)), list.length > 40 && h('span', { class: 'meta' }, `и ещё ${list.length - 40}`)) : null,
-    h('div', { class: 'sub' }, 'Домашняя сеть всегда идёт напрямую. Наборы меняются ниже, программы — на странице «Приложения», настройки — в «Настройки → Соединение».'));
 }
 
 function pageRouting() {
@@ -1866,12 +1764,12 @@ function pageRouting() {
   });
 
   const views = h('div', { class: 'seg route-views', style: 'margin:0 0 14px' },
-    [['expert', 'gear', 'Профили и списки'], ['sets', 'apps', 'Наборы'], ['providers', 'layers', 'Правила провайдеров']].map(([v, ic, l]) => h('button', { class: routeView === v ? 'on' : '', onclick: () => { routeView = v; draw(); } }, icon(ic, 16), ' ' + l)));
+    [['sets', 'apps', 'Наборы'], ['expert', 'gear', 'Профили и DNS']].map(([v, ic, l]) => h('button', { class: routeView === v ? 'on' : '', onclick: () => { routeView = v; draw(); } }, icon(ic, 16), ' ' + l)));
   if (routeView === 'sets') return [h('h1', {}, 'Маршрутизация'), views, ...serviceSetsView()];
-  if (routeView === 'providers') return [h('h1', {}, 'Маршрутизация'), views, ...providerRulesView()];
   return [h('h1', {}, 'Маршрутизация'),
-    modesCard(), views,
+    views,
     profilesCard(),
+    ...providerRulesView(),
     h('div', { class: 'card stack' }, h('h2', {}, `Профиль: ${p.name}`), importBox,
       h('div', { class: 'flex' }, h('button', { class: 'btn primary', onclick: safe(async () => { const r = await call('importRouting', importBox.value); bindingsDraft = null; toast(`Импортирован профиль «${r.name}»`); }) }, 'Импортировать'))),
     h('div', { class: 'card' }, h('h2', {}, 'Основное'),
@@ -1890,8 +1788,8 @@ function pageRouting() {
       ['direct', 'proxy', 'block'].map(listBox),
       h('div', { class: 'sub' }, 'Исключённые маршруты (всегда мимо туннеля)'), excl,
       h('div', { class: 'flex' }, h('button', { class: 'btn primary', onclick: saveLists }, 'Сохранить списки'))),
-    h('div', { class: 'card stack' }, h('h2', {}, 'Свои домены и адреса'),
-      h('div', { class: 'sub' }, 'Куда пускать конкретные сайты и подсети: через сервер или группу, через VPN, напрямую или блокировать. Например: geosite:openai, example.com, 203.0.113.0/24. Важнее наборов и профиля, уступает только программам из «Приложений».'),
+    bind.length > 0 && h('div', { class: 'card stack' }, h('h2', {}, 'Исключения для доменов и зон'),
+      h('div', { class: 'sub' }, 'Записи, которым в наборе места нет, например целая зона .ru. Важнее наборов и профиля. Обычные сайты добавляйте в наборы.'),
       bind.map((b, i) => h('div', { class: 'flex' },
         withSuggest(h('input', { type: 'text', value: b.match, placeholder: 'geosite:openai, domain:site.com', oninput: (e) => { b.match = e.target.value; } }), (v) => { b.match = v; }),
         h('select', { style: 'width:240px', onchange: (e) => { b.server = e.target.value; } },
@@ -2092,8 +1990,10 @@ function pageSettings() {
       Row('Сворачивать в трей', 'Кнопка «свернуть» убирает окно с панели задач в трей', Switch(!!s.trayOnMinimize, (v) => patchSettings({ trayOnMinimize: v })))),
     updateCard(),
     h('div', { class: 'card' }, h('h2', {}, 'Уведомления'),
+      h('div', { class: 'sub', style: 'margin-bottom:6px' }, 'Все уведомления настраиваются здесь. Пока окно открыто, сообщение появляется в углу; если свёрнуто — его показывает Windows.'),
       Row('Всплывающие сообщения', { all: 'Показываются в углу и сами исчезают; наведите мышь, чтобы успеть прочитать', mini: 'Одна строка в углу; нажмите, чтобы раскрыть', errors: 'Видны только ошибки, остальное пишется в «Логи»', off: 'Ничего не всплывает, все сообщения пишутся в «Логи»' }[s.toasts ?? 'all'],
-        Seg(TOAST_MODES, s.toasts ?? 'all', (v) => patchSettings({ toasts: v })))),
+        Seg(TOAST_MODES, s.toasts ?? 'all', (v) => patchSettings({ toasts: v }))),
+      subNoticeRows()),
     ...SECTION('ОФОРМЛЕНИЕ', 'palette', 'Оформление', `${themeName} · язык, иконка, цвета · главный экран: ${modeName}`, 'set-look'),
     ...SECTION('СОЕДИНЕНИЕ', 'wifi', 'Соединение', 'Автоподключение, аварийное отключение, сеть и LAN, проверка серверов, ядра, веб-панель', 'set-conn'),
     h('div', { class: 'label setsec' }, 'ПРОГРАММА'),
@@ -2107,64 +2007,43 @@ function pageSettings() {
 
 /* «Оформление» — в look.js */
 
-// Защита от утечек: выбранные программы, наборы и сайты не идут напрямую
-let guardDomainsDraft = null;
-// какие наборы предлагаются кнопками: нейросети целиком и эти сервисы
-const GUARD_SETS = ['roblox', 'tiktok', 'signal', 'google', 'github', 'apple'];
-// защита важнее, чем «Напрямую» и Zapret: если программа отмечена и там и там, об этом сказано в карточке
-function guardClash(g) {
-  const cat = (S.serviceSetCatalog ?? []).flatMap((x) => x.items);
-  const mine = new Set([...g.apps.map((a) => a.exe), ...cat.filter((i) => g.sets.includes(i.id)).flatMap((i) => i.apps ?? [])].map(exeKey));
-  const z = S.zapret?.enabled && S.zapret.bypassVpn ? S.zapret : null;
-  const zap = [...(z?.presetInfo ?? []).filter((p) => z.presets?.[p.id] && (g.sets.includes(p.id) || p.exes.some((e) => mine.has(exeKey(e))))),
-    ...(z?.custom ?? []).filter((c) => c.enabled !== false && mine.has(exeKey(c.exe)))].map((x) => x.name);
-  const direct = S.apps.filter((a) => a.mode === 'direct' && mine.has(exeKey(a.exe))).map((a) => a.exe);
-  return [zap.length > 0 && `Zapret не действует, пока включена защита: ${[...new Set(zap)].join(', ')}`,
-    direct.length > 0 && `Режим «Напрямую» не действует, пока включена защита: ${direct.join(', ')}`].filter(Boolean);
-}
+// Защита от утечек: те же наборы, что и в маршрутах. Без VPN они в интернет не выходят, остальное работает как обычно.
+const GUARD_FIRST = ['openai', 'claude', 'gemini', 'ai-all'];
 function guardCard() {
-  const g = S.settings.guard ?? { on: false, apps: [], sets: [], domains: [] };
+  const g = guardNow(), st = S.status.state, on = S.settings.serviceSets ?? {};
   const set = safe((patch) => call('setSettings', { guard: patch }));
-  // включённый раньше набор остаётся виден, иначе его нечем было бы выключить
-  const items = (S.serviceSetCatalog ?? []).flatMap((x) => x.items.filter((i) => x.id === 'ai' || GUARD_SETS.includes(i.id) || g.sets.includes(i.id)));
-  const st = S.status.state, win = S.platform === 'win32';
+  const items = allSetItems().filter((x) => x.id !== 'ads' && (g.sets.includes(x.id) || isMine(x.id) || GUARD_FIRST.includes(x.id) || (on[x.id] && !['direct', 'block'].includes(on[x.id]))));
+  const direct = items.filter((x) => g.sets.includes(x.id) && on[x.id] === 'direct').map((x) => x.name);
+  const zap = S.zapret?.enabled && S.zapret.bypassVpn ? (S.zapret.presetInfo ?? []).filter((p) => S.zapret.presets?.[p.id] && g.sets.includes(p.id)).map((p) => p.name) : [];
   const notes = !g.on ? [] : [
-    !g.apps.length && !g.sets.length && !g.domains.length && 'Защита включена, но ничего не выбрано: добавьте программу, набор или сайт.',
-    win && !S.admin && g.apps.length > 0 && 'Нет прав администратора: брандмауэр Windows не изменить, программы не закрыты.',
-    (g.sets.length > 0 || g.domains.length > 0) && ['off', 'error'].includes(st) && 'Ядро сейчас не запущено: наборы и сайты не закрыты. Подключите VPN.',
-    ...guardClash(g)].filter(Boolean);
-  const addApps = safe(async () => {
-    const rows = await call('pickFiles', { title: 'Какие программы не пускать без VPN', multi: true });
-    if (!rows?.length) return;
-    const have = new Set(g.apps.map((a) => a.exe.toLowerCase()));
-    await set({ apps: [...g.apps, ...rows.filter((r) => !have.has(r.exe.toLowerCase())).map((r) => ({ exe: r.exe, path: r.path, name: r.name || r.exe }))] });
-  });
-  const domText = guardDomainsDraft ?? g.domains.join('\n');
+    !g.sets.length && !g.apps.length && !g.domains.length && 'Защита включена, но ни один набор не выбран.',
+    direct.length > 0 && `Наборы «Напрямую» под защитой: ${direct.join(', ')}. Напрямую они не пойдут.`,
+    zap.length > 0 && `Zapret для этих наборов не действует, пока включена защита: ${zap.join(', ')}.`,
+    S.platform === 'win32' && !S.admin && 'Нет прав администратора: пока UniConnect закрыт, программы наборов не заблокировать.',
+    ['off', 'error'].includes(st) && g.sets.length > 0 && 'Ядро не работает: сайты наборов в браузере сейчас не закрыты. Подключите VPN.'].filter(Boolean);
   return h('div', { class: 'card stack guard-card' + (g.on ? ' on' : '') },
     h('div', { class: 'sec-head' }, h('span', { class: 'sec-ico' }, icon('lock', 20)),
-      h('div', { class: 'grow' }, h('h2', {}, 'Защита от утечек'), h('div', { class: 'sub' }, 'Выбранное никогда не идёт напрямую. VPN включён — идёт через него, выключен или отвалился — просто не работает и не светит ваш настоящий адрес')),
+      h('div', { class: 'grow' }, h('h2', {}, 'Защита от утечек'), h('div', { class: 'sub' }, 'Выбранные наборы не выходят в интернет без VPN: ни когда он выключен, ни когда сервер недоступен. Остальной интернет и домашняя сеть работают.')),
       Switch(!!g.on, (v) => set({ on: v }))),
+    S.status.onlyGuard && h('div', { class: 'banner info small' }, 'VPN выключен, ядро осталось работать ради защиты. Чтобы выключить и его, снимите защиту.'),
     notes.map((n) => h('div', { class: 'banner warn small' }, n)),
-    S.guardFw && h('div', { class: 'banner warn' }, h('div', { class: 'grow' }, st === 'on' ? 'TUN выключен, поэтому программы из списка могут работать только через системный прокси. Напрямую их не пускает брандмауэр Windows.' : 'Сейчас VPN не подключён, поэтому программы из списка заблокированы брандмауэром Windows.'),
-      h('button', { class: 'btn small', onclick: safe(async () => { await call('guardRelease'); toast('Программы пущены без VPN до следующего отключения'); }) }, 'Пустить без VPN')),
-    h('div', { class: 'label' }, 'Программы'),
-    h('div', { class: 'guard-list' },
-      g.apps.map((a) => h('span', { class: 'chip on', title: a.path || a.exe }, a.name || a.exe, h('button', { class: 'chip-x', title: 'Убрать', onclick: () => set({ apps: g.apps.filter((x) => x.exe !== a.exe) }) }, '×'))),
-      h('button', { class: 'chip', onclick: addApps }, icon('plus', 14), ' Добавить программу…')),
-    h('div', { class: 'sub' }, 'Пока VPN не подключён, программы закрывает брандмауэр Windows, даже если UniConnect закрыт. При подключении с TUN блокировка снимается сама.'),
-    h('div', { class: 'label' }, 'Наборы (сайты и программы сервиса)'),
+    S.guardFw && h('div', { class: 'banner warn' }, h('div', { class: 'grow' }, 'Сейчас VPN не подключён: программы и адреса защищённых наборов закрыты брандмауэром Windows.'),
+      h('button', { class: 'btn small', onclick: safe(async () => { await call('guardRelease'); toast('Наборы пущены без VPN до следующего отключения'); }) }, 'Пустить без VPN')),
     h('div', { class: 'guard-list' }, items.map((it) => {
-      const on = g.sets.includes(it.id);
-      return h('button', { class: 'chip' + (on ? ' on' : ''), onclick: () => set({ sets: on ? g.sets.filter((x) => x !== it.id) : [...g.sets, it.id] }) }, it.name);
+      const yes = g.sets.includes(it.id);
+      return h('button', { class: 'chip' + (yes ? ' on' : ''), 'aria-pressed': String(yes), onclick: () => set({ sets: yes ? g.sets.filter((x) => x !== it.id) : [...g.sets, it.id] }) }, it.name);
     })),
-    h('div', { class: 'label' }, 'Сайты и домены'),
-    h('textarea', { rows: 3, placeholder: 'По одному на строку: example.com, geosite:telegram…', value: domText,
-      oninput: (e) => { guardDomainsDraft = e.target.value; },
-      onchange: safe(async (e) => { // ошибка в строке: текст остаётся, чтобы его можно было поправить
-        await call('setSettings', { guard: { domains: e.target.value.split(/[\s,;]+(?![^{}]*\})/).filter(Boolean) } });
-        guardDomainsDraft = null;
-      }) }),
-    h('div', { class: 'sub' }, 'Наборы и сайты закрывает ядро UniConnect: и когда VPN выключен кнопкой, и когда сервер отвалился. После «Выключить всё» и при закрытом UniConnect они не закрыты, поэтому важную программу сервиса добавьте ещё и в «Программы».'));
+    g.apps.length + g.domains.length > 0 && h('div', { class: 'guard-list' }, // записи, которым в наборе места нет
+      g.apps.map((a) => h('span', { class: 'chip on', title: a.path || a.exe }, a.name || a.exe, h('button', { class: 'chip-x', title: 'Убрать', onclick: () => set({ apps: g.apps.filter((x) => x.exe !== a.exe) }) }, '×'))),
+      g.domains.map((d) => h('span', { class: 'chip on' }, d, h('button', { class: 'chip-x', title: 'Убрать', onclick: () => set({ domains: g.domains.filter((x) => x !== d) }) }, '×')))),
+    h('div', { class: 'sub' }, 'Окно можно закрыть: защита продолжает работать в трее. «Выключить всё» выключает VPN, но защищённые наборы остаются закрыты. После выхода из программы брандмауэр Windows держит программы и адреса наборов, а сайты в браузере закрыть уже некому.'));
+}
+
+let geoOpen = false, geoList = null;
+function geoTable() {
+  if (!geoList) { geoList = []; call('geoList').then((l) => { geoList = l ?? []; draw(); }, () => {}); }
+  return h('div', { class: 'geo-list' }, geoList.map((x) => h('div', { class: 'row' }, h('div', { class: 'grow' }, h('div', {}, x.name), h('div', { class: 'meta ellipsis', title: x.sha256 || '' }, x.sha256 ? `SHA-256 ${x.sha256.slice(0, 16)}… · ${x.from}` : 'ещё не проверялся')),
+    h('div', { class: 'meta' }, `${Math.max(1, Math.round((x.size ?? 0) / 1024))} КБ · ${x.at ? new Date(x.at).toLocaleDateString('ru-RU') : '—'}`))));
 }
 
 function pageSettingsConn() {
@@ -2203,25 +2082,28 @@ function pageSettingsConn() {
       Row('Уровень логов ядра', null, h('select', { style: 'width:160px', onchange: (e) => patchSettings({ logLevel: e.target.value }) }, ['debug', 'info', 'warning', 'error', 'none'].map((v) => h('option', { value: v, selected: s.logLevel === v }, v)))),
       uaRow(s)),
     h('div', { class: 'card' }, h('h2', {}, 'Сеть и LAN'),
-      Row('Доступ из локальной сети (LAN)', s.lan ? `Другие устройства могут использовать прокси: ${(S.lanAddresses ?? []).map((a) => a + ':' + (S.ports?.http ?? s.httpPort)).join(', ') || 'IP компьютера'}. Разрешите порты в брандмауэре Windows.` : 'Раздавать VPN телефону, ТВ и другим устройствам в вашей сети через прокси', Switch(s.lan, (v) => patchSettings({ lan: v }))),
-      Row('Порт SOCKS', 'Если занят другой программой, UniConnect сам выберет соседний', h('input', { type: 'text', style: 'width:100px', value: String(s.socksPort), onchange: (e) => patchSettings({ socksPort: Number(e.target.value) || 10808 }) })),
+      h('div', { class: 'sub', style: 'margin-bottom:6px' }, 'LAN — это ваша домашняя сеть: телефон, телевизор, другой компьютер за тем же роутером. Здесь выбирается, раздавать ли им VPN с этого компьютера и что всегда идёт мимо него.'),
+      Row('Раздавать VPN в домашнюю сеть', s.lan ? `Включено. На телефоне или телевизоре откройте настройки Wi-Fi → Прокси → Вручную и укажите: ${(S.lanAddresses ?? []).map((a) => a + ', порт ' + (S.ports?.http ?? s.httpPort)).join('; ') || 'адрес этого компьютера'}. Компьютер должен быть включён, а Windows — спросить разрешение для сети.` : 'Выключено: прокси UniConnect доступен только этому компьютеру. Включите, чтобы телефон или телевизор могли ходить через VPN этого компьютера', Switch(s.lan, (v) => patchSettings({ lan: v }))),
+      Row('Порт SOCKS', 'Нужен программам, в которых прокси указывают вручную. Если порт занят, UniConnect сам выберет соседний', h('input', { type: 'text', style: 'width:100px', value: String(s.socksPort), onchange: (e) => patchSettings({ socksPort: Number(e.target.value) || 10808 }) })),
       Row('Порт HTTP', null, h('input', { type: 'text', style: 'width:100px', value: String(s.httpPort), onchange: (e) => patchSettings({ httpPort: Number(e.target.value) || 10809 }) })),
       Row('Только локальный прокси', 'Без TUN и без системного прокси Windows: работают только порты SOCKS и HTTP на этом компьютере. Программы (Telegram, браузер с расширением) настраиваются на них сами', Switch(!s.tun && !s.systemProxy, (v) => patchSettings(v ? { tun: false, systemProxy: false } : { tun: true, systemProxy: true }))),
       Row('Лаунчеры игр напрямую', 'Epic Games, Steam, Battle.net, EA, Ubisoft, GOG, Riot и их сайты загрузки идут мимо VPN даже в режиме «Весь интернет через VPN»: игры качаются на скорости провайдера', Switch(s.launcherDirect !== false, (v) => patchSettings({ launcherDirect: v }))),
-      Row('Игры с античитом напрямую', 'Valorant и другие игры Riot, Fortnite, Apex, Rust, Rainbow Six, Tarkov, PUBG, DayZ, FACEIT и CS2 вместе с античитом идут мимо VPN. По умолчанию выключено: маршрут игры выбираете вы на странице «Приложения». Включите, если издатель не пускает в игру через VPN. Zapret пакеты этих игр не меняет никогда', Switch(!!s.antiCheatDirect, (v) => patchSettings({ antiCheatDirect: v }))),
       Row('Удалённый доступ напрямую', 'SSH (22), RDP (3389), VNC (5900), AnyDesk, TeamViewer, RustDesk, Parsec, Sunshine идут мимо VPN: без лагов и задержек. Отдельную программу можно пустить через VPN на вкладке «Приложения»', Switch(s.remoteDirect !== false, (v) => patchSettings({ remoteDirect: v }))),
       Row('Не трогать Tailscale, Radmin и рассылки', 'Трафик Tailscale, Radmin VPN, Hamachi и мультикаст всегда идёт мимо VPN, чтобы они не ломались', Switch(s.bypassMesh, (v) => patchSettings({ bypassMesh: v }))),
       Row('Фоновая проверка серверов', 'Раз в пару минут проверяет, какие серверы живы (TCP), чтобы это было видно на главной', Switch(s.autoHealth, (v) => patchSettings({ autoHealth: v })))),
     pingSettings(),
     coreCard(),
     h('div', { class: 'card' }, h('h2', {}, 'Базы правил'),
-      Row('Гео-базы и наборы правил', `${cs ? (cs.geo ? 'установлены' : 'не найдены') : '…'}${S.geoUpdatedAt ? ` · обновлены ${new Date(S.geoUpdatedAt).toLocaleDateString()}` : ''}`,
-        h('button', { class: 'btn small', disabled: !!progress, onclick: safe(async () => { core = await call('updateGeo'); toast('Гео-базы обновлены'); }) }, 'Обновить сейчас')),
-      Row('Обновлять гео-базы', 'Списки доменов и IP (заблокированное, реклама, страны) меняются. Новые базы применяются при следующем подключении',
+      Row('GeoSite и GeoIP', `Списки сайтов и адресов для наборов и профилей.${S.geoUpdatedAt ? ` Проверены ${new Date(S.geoUpdatedAt).toLocaleDateString('ru-RU')}.` : ' Ещё не обновлялись.'}`,
+        h('button', { class: 'btn small', disabled: !!progress, onclick: safe(async () => { try { core = await call('updateGeo'); toast('Базы правил обновлены'); } finally { geoList = null; draw(); } }) }, 'Обновить сейчас')),
+      S.geoError && h('div', { class: 'banner warn small' }, `${S.geoError.text}.`),
+      Row('Обновлять сами', 'Новый список ставится, только если он целый и ядро его читает. Иначе работает прежний. Применяется без отключения VPN',
         Seg([[0, 'Не обновлять'], [1, 'Каждый день'], [7, 'Раз в неделю'], [30, 'Раз в месяц']], Number(S.settings.geoUpdateDays ?? 7), (v) => patchSettings({ geoUpdateDays: v }))),
       progress && h('div', {}, h('div', { class: 'sub' }, progress.text), h('div', { class: 'bar' }, h('i', { style: `width:${Math.round((progress.p || 0) * 100)}%` }))),
       h('div', { class: 'flex', style: 'margin-top:10px' },
-        h('button', { class: 'btn', onclick: safe(() => call('openDataFolder')) }, 'Открыть папку данных'))),
+        h('button', { class: 'btn', onclick: () => { geoOpen = !geoOpen; geoList = null; draw(); } }, geoOpen ? 'Скрыть списки' : 'Показать списки'),
+        h('button', { class: 'btn', onclick: safe(() => call('openDataFolder')) }, 'Открыть папку данных')),
+      geoOpen && geoTable()),
     webPanelCard(),
   ];
 }
@@ -2284,6 +2166,12 @@ let uaCustom = false;
 function subsOpen() { try { return localStorage.getItem('subsCardOpen') === '1'; } catch { return false; } }
 function toggleSubs() { try { localStorage.setItem('subsCardOpen', subsOpen() ? '0' : '1'); } catch { /* ignore */ } draw(); }
 
+function subNoticeRows() {
+  const c = { notify: false, expiryNotify: true, expiryDays: 3, ...(S.settings.subs ?? {}) };
+  const set = (patch) => patchSettings({ subs: patch });
+  return [Row('Подписка обновилась', 'После каждого автообновления', Switch(c.notify, (v) => set({ notify: v }))),
+    Row('Подписка скоро закончится', c.expiryNotify ? 'За сколько дней предупредить' : 'Предупреждать заранее', h('div', { class: 'flex' }, c.expiryNotify && Seg([[1, '1'], [3, '3'], [5, '5'], [7, '7']], c.expiryDays, (v) => set({ expiryDays: v })), Switch(c.expiryNotify, (v) => set({ expiryNotify: v }))))];
+}
 function subsCard() {
   const c = { autoUpdate: true, intervalMin: 120, onStart: true, pingOnStart: false, notify: false, expiryNotify: true, expiryDays: 3, ...(S.settings.subs ?? {}) };
   const set = (patch) => patchSettings({ subs: patch });
@@ -2291,16 +2179,13 @@ function subsCard() {
   const brief = c.autoUpdate ? `автообновление каждые ${c.intervalMin >= 60 ? c.intervalMin / 60 + ' ч' : c.intervalMin + ' мин'}` : 'без автообновления';
   if (!open) {
     return h('button', { class: 'card setlink', onclick: toggleSubs }, h('span', { class: 'setico' }, icon('refresh', 20)),
-      h('div', { class: 'grow' }, h('div', { class: 'title' }, 'Подписки'), h('div', { class: 'sub' }, `${brief}, уведомления, HWID`)), h('span', { class: 'setarrow down' }, icon('chevron', 16)));
+      h('div', { class: 'grow' }, h('div', { class: 'title' }, 'Подписки'), h('div', { class: 'sub' }, `${brief}, HWID`)), h('span', { class: 'setarrow down' }, icon('chevron', 16)));
   }
   return h('div', { class: 'card' }, h('button', { class: 'cardhead', onclick: toggleSubs }, h('h2', { style: 'margin:0' }, 'Подписки'), h('span', { class: 'grow' }), h('span', { class: 'setarrow up' }, icon('chevron', 16))),
     Row('Автообновление', 'Провайдеры добавляют и меняют серверы — подписка обновится сама', Switch(c.autoUpdate, (v) => set({ autoUpdate: v }))),
     c.autoUpdate && Row('Как часто', null, Seg([[30, '30 мин'], [60, '1 ч'], [120, '2 ч'], [360, '6 ч'], [720, '12 ч'], [1440, '24 ч']], c.intervalMin, (v) => set({ intervalMin: v }))),
-    Row('Уведомлять об обновлении', 'Сообщение после каждого автообновления', Switch(c.notify, (v) => set({ notify: v }))),
     Row('Обновлять при запуске', null, Switch(c.onStart, (v) => set({ onStart: v }))),
     Row('Пинг при запуске', 'Проверить все серверы сразу после запуска', Switch(c.pingOnStart, (v) => set({ pingOnStart: v }))),
-    Row('Уведомлять об окончании подписки', null, Switch(c.expiryNotify, (v) => set({ expiryNotify: v }))),
-    c.expiryNotify && Row('За сколько дней', null, Seg([[1, '1'], [3, '3'], [5, '5'], [7, '7']], c.expiryDays, (v) => set({ expiryDays: v }))),
     Row('Отправлять HWID', S.hwid ? `ID устройства для панелей с лимитом устройств: ${S.hwid}` : 'ID устройства в запросах подписки: нужен панелям с лимитом устройств', h('div', { class: 'flex' },
       S.hwid && h('button', { class: 'btn small', onclick: () => { call('copy', S.hwid); toast('HWID скопирован'); } }, 'Копировать'),
       Switch(S.settings.sendHwid !== false, (v) => patchSettings({ sendHwid: v })))));
@@ -2328,7 +2213,8 @@ function aboutCard() {
   const plat = { win32: 'Windows', darwin: 'macOS', linux: 'Linux' }[S.platform] ?? S.platform ?? '—';
   return h('div', { class: 'card' }, h('h2', {}, 'О программе'),
     Row('UniConnect', `Версия ${S.version ?? '—'} · ${plat}`, null),
-    Row('Ядро', !cs ? 'проверяю…' : !cs.uni ? 'не установлено' : cs.uniVersion ? `UniConnect Core ${String(cs.uniVersion).split('\n')[0]}` : 'UniConnect Core (версию узнать не удалось)', null),
+    h('button', { class: 'row rowlink', title: 'Выбрать ядро: Настройки → Соединение', onclick: () => { goTo = 'core'; go('set-conn'); } },
+      h('div', { class: 'grow' }, h('div', { class: 'title' }, 'Ядро'), h('div', { class: 'sub' }, !cs ? 'проверяю…' : !cs.uni ? 'не установлено' : cs.uniVersion ? `UniConnect Core ${String(cs.uniVersion).split('\n')[0].replace(/ \(.*/, '')} · ${cs.profileName ?? ''}` : 'UniConnect Core (версию узнать не удалось)')), h('span', { class: 'setarrow' }, icon('chevron', 16))),
     Row('Канал в Telegram', 'Новости проекта, обновления и помощь — @uniconnect_app', h('button', { class: 'btn small primary', onclick: () => openLink(TG_CHANNEL) }, icon('send', 14), ' Открыть канал')),
     Row('Исходный код', 'Открытый проект на GitHub', h('button', { class: 'btn small', onclick: () => openLink('https://github.com/parewes/UniConnect') }, 'GitHub')),
     Row('Лицензии', 'Программа — MIT, ядро — GPL-3.0. Тексты и список чужих библиотек лежат в папке licenses', h('button', { class: 'btn small', onclick: safe(() => call('openLicenses')) }, 'Открыть')),
@@ -2594,6 +2480,10 @@ function draw() {
   }
   if (page === 'apps' && enter && PV.loaded) loadGroups(false);
   main.scrollTop = enter ? 0 : top;
+  if (goTo) {
+    const at = main.querySelector?.(`[data-card="${goTo}"]`);
+    if (at) { goTo = ''; at.scrollIntoView({ block: 'start' }); at.classList.add('found'); setTimeout(() => at.classList.remove('found'), 1800); }
+  }
   restoreScroll(main, inner);
   enter = false;
   drawSide();
@@ -2648,15 +2538,16 @@ window.api.onEvent((name, payload) => {
     }
   }
   else if (name === 'notice') {
-    toast(`${payload.title}: ${payload.text}`);
-    try { if (document.hidden && typeof Notification !== 'undefined') new Notification(payload.title, { body: payload.text }); } catch { /* уведомления недоступны */ }
+    let shown = false;
+    try { if (document.hidden && (S?.settings?.toasts ?? 'all') !== 'off' && typeof Notification !== 'undefined' && Notification.permission === 'granted') { new Notification(payload.title, { body: payload.text }); shown = true; } } catch { /* уведомления недоступны */ }
+    if (!shown && !['off', 'errors'].includes(S?.settings?.toasts)) toast(`${payload.title}: ${payload.text}`);
   }
   else if (name === 'pingState') { // начало и конец проверки меняют кнопки, а ход — только цифры и полосу
     if (S) { const was = S.pinging; S.pinging = payload; if (was && payload && was.scope === payload.scope) patchPingRun(); else render(); }
   }
   else if (name === 'health') { if (S) { S.health = payload; if (page === 'home' || page === 'servers') render(); } }
   else if (name === 'quality') { if (S) { S.quality = payload; if (page === 'servers' || page === 'panel' && pnTab === 'quality') render(); } }
-  else if (name === 'progress') { progress = payload; if (page === 'home' || page === 'settings') render(); }
+  else if (name === 'progress') { progress = payload; if (['home', 'settings', 'set-conn'].includes(page)) render(); }
   else if (name === 'traffic') { if (S) { S.traffic = payload; pnOnTraffic(payload); } }
   else if (name === 'log') { logs.push(payload); if (logs.length > 1000) logs.shift(); scheduleLog(); }
 });

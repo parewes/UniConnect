@@ -709,7 +709,7 @@ textarea.mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px;
 .zap-tag { width: 100%; max-width: 420px; }
 
 /* Приложения: дерево процессов */
-.procs { max-height: 460px; overflow: auto; }
+.procs { max-height: max(420px, calc(100vh - 300px)); overflow: auto; overflow-anchor: none; }
 .proc { gap: 10px; padding-top: 5px; padding-bottom: 5px; }
 .proc-ico { width: 20px; height: 20px; flex: none; display: inline-block; }
 .proc-group { border-bottom: 1px solid var(--border); }
@@ -721,3 +721,30 @@ textarea.mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px;
 .proc-note { margin: 0 0 8px 42px; color: var(--warn); font-size: .92em; }
 .proc-kids { margin: 0 0 8px 42px; }
 .proc-kid { padding: 5px 0; user-select: text; }
+.page-sub { margin: -6px 2px 12px; }
+.proc-group.closed .proc-name, .proc-group.closed .proc-slot { opacity: .62; }
+.proc-control { flex: none; }
+.appset { width: 210px; max-width: 34vw; }
+.proc-slot { width: 24px; height: 24px; }
+.proc-slot.small { width: 16px; height: 16px; }
+.proc-body { margin: 0 0 10px 46px; }
+.proc-body .proc-kids { margin: 0; }
+.proc-proof { margin: 0 0 6px; overflow-wrap: anywhere; }
+.proc-product { display: flex; align-items: flex-start; gap: 8px; padding: 6px 0 2px; }
+.proc-product > .grow { min-width: 0; }
+.proc-product:not([style*=none]) + .proc-tree { margin-left: 24px; padding-left: 10px; border-left: 1px solid var(--border); }
+.proc-caret { font-size: 1.15em; }
+.proc-empty { padding: 14px 2px; }
+.shield { color: var(--muted); }
+.shield.on { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
+.set-tile { grid-template-columns: 34px minmax(0, 1fr) auto auto; }
+.set-tile .set-pick { grid-column: 2 / -1; }
+.set-edit .label { margin: 4px 0 0; }
+.member { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--border); }
+.member > .grow { min-width: 0; }
+.why { padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); }
+.rowlink { width: 100%; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.rowlink:hover .title { color: var(--accent); }
+.card.found { outline: 2px solid var(--accent); outline-offset: 2px; }
+.geo-list { max-height: 300px; overflow: auto; margin-top: 8px; }
+.set-tile.mine .title { white-space: normal; overflow-wrap: anywhere; line-height: 1.25; }
