@@ -24,13 +24,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
         with:
           repository: parewes/uniconnect-core
           ref: ${{ env.CORE_REF }}
           path: core-src
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v6
         with:
           go-version: '1.27.5'
           cache-dependency-path: |
@@ -45,7 +45,7 @@ jobs:
           CORE_SRC="$GITHUB_WORKSPACE/core-src" bash build-all.sh > ../build.log 2>&1 || { cat ../build.log; echo "::error title=build::$(tail -n 25 ../build.log | esc)"; exit 1; }
           cat ../build.log
           echo "::notice title=files::$(cd dist/release && for f in *; do echo "$(stat -c %s "$f") $f"; done | awk '{printf "%.1f MiB %s%%0A", $1/1048576, $2}')"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: packages
           path: desktop/dist/release/*
@@ -69,20 +69,20 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       # сервер в проверках — прежнее ядро: клиент проверяется с чужой реализацией протокола, а не сам с собой
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           repository: parewes/uniconnect-core
           ref: own-engine
           path: server
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v6
         with:
           go-version: '1.27.5'
           cache-dependency-path: |
             desktop/go.sum
             server/go.sum
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: packages
           path: packages
@@ -134,15 +134,15 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v7
         with:
           name: packages
           path: packages
       - name: From 2.0.0
         shell: pwsh
         run: ./installer/test-update.ps1 -New packages/uniconnect-windows-setup.exe
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: update-pictures
@@ -153,8 +153,8 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v7
         with:
           name: packages
           path: packages
@@ -180,7 +180,7 @@ jobs:
           set +e; cat app.log
           [ $bad = 0 ] && echo "::notice title=app::opens, answers and quits" || echo "::error title=app::$(tail -n 30 app.log | esc)"
           exit $bad
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: mac-app
@@ -195,12 +195,12 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v7
         with:
           name: packages
           path: out
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: mac-app
           path: mac
