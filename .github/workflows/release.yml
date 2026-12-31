@@ -87,7 +87,7 @@ jobs:
         run: |
           mkdir pkg
           case "${{ matrix.pkg }}" in
-            windows-*) unzip -q packages/UniConnect-*-${{ matrix.pkg }}.zip -d pkg ;;
+            windows-*) powershell -NoProfile -Command "Expand-Archive (Resolve-Path packages/UniConnect-*-${{ matrix.pkg }}.zip) pkg" ;; # unzip там нет
             *) tar -xzf packages/UniConnect-*-${{ matrix.pkg }}.tar.gz -C pkg ;;
           esac
           ext=; [ "$RUNNER_OS" = Windows ] && ext=.exe
