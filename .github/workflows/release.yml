@@ -150,7 +150,7 @@ jobs:
 
   mac-app:
     needs: build
-    runs-on: macos-15
+    runs-on: macos-15-intel # собирает для обеих архитектур; свободных машин с Apple Silicon у GitHub меньше
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
@@ -166,7 +166,8 @@ jobs:
       - name: The app opens
         run: |
           eval "$TELL"; bad=0
-          hdiutil attach -quiet -mountpoint /tmp/uc dmg/UniConnect-*-macos-arm64.dmg
+          a=x64; [ "$(uname -m)" = arm64 ] && a=arm64
+          hdiutil attach -quiet -mountpoint /tmp/uc dmg/UniConnect-*-macos-$a.dmg
           cp -R /tmp/uc/UniConnect.app /Applications/
           codesign --verify --strict /Applications/UniConnect.app || bad=1
           UNICONNECT_SHOT="$PWD/app.png" /Applications/UniConnect.app/Contents/MacOS/UniConnect > app.log 2>&1 &
