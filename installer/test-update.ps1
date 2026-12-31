@@ -1,5 +1,6 @@
-# Обновление выпущенной 2.0.0 новым установщиком. Меняет Windows, поэтому только для машины GitHub Actions.
-param([Parameter(Mandatory)][string]$New, [string]$Old = 'https://github.com/parewes/UniConnect/releases/download/v2.0.0/uniconnect-windows-setup.exe')
+# Обновление выпущенной 2.0.0: новым установщиком (-New) или её собственной кнопкой «Обновить», которая берёт последний выпуск с GitHub
+# (-Published). Меняет Windows, поэтому только для машины GitHub Actions.
+param([string]$New, [switch]$Published, [string]$Old = 'https://github.com/parewes/UniConnect/releases/download/v2.0.0/uniconnect-windows-setup.exe')
 $ErrorActionPreference = 'Stop'
 if (-not $env:GITHUB_ACTIONS) { throw 'только на тестовой машине GitHub' }
 $dir = Join-Path $env:LOCALAPPDATA 'Programs\UniConnect'
@@ -37,9 +38,17 @@ try {
   Start-Sleep 3
 
   $t = Get-Date
-  $p = Start-Process (Resolve-Path $New) '/update' -PassThru
-  Start-Sleep -Milliseconds 1500; Shot 'installer'
-  Check 'установщик закрылся сам' ($p.WaitForExit(120000)) "за $([int]((Get-Date) - $t).TotalSeconds) с"
+  if ($Published) {
+    $found = Wait-For 180 { $x = Ask 'checkUpdate'; if ($x.latest) { $x } else { Start-Sleep 15; $null } } # адрес у машин общий, и GitHub может ответить не сразу
+    Check 'кнопка нашла новую версию' ($found.available -and $found.latest -match '2\.1\.0') "$($found.latest), $($found.assetName), $([int]($found.size / 1MB)) МБ"
+    Check 'видно, что изменилось' ($found.notes -match 'Новое' -and $found.notes -match 'Обучение') "знаков $($found.notes.Length)"
+    try { Ask 'installUpdate' | Out-Null } catch { Say "программа закрылась: $($_.Exception.Message)" }
+    Check 'прежняя версия сменилась' (Wait-For 180 { (Ask 'getState').version -ne '2.0.0' }) "за $([int]((Get-Date) - $t).TotalSeconds) с"
+  } else {
+    $p = Start-Process (Resolve-Path $New) '/update' -PassThru
+    Start-Sleep -Milliseconds 1500; Shot 'installer'
+    Check 'установщик закрылся сам' ($p.WaitForExit(120000)) "за $([int]((Get-Date) - $t).TotalSeconds) с"
+  }
   Check 'новая версия открылась' (Wait-For 60 { Ping-App })
   $now = Wait-For 30 { Ask 'getState' }
   Check 'это 2.1.0' ($now.version -eq '2.1.0') $now.version

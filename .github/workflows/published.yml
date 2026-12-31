@@ -1,0 +1,24 @@
+# После выпуска: на чистой машине ставится прежняя версия, в ней нажимается «Обновить», и она должна сама скачать с GitHub и поставить
+# последний выпуск. Запуск вручную: Actions → published → Run workflow.
+name: published
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/published.yml']
+permissions:
+  contents: read
+jobs:
+  button:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - name: The button in 2.0.0
+        shell: pwsh
+        run: ./installer/test-update.ps1 -Published
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: update-pictures
+          path: update-*.png
