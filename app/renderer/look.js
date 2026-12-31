@@ -26,6 +26,7 @@ function surprise(setTheme, t) {
   setTheme(v, true);
   setTimeout(() => connectFx(innerWidth / 2, innerHeight * .4), 80);
 }
+const surpriseBtn = (setTheme, t) => h('button', { class: 'btn small', 'data-tour': 'surprise', title: 'Случайное сочетание темы, фона, значков и движения', onclick: () => surprise(setTheme, t) }, icon('dice', 14), ' Удивить меня');
 function styleGrid(t, setTheme) {
   const cur = currentStyle(t);
   return h('div', { class: 'look-grid' }, Object.entries(STYLES).map(([id, st]) => h('button', { class: 'look-card' + (cur === id ? ' on' : ''), 'data-id': id, onclick: () => applyStyle(id, setTheme) },
@@ -37,7 +38,7 @@ function styleGrid(t, setTheme) {
 function stylesCard(t, setTheme) {
   return h('div', { class: 'card stack look-sec look-hero' },
     secHead('layers', 'Готовые образы', 'Тема, цвет, живой фон, движение и значки — одним нажатием. Потом любую часть можно поменять',
-      h('button', { class: 'btn small', title: 'Случайное сочетание темы, фона, значков и движения', onclick: () => surprise(setTheme, t) }, icon('dice', 14), ' Удивить меня'),
+      surpriseBtn(setTheme, t),
       h('button', { class: 'btn small', title: 'Вернуть образ «Премиум» и обычные настройки', onclick: () => setTheme({ ...styleValues('premium'), fontScale: 1, density: 'comfortable', ripple: true, roll: true, iconAnim: true }, true) }, icon('refresh', 14), ' Сбросить')),
     styleGrid(t, setTheme));
 }

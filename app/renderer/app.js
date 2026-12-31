@@ -106,7 +106,7 @@ document.addEventListener('focusout', () => setTimeout(() => { if (dirty && !typ
 const patchSettings = safe((p) => call('setSettings', p));
 let enter = false; // анимация появления только при смене страницы, а не при каждом обновлении данных
 let goTo = ''; // к какой карточке прокрутить открытую страницу
-const go = (p) => { enter = p !== page; page = p; draw(); }; // щелчок по уже открытому разделу его не перестраивает заново
+const go = (p) => { enter = p !== page; page = p; learnVisit(p); draw(); }; // щелчок по уже открытому разделу его не перестраивает заново
 
 /* ================= компоненты ================= */
 // после щелчка снимаем фокус с переключателя: пока в нём фокус, перерисовка страницы откладывается (см. typing)
@@ -535,7 +535,8 @@ function drawSide() {
     ...(simpleUI() ? [] : [h('button', { class: 'nav' + (webOpening ? ' busy' : ''), title: 'Веб-панель в браузере (zashboard и др.): трафик, соединения, правила', onclick: openWebPanel }, icon('globe', 22), label('Веб-панель')),
       navBtn(['logs', 'logs', 'Логи'])]),
     navBtn(['settings', 'gear', 'Настройки']),
-    h('div', { class: 'side-ver', title: 'Версия UniConnect' }, S.version ? `v${S.version}` : ''),
+    h('div', { class: 'side-foot' }, h('button', { class: 'side-learn' + (page === 'learn' ? ' on' : ''), title: 'Обучение: уроки и частые вопросы', onclick: () => go('learn') }, icon('help', 17), open && 'Обучение'),
+      h('div', { class: 'side-ver', title: 'Версия UniConnect' }, S.version ? `v${S.version}` : '')),
   );
   glide(side);
 }
@@ -1008,10 +1009,10 @@ function pageHome() {
   const showIp = !L.hidden.includes('ip');
   const hero = h('div', { class: 'hero' }, HM.speedRow, HM.orb, box('srv', 'srvname ellipsis'), showIp && box('ip', 'ip-under'), HM.stateEl, h('div', { class: 'flex center hero-meta' }, box('prot'), HM.ping, HM.mem, HM.auto),
     h('div', { class: 'flex center hero-acts' },
-      h('button', { class: 'hbtn', onclick: checkNow }, icon('gauge', 16), 'Проверить соединение'),
-      HM.pick = h('button', { class: 'hbtn toggle' + (S.settings.autoPick ? ' on' : ''), title: 'Авто-выбор: работает лучший сервер из списка автоподключения, с упавшего UniConnect уходит сам. Включается и выключается мгновенно, как TUN',
+      h('button', { class: 'hbtn', 'data-tour': 'check', onclick: checkNow }, icon('gauge', 16), 'Проверить соединение'),
+      HM.pick = h('button', { class: 'hbtn toggle' + (S.settings.autoPick ? ' on' : ''), 'data-tour': 'pick', title: 'Авто-выбор: работает лучший сервер из списка автоподключения, с упавшего UniConnect уходит сам. Включается и выключается мгновенно, как TUN',
         onclick: safe(async () => { const v = !S.settings.autoPick; await patchSettings({ autoPick: v }); toast(v ? 'Авто-выбор включён: работает лучший сервер из списка' : 'Авто-выбор выключен: снова выбранный сервер'); }) }, h('i', { class: 'tdot' }), icon('wand', 16), 'Авто-выбор'),
-      h('button', { class: 'hbtn', onclick: () => runDiag() }, icon('info', 16), 'Диагностика')));
+      h('button', { class: 'hbtn', 'data-tour': 'diag', onclick: () => runDiag() }, icon('info', 16), 'Диагностика')));
   const actions = h('div', { class: 'actions' },
     h('button', { class: 'btn big', onclick: () => go('servers') }, icon('plus', 18), ' Добавить'),
     h('button', { class: 'btn big', onclick: pasteAdd }, icon('clip', 18), ' Вставить'),
@@ -1431,13 +1432,13 @@ function pageServers() {
   const allShut = allIds.length > 0 && allIds.every((id) => collapsed.has(id));
 
   return [h('h1', {}, 'Серверы'),
-    h('div', { class: 'card stack' }, addBox,
+    h('div', { class: 'card stack', 'data-tour': 'srv-add' }, addBox,
       h('div', { class: 'flex' },
         h('button', { class: 'btn primary', onclick: add }, 'Добавить'),
         h('button', { class: 'btn', onclick: paste }, 'Вставить из буфера'),
         h('div', { class: 'grow' }),
         h('button', { class: 'btn', title: 'Если провайдер блокирует сервер', onclick: () => openUnblock() }, icon('unlock', 16), ' Разблокировать'),
-        pingBtn('all', 'Проверить все'),
+        pingBtn('all', 'Проверить все', 'btn tour-pingall'),
         S.subscriptions.length > 0 && h('button', { class: 'btn', disabled: subBusy.size > 0, onclick: () => refreshSubs(S.subscriptions) }, subBusy.size ? 'Обновляю подписки…' : 'Обновить подписки'))),
     pingSettings(),
     h('div', { class: 'flex', style: 'margin-bottom:14px' },
@@ -1670,7 +1671,7 @@ function serviceSetsView() {
   const groups = (S.serviceSetCatalog ?? []).map((g) => (g.id === 'mine' ? { ...g, items: g.items.filter((x) => !fromApps(x.id)) } : g)).filter((g) => g.items.length);
   return [
     h('div', { class: 'flex wrap', style: 'margin:10px 0' }, h('div', { class: 'grow meta' }, n ? `Включено наборов: ${n}` : 'Пока ничего не выбрано: всё решает профиль'),
-      h('button', { class: 'btn small primary', onclick: () => { newSet = { name: '', target: 'proxy' }; draw(); } }, 'Создать набор'),
+      h('button', { class: 'btn small primary', 'data-tour': 'set-new', onclick: () => { newSet = { name: '', target: 'proxy' }; draw(); } }, 'Создать набор'),
       here.length > 0 && h('button', { class: 'btn small', title: 'Свои наборы и их состав останутся, выключится только выбор «куда»', onclick: safe(async () => { if (await ask('Сбросить выбор у всех наборов? Состав своих наборов и маршруты из «Приложений» сохранятся.')) {
         await patchSettings({ serviceSets: Object.fromEntries(Object.entries(S.settings.serviceSets ?? {}).filter(([id]) => fromApps(id))) }); toast('Наборы сброшены'); } }) }, 'Сбросить все')),
     newSetCard(),
@@ -1908,7 +1909,7 @@ function pageLogs() {
     h('input', { type: 'text', placeholder: 'Поиск по логам…', value: logQuery, style: 'max-width:220px', oninput: (e) => { logQuery = e.target.value; clearTimeout(pageLogs.t); pageLogs.t = setTimeout(draw, 250); } }),
     Chip('Без лога соединений', hideAccess, () => { hideAccess = !hideAccess; draw(); }),
     h('button', { class: 'btn', onclick: () => { call('copy', (logSrcF === 'all' ? logs : logs.filter((l) => logSrc(l) === logSrcF)).join('\n')); toast('Логи скопированы'); } }, 'Копировать'),
-    h('button', { class: 'btn', title: 'Ссылки, пароли, ключи и адреса ваших серверов в файл не попадут', onclick: safe(async () => {
+    h('button', { class: 'btn', 'data-tour': 'logs-save', title: 'Ссылки, пароли, ключи и адреса ваших серверов в файл не попадут', onclick: safe(async () => {
       const text = await call('logReport'), name = `uniconnect-log-${new Date().toISOString().slice(0, 10)}.txt`;
       const r = await call('saveTextFile', { title: 'Журнал UniConnect', name, text });
       if (r?.canceled) return;
@@ -2076,12 +2077,13 @@ function pageSettings() {
       Row('Всплывающие сообщения', { all: 'Показываются в углу и сами исчезают; наведите мышь, чтобы успеть прочитать', mini: 'Одна строка в углу; нажмите, чтобы раскрыть', errors: 'Видны только ошибки, остальное пишется в «Логи»', off: 'Ничего не всплывает, все сообщения пишутся в «Логи»' }[s.toasts ?? 'all'],
         Seg(TOAST_MODES, s.toasts ?? 'all', (v) => patchSettings({ toasts: v }))),
       subNoticeRows()),
+    ...SECTION('ОБУЧЕНИЕ', 'help', 'Обучение', 'Показ программы за минуту, уроки по темам, частые вопросы и подсказки', 'learn'),
     ...SECTION('ОФОРМЛЕНИЕ', 'palette', 'Оформление', `${themeName} · язык, иконка, цвета · главный экран: ${modeName}`, 'set-look'),
     ...SECTION('СОЕДИНЕНИЕ', 'wifi', 'Соединение', 'Автоподключение, аварийное отключение, сеть и LAN, проверка серверов, ядра, веб-панель', 'set-conn'),
     h('div', { class: 'label setsec' }, 'ПРОГРАММА'),
     subsCard(),
     backupCard(),
-    h('div', { class: 'card flex' }, h('div', { class: 'grow' }, h('div', { class: 'title' }, 'Первоначальная настройка'), h('div', { class: 'sub' }, 'Мастер: страна, шаблоны правил, ключ или подписка')),
+    h('div', { class: 'card flex' }, h('div', { class: 'grow' }, h('div', { class: 'title' }, 'Первоначальная настройка'), h('div', { class: 'sub' }, 'Мастер: оформление, страна, шаблоны правил, ключ или подписка')),
       h('button', { class: 'btn', onclick: () => { wiz = null; go('welcome'); } }, 'Пройти заново')),
     aboutCard(),
     resetCard()];
@@ -2217,7 +2219,7 @@ function homeLayoutCard() {
 const wizCountries = () => [...(S.profilePresets ?? []).filter((x) => x.country).map((x) => [x.country, x.flag, x.countryName, x.id]), ['other', '🌍', 'Другая страна', 'standard']];
 const WIZ_SETS = [['ads', 'block', 'Блокировать рекламу и трекеры'], ['youtube', 'proxy', 'YouTube через VPN'], ['discord', 'proxy', 'Discord через VPN'], ['telegram', 'proxy', 'Telegram через VPN'],
   ['ai-all', 'proxy', 'Все нейросети (ChatGPT, Claude, Gemini…) через VPN'], ['instagram', 'proxy', 'Instagram через VPN'], ['ru-blocked', 'proxy', 'Заблокированное в России — через VPN']];
-let wiz = null; // { step, country, sets: Set }
+let wiz = null; // { step, country, sets: Set, look: вкладка оформления, look0: вид до правок, tips }
 /* мастер первого запуска, «Что нового» и быстрый поиск — в onboard.js */
 
 /* ---- Несколько туннелей: отдельный адаптер на каждый сервер ---- */
@@ -2512,7 +2514,7 @@ function hideSplash() {
 // волна от нажатия — в motion.js
 
 /* ================= отрисовка ================= */
-const PAGES = { welcome: pageWelcome, home: pageHome, panel: pagePanel, pingset: pageSettingsPing, servers: pageServers, apps: pageApps, zapret: pageZapret, routing: pageRouting, unblock: pageUnblock, bridges: pageBridges, logs: pageLogs, settings: pageSettings, 'set-look': pageSettingsLook, 'set-conn': pageSettingsConn };
+const PAGES = { welcome: pageWelcome, learn: pageLearn, home: pageHome, panel: pagePanel, pingset: pageSettingsPing, servers: pageServers, apps: pageApps, zapret: pageZapret, routing: pageRouting, unblock: pageUnblock, bridges: pageBridges, logs: pageLogs, settings: pageSettings, 'set-look': pageSettingsLook, 'set-conn': pageSettingsConn };
 // Страница перестраивается целиком, поэтому поле ввода, в котором печатали, возвращаем в фокус с тем же положением курсора
 function rememberFocus() {
   const a = document.activeElement;
@@ -2526,7 +2528,7 @@ function restoreFocus(f, main) {
   el.focus();
   if (f.start != null) { try { el.setSelectionRange(f.start, f.end); } catch { /* поле без выделения */ } }
 }
-const SCROLL_BOXES = '.plist, .autolist, .chips-wrap, .ptable, pre.log, .srvlist';
+const SCROLL_BOXES = '.ob-opts, .plist, .autolist, .chips-wrap, .ptable, pre.log, .srvlist';
 const scrollOf = (box) => [...(box.querySelectorAll?.(SCROLL_BOXES) ?? [])].map((el) => el.scrollTop);
 const restoreScroll = (box, saved) => { if (saved.length) [...(box.querySelectorAll?.(SCROLL_BOXES) ?? [])].forEach((el, i) => { if (saved[i]) el.scrollTop = saved[i]; }); };
 // Блок перестраивается на каждое событие (пинг, ход загрузки обновления), и это не должно быть видно: у новых
@@ -2555,7 +2557,7 @@ function draw() {
   const inner = enter ? [] : scrollOf(main);
   const repaint = !enter;
   // «Главная» открывается без анимации появления: из-за неё она мерцала при переходах, а блоки, обновляющиеся на ходу, проигрывали её заново
-  const body = [page !== 'home' && offline && h('div', { class: 'banner err' }, OFFLINE_TEXT), PAGES[page]()];
+  const body = [page !== 'home' && offline && h('div', { class: 'banner err' }, OFFLINE_TEXT), learnDress(page, PAGES[page]())];
   // список процессов остаётся в документе (procs.js), остальное на странице строится заново
   const live = viewNow()?.root;
   if (enter || !live || !swapAround(live.parentNode, body, live)) {

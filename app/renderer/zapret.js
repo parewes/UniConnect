@@ -248,7 +248,7 @@ function zapTelegram(z) {
 }
 
 function zapPresets(z) {
-  return h('div', { class: 'card' }, h('h2', {}, 'Сервисы'),
+  return h('div', { class: 'card', 'data-tour': 'zap-services' }, h('h2', {}, 'Сервисы'),
     h('div', { class: 'sub', style: 'margin-bottom:6px' }, 'Сервис берётся целиком: программа со всеми её процессами, сайт в браузере и адреса серверов. У YouTube отдельной программы нет, он обходится по доменам: в браузере и в любых приложениях.'),
     (z.presetInfo ?? []).filter((p) => !p.hidden).flatMap((p) => [Row(
       h('span', {}, p.name, ' ',

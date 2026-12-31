@@ -23,6 +23,8 @@ const ICONS = {
   wifi: ['<path class="i-w3" d="M2.6 8.9a14.3 14.3 0 0 1 18.8 0"/><path class="i-w2" d="M5.6 12.6a9.8 9.8 0 0 1 12.8 0"/><path class="i-w1" d="M8.7 16.1a5 5 0 0 1 6.6 0"/><circle cx="12" cy="19.4" r="1.3" fill="currentColor" stroke="none"/>', '<path d="M2.6 8.9a14.3 14.3 0 0 1 18.8 0L12 19.6z"/>'],
   refresh: ['<g class="i-spin"><path d="M20.2 10.6a8.5 8.5 0 0 0-14.9-3.9"/><path d="M4.9 2.9v4.3h4.3"/><path d="M3.8 13.4a8.5 8.5 0 0 0 14.9 3.9"/><path d="M19.1 21.1v-4.3h-4.3"/></g>', ''],
   gauge: ['<path d="M4.4 18.2a9.2 9.2 0 1 1 15.2 0"/><path class="i-needle" d="M12 13.6l4-4.6"/><circle cx="12" cy="13.6" r="1.7" fill="currentColor" stroke="none"/><path class="i-in" d="M6.4 13.4h.01M8.2 9.2h.01M12 7.4h.01"/>', '<path d="M4.4 18.2a9.2 9.2 0 1 1 15.2 0z"/>'],
+  help: ['<circle cx="12" cy="12" r="9.1"/><path class="i-in" d="M9.4 9.6a2.7 2.7 0 0 1 5.2.8c0 1.8-2.6 2-2.6 3.7"/>' + DOT(12, 17, 1.25), 1],
+  bulb: ['<path d="M8.9 16.2c-.3-1.3-1-2.1-1.8-3a6.3 6.3 0 1 1 9.8 0c-.8.9-1.5 1.7-1.8 3z"/><path class="i-in" d="M9.4 19h5.2M10.6 21.3h2.8"/>', 1],
   dots: ['<circle cx="5" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.5" fill="currentColor" stroke="none"/>', ''],
   chevron: ['<path d="M6 9.2l5.3 5.2c.4.4 1 .4 1.4 0L18 9.2"/>', ''],
   plus: ['<path class="i-spin" d="M12 4.8v14.4M4.8 12h14.4"/>', ''],

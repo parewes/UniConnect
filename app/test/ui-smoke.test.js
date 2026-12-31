@@ -47,7 +47,7 @@ const tick = (ms = 40) => new Promise((r) => setTimeout(r, ms));
 const checkbox = (root) => all(root, (n) => n.tag === 'input' && n.attrs.type === 'checkbox')[0];
 const button = (root, text, exact = false) => all(root, (n) => n.tag === 'button' && (exact ? n.textContent.trim() === text : n.textContent.includes(text)))[0];
 
-const SCRIPTS = ['titlebar.js', 'icons.js', 'dialog.js', 'backdrop.js', 'fx.js', 'motion.js', 'theme.js', 'i18n-data.js', 'i18n.js', 'apppicker.js', 'zapret.js', 'unblock.js', 'panel.js', 'brands.js', 'look.js', 'onboard.js', 'procs.js', 'sets.js', 'app.js']; // как в index.html
+const SCRIPTS = ['titlebar.js', 'icons.js', 'dialog.js', 'backdrop.js', 'fx.js', 'motion.js', 'theme.js', 'i18n-data.js', 'i18n.js', 'apppicker.js', 'zapret.js', 'unblock.js', 'panel.js', 'brands.js', 'look.js', 'onboard.js', 'lessons.js', 'learn.js', 'procs.js', 'sets.js', 'app.js']; // как в index.html
 
 async function boot() {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'vpn-ui-'));
@@ -131,7 +131,7 @@ async function boot() {
   ctx.window = Object.assign(ctx, { api });
   const src = (await Promise.all(SCRIPTS.map((f) => readFile(new URL(`../renderer/${f}`, import.meta.url), 'utf8')))).join('\n')
     + '\n;ask = async () => true;' // окна подтверждения (dialog.js) в тесте сразу отвечают «да»
-    + '\n;globalThis.__t = { PAGES, draw, applyTheme, PRESETS, setPage: (p) => { page = p; }, setTab: (v) => { pnTab = v; }, setLookTab: (v) => { lookTab = v; }, STYLES, LOOK_TABS, styleValues, ICONS, PN, CAT, PD, ZV, pnPaintConns, importAll, appsFrom, appsFile, saveIcons, stubIcon: (fn) => { iconData = fn; }, get S() { return S; } };';
+    + '\n;globalThis.__t = { PAGES, draw, applyTheme, PRESETS, setPage: (p) => { page = p; }, setTab: (v) => { pnTab = v; }, setLookTab: (v) => { lookTab = v; }, STYLES, LOOK_TABS, styleValues, ICONS, LESSONS, LEARN_PAGE, LEARN_TIPS, tourSpot, tourSteps, go: (p) => go(p), PN, CAT, PD, ZV, pnPaintConns, importAll, appsFrom, appsFile, saveIcons, stubIcon: (fn) => { iconData = fn; }, get S() { return S; } };';
   vm.runInContext(src, ctx);
   await tick(60); // дать отработать начальной загрузке
   ctx.__t.mock = (name, fn) => { mocks[name] = fn; };
@@ -651,7 +651,57 @@ test('мастер первого запуска: компьютер → сти�
   fire(button(main, 'Дальше'), 'click'); await tick(); // наборы: по умолчанию реклама, видео, мессенджеры, нейросети
   fire(button(main, 'Пропустить'), 'click'); await tick(150);
   assert.equal(b.state.settings.onboarded, true);
+  assert.match(main.textContent, /Показать за минуту[\s\S]*Разберусь сам/, 'в конце предлагают показать программу');
+  fire(button(main, 'Разберусь сам'), 'click'); await tick(150);
+  assert.equal(b.state.settings.learn.tips, true, 'подсказки включены, пока их не выключили');
   assert.equal(b.state.settings.country, 'pl');
   assert.equal(b.state.settings.serviceSets.ads, 'block');
   assert.equal(b.state.settings.serviceSets['ai-all'], 'proxy');
+});
+
+test('мастер: «Пропустить» на оформлении возвращает прежний вид', async () => {
+  const { b, t, main } = await boot(), was = plain(b.state.settings.theme);
+  t.setPage('welcome'); t.draw(); fire(button(main, 'Начать'), 'click'); await tick(80); fire(button(main, 'Дальше'), 'click'); await tick(80);
+  const perf = plain(b.state.settings.theme); // вид, подобранный под компьютер на прошлом шаге
+  fire(all(main, (n) => hasCls(n, 'look-card') && n.textContent.includes('Старый монитор'))[0], 'click'); await tick(80);
+  assert.equal(b.state.settings.theme.preset, 'terminal');
+  fire(button(main, 'Пропустить'), 'click'); await tick(80);
+  for (const [k, v] of Object.entries(perf)) assert.deepEqual(plain(b.state.settings.theme[k]), v, k);
+  assert.equal(b.state.settings.theme.preset, was.preset);
+  assert.equal(b.state.settings.theme.iconStyle ?? null, null, 'лишнего от образа не осталось');
+  assert.match(main.textContent, /Где вы сейчас/);
+});
+
+test('обучение: всё, что подсвечивают уроки, есть на страницах; подсказка видна один раз', async () => {
+  const { b, t, main, doc } = await boot(), side = doc.getElementById('side');
+  for (const [id, x] of Object.entries(t.LESSONS)) {
+    assert.ok(t.ICONS[x.ico] && x.title && x.sub && x.steps.length, id);
+    for (const s of t.tourSteps(id)) {
+      assert.ok(t.PAGES[s.page] && s.title && s.text, `${id}: ${s.title}`);
+      t.setPage(s.page); t.draw(); await tick(s.page === 'apps' || s.page === 'zapret' ? 80 : 5);
+      const want = s.at[0].split(' ').pop(), hit = (n) => (want.startsWith('[data-tour=') ? n.attrs['data-tour'] === want.slice(11, -1) : hasCls(n, want.slice(1)));
+      if (want[0] !== '#') assert.ok(all(main, hit).length + all(side, hit).length, `${id}, «${s.title}»: на странице ${s.page} нет ${s.at[0]}`);
+    }
+  }
+  for (const [p, id] of Object.entries(t.LEARN_PAGE)) { assert.ok(t.LESSONS[id], id); t.setPage(p); t.draw(); assert.equal(all(main, (n) => hasCls(n, 'learn-q')).length, 1, `«?» на странице ${p}`); }
+  for (const p of Object.keys(t.LEARN_TIPS)) assert.ok(t.PAGES[p], p);
+  t.setPage('learn'); t.draw();
+  assert.equal(all(main, (n) => hasCls(n, 'learn-card')).length, Object.keys(t.LESSONS).length - 1);
+  // подсказка: только если включена, один раз на раздел
+  const tip = () => all(main, (n) => hasCls(n, 'learn-tip')).length;
+  t.go('routing'); assert.equal(tip(), 0, 'у тех, кто давно пользуется, подсказок нет');
+  t.go('learn');
+  const sw = checkbox(all(main, (n) => hasCls(n, 'row') && n.textContent.includes('Подсказки в разделах'))[0]); sw.checked = true; fire(sw, 'change'); await tick(80);
+  t.go('routing'); assert.equal(tip(), 1); t.draw(); assert.equal(tip(), 1, 'перерисовка её не убирает');
+  t.go('home'); t.go('routing'); await tick(60); assert.equal(tip(), 0);
+  assert.ok(b.state.settings.learn.seen.includes('routing'));
+});
+
+test('обучение: карточка встаёт рядом с целью и не закрывает её', async () => {
+  const { t } = await boot(), W = 1000, H = 720, w = 352, h = 240, free = (r, c) => c.x + w <= r.x || c.x >= r.x + r.w || c.y + h <= r.y || c.y >= r.y + r.h;
+  for (const r of [{ x: 440, y: 60, w: 320, h: 320 }, { x: 10, y: 60, w: 190, h: 40 }, { x: 860, y: 10, w: 120, h: 40 }, { x: 300, y: 600, w: 300, h: 60 }, { x: 600, y: 100, w: 380, h: 560 }]) {
+    const c = t.tourSpot(r, w, h, W, H);
+    assert.ok(c && free(r, c) && c.x >= 0 && c.y >= 0 && c.x + w <= W && c.y + h <= H, JSON.stringify([r, c]));
+  }
+  assert.equal(t.tourSpot({ x: 10, y: 10, w: 980, h: 700 }, w, h, W, H), null, 'места рядом нет — цель подсвечивается не целиком');
 });

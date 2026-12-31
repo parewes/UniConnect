@@ -2,11 +2,32 @@
 /* Первый запуск, «Что нового» после обновления и быстрый поиск (Ctrl+K). */
 
 /* ================= мастер первого запуска ================= */
-const OB_STEPS = ['Привет', 'Компьютер', 'Стиль', 'Страна', 'Правила', 'Серверы'];
+const OB_STEPS = ['Привет', 'Компьютер', 'Оформление', 'Страна', 'Правила', 'Серверы', 'Готово'];
 const OB_FEATURES = [['layers', 'Любые протоколы', 'VLESS, Hysteria2, WireGuard, AmneziaWG и другие'], ['routing', 'Умные маршруты', 'Свои сайты напрямую, остальное через VPN'],
   ['bolt', 'Zapret без VPN', 'Обход блокировок прямо на компьютере'], ['palette', 'Ваш стиль', 'Образы, живой фон, анимации, значки']];
 const WIZ_LABELS = { ads: ['Реклама и трекеры', 'блокировать'], youtube: ['YouTube', 'через VPN'], discord: ['Discord', 'через VPN'], telegram: ['Telegram', 'через VPN'],
   'ai-all': ['Нейросети', 'ChatGPT, Claude, Gemini…'], instagram: ['Instagram', 'через VPN'], 'ru-blocked': ['Заблокированное в России', 'через VPN'] };
+
+/* ---- оформление: вкладки с настройками и живой образец рядом ---- */
+const OB_LOOK = [['looks', 'layers', 'Образ', (c) => [h('div', { class: 'flex', style: 'justify-content:flex-end;margin-bottom:10px' }, surpriseBtn(c.setTheme, c.t)), styleGrid(c.t, c.setTheme)]],
+  ['color', 'palette', 'Цвета', (c) => [colorsCard(c.t, c.setTheme, c.themeCard, c.accentNow)]], ['bg', 'wave', 'Живой фон', (c) => [backgroundCard(c.t, c.setTheme)]],
+  ['icons', 'star', 'Значки', (c) => [iconsCard(c.t, c.setTheme)]], ['shape', 'card', 'Карточки и меню', (c) => [shapeCard(c.t, c.setTheme, c.range)]],
+  ['fx', 'sparkles', 'Движение', (c) => [motionCard(c.t, c.setTheme), powerCard(c.t, c.setTheme), effectsCard(c.t, c.setTheme)]], ['app', 'image', 'Иконка', (c) => [appIconCard(c.s)]]];
+const obTab = (id) => { wiz.look = id; draw(); document.querySelector('.ob-opts')?.scrollTo?.(0, 0); };
+// маленькая копия окна из тех же деталей, что и настоящее: видно, как выбранное смотрится вместе
+function obLive() {
+  return h('div', { class: 'ob-live', 'aria-hidden': 'true', inert: true },
+    h('div', { class: 'ol-side' }, ['shield', 'servers', 'apps', 'routing', 'gear'].map((n, i) => h('span', { class: 'nav' + (i ? '' : ' active') }, icon(n, 19)))),
+    h('div', { class: 'ol-main' }, h('div', { class: 'ol-orb' }, h('div', { class: 'orb on' }, pfxLayers(3), h('span', { class: 'power on' + (themeImg('powerImg') ? ' custom' : '') }, h('img', { class: 'powerimg', src: powerSrc(), alt: '' })))),
+      h('b', {}, 'Финляндия'), h('div', { class: 'card' }, Row('YouTube', 'Через VPN', Switch(true, () => {})), Row('Игра', 'Напрямую', Switch(false, () => {}))),
+      h('div', { class: 'flex' }, h('span', { class: 'btn small primary' }, 'Кнопка'), h('span', { class: 'btn small' }, 'Другая'))));
+}
+// «Пропустить» возвращает вид, который был до этого шага
+function obLookBack(t, setTheme) {
+  const was = wiz.look0, now = JSON.stringify(t);
+  if (was && now !== JSON.stringify(was)) setTheme({ ...Object.fromEntries(Object.keys(t).filter((k) => !(k in was)).map((k) => [k, null])), ...was }, true);
+  if (wiz.icon0 !== (S.settings.appIcon ?? 'classic')) patchSettings({ appIcon: wiz.icon0 });
+}
 
 const obGo = (step) => { wiz.dir = step > wiz.step ? 1 : -1; wiz.step = step; draw(); };
 function obFlag(cc) {
@@ -19,18 +40,23 @@ function obLogo() {
 }
 function pageWelcome() {
   wiz ??= { step: 0, dir: 1, country: S.settings.country || 'ru', sets: new Set(['ads', 'youtube', 'discord', 'telegram', 'ai-all']) };
-  const { t, setTheme } = settingsCtx();
+  const ctx = settingsCtx(), { t, setTheme } = ctx;
   const finish = safe(async (e) => {
     const c = wizCountries().find((x) => x[0] === wiz.country) ?? wizCountries().at(-1);
     await call('applyProfilePreset', c[3]).catch(() => {});
     const sets = {};
     for (const [id, tt] of WIZ_SETS) if (wiz.sets.has(id)) sets[id] = tt;
-    await patchSettings({ serviceSets: sets, onboarded: true, country: wiz.country, seenNew: WHATS_NEW.id });
+    await patchSettings({ serviceSets: sets, onboarded: true, country: wiz.country, seenNew: WHATS_NEW.id, learn: { tips: true, seen: [], done: [] } });
     const r = e?.currentTarget?.getBoundingClientRect?.();
     connectFx(r ? r.left + r.width / 2 : innerWidth / 2, r ? r.top : innerHeight / 2, 'confetti');
-    wiz = null; page = 'home'; enter = true; draw();
-    toast('Готово! Нажмите большую кнопку, чтобы подключиться');
+    obGo(6);
   });
+  const leave = (show) => {
+    learnSave({ tips: wiz.tips !== false });
+    wiz = null; page = 'home'; enter = true; draw();
+    if (show) setTimeout(() => learnStart('quick'), 700);
+    else toast(S.servers.length ? 'Готово! Нажмите большую кнопку, чтобы подключиться' : 'Готово! Добавьте серверы кнопкой «Вставить» и подключайтесь');
+  };
   const nav = (next, label = 'Дальше') => h('div', { class: 'ob-nav' },
     wiz.step > 0 ? h('button', { class: 'btn ghost', onclick: () => obGo(wiz.step - 1) }, icon('chevron', 16), ' Назад') : h('span'),
     h('button', { class: 'btn primary big ob-next', onclick: next }, label, icon('arrow', 18)));
@@ -51,12 +77,15 @@ function pageWelcome() {
       perfCards(t, (id) => applyPerf(id, setTheme), true),
       nav(() => obGo(2))];
   } else if (wiz.step === 2) {
-    const accentNow = t.accent || (PRESETS[t.preset]?.v?.accent ?? '#5b8cff');
-    body = [h('div', { class: 'ob-kicker' }, icon('palette', 16), 'Шаг 2 из 5'), h('h2', { class: 'ob-h' }, 'Выберите свой образ'),
-      h('div', { class: 'ob-sub' }, 'Меняется всё сразу: цвета, живой фон, движение и значки. Попробуйте несколько — потом всё можно донастроить в «Оформлении».'),
-      styleGrid(t, setTheme),
-      h('div', { class: 'ob-accent' }, h('span', { class: 'sub' }, 'Акцент'), h('div', { class: 'swatches' }, ACCENTS.map((c) => h('div', { class: 'swatch' + (accentNow === c ? ' on' : ''), style: `background:${c}`, onclick: () => setTheme({ accent: c }, true) })))),
-      nav(() => obGo(3))];
+    wiz.look0 ??= { ...t }; wiz.icon0 ??= S.settings.appIcon ?? 'classic';
+    const tab = OB_LOOK.find(([id]) => id === wiz.look) ?? OB_LOOK[0];
+    body = [h('div', { class: 'ob-kicker' }, icon('palette', 16), 'Шаг 2 из 5'), h('h2', { class: 'ob-h' }, 'Сделайте программу своей'),
+      h('div', { class: 'ob-sub' }, 'Возьмите готовый образ или соберите вид сами по вкладкам. Всё меняется сразу, а потом настраивается в «Оформлении».'),
+      h('div', { class: 'ob-tabs' }, OB_LOOK.map(([id, ico, name]) => h('button', { class: 'look-tab' + (tab[0] === id ? ' on' : ''), onclick: () => obTab(id) }, icon(ico, 16), name))),
+      h('div', { class: 'ob-studio' }, h('div', { class: 'ob-opts' }, tab[3](ctx)), obLive()),
+      h('div', { class: 'ob-nav' }, h('button', { class: 'btn ghost', onclick: () => obGo(1) }, icon('chevron', 16), ' Назад'),
+        h('div', { class: 'flex' }, h('button', { class: 'btn', title: 'Оставить обычный вид и идти дальше', onclick: () => { obLookBack(t, setTheme); obGo(3); } }, 'Пропустить'),
+          h('button', { class: 'btn primary big ob-next', onclick: () => obGo(3) }, 'Дальше', icon('arrow', 18))))];
   } else if (wiz.step === 3) {
     body = [h('div', { class: 'ob-kicker' }, icon('map', 16), 'Шаг 3 из 5'), h('h2', { class: 'ob-h' }, 'Где вы сейчас?'),
       h('div', { class: 'ob-sub' }, 'Сайты вашей страны (банки, госуслуги, магазины) пойдут напрямую — быстро и без лишних проверок. Остальное — через VPN.'),
@@ -75,7 +104,7 @@ function pageWelcome() {
           h('span', { class: 'ob-tick' }, on && icon('check', 14)));
       })),
       nav(() => obGo(5))];
-  } else {
+  } else if (wiz.step === 5) {
     const box = h('textarea', { rows: 4, placeholder: 'Ссылка подписки (https://…), ключ vless://, hysteria2://, ss://, vpn://… или конфиг WireGuard / AmneziaWG' });
     body = [h('div', { class: 'ob-kicker' }, icon('servers', 16), 'Шаг 5 из 5'), h('h2', { class: 'ob-h' }, 'Добавьте подписку или ключ'),
       h('div', { class: 'ob-sub' }, 'Вставьте то, что дал ваш VPN-провайдер. Можно пропустить и добавить позже кнопкой «Вставить» на главной.'),
@@ -83,6 +112,13 @@ function pageWelcome() {
       h('div', { class: 'ob-nav' }, h('button', { class: 'btn ghost', onclick: () => obGo(4) }, icon('chevron', 16), ' Назад'),
         h('div', { class: 'flex' }, h('button', { class: 'btn', onclick: finish }, 'Пропустить'),
           h('button', { class: 'btn primary big ob-next', onclick: safe(async (e) => { const el = e.currentTarget; if (box.value.trim()) await addFromText(box.value); await finish({ currentTarget: el }); }) }, 'Готово', icon('rocket', 18))))];
+  } else {
+    body = [obLogo(), h('h2', { class: 'ob-h' }, 'Всё настроено'),
+      h('div', { class: 'ob-sub' }, 'Показать, где что находится? Подсвечу главные кнопки прямо в программе и коротко объясню каждую.'),
+      h('div', { class: 'ob-end' },
+        h('button', { class: 'ob-pick main', onclick: () => leave(true) }, icon('play', 26), h('div', { class: 'title' }, 'Показать за минуту'), h('div', { class: 'sub' }, 'Кнопка VPN, серверы, программы, сайты и Zapret. Закрыть можно на любом шаге')),
+        h('button', { class: 'ob-pick', onclick: () => leave(false) }, icon('arrow', 26), h('div', { class: 'title' }, 'Разберусь сам'), h('div', { class: 'sub' }, 'Обучение останется внизу меню слева, вернуться можно в любой день'))),
+      h('div', { class: 'ob-hints' }, h('div', { class: 'card' }, Row('Подсказки в разделах', 'Каждый раздел один раз коротко расскажет о себе', Switch(wiz.tips !== false, (v) => { wiz.tips = v; }))))];
   }
   const dots = h('div', { class: 'ob-dots' }, OB_STEPS.map((name, i) => h('button', { class: 'ob-dot' + (i === wiz.step ? ' on' : i < wiz.step ? ' done' : ''), title: name, onclick: () => i < wiz.step && obGo(i) }, h('i'))));
   return [h('div', { class: 'ob' }, dots, h('div', { class: 'ob-stage s' + wiz.step + (wiz.dir < 0 ? ' back' : ''), key: wiz.step }, body))];
@@ -93,6 +129,8 @@ const WHATS_NEW = {
   id: '2.1.0',
   title: 'UniConnect 2.1',
   items: [
+    ['palette', 'Оформление под себя', 'Готовые образы, живой фон, значки, эффекты и свои иконки. Меню у часов и кнопки окна — в цветах темы.'],
+    ['help', 'Обучение и подсказки', 'Показ главных кнопок за минуту, уроки по темам и ответы на частые вопросы. Кнопка внизу меню слева.'],
     ['shield', 'Правки без обрыва VPN', 'Zapret, приложения и маршруты меняются на ходу: VPN при этом продолжает работать, и настоящий IP не показывается.'],
     ['routing', 'Наборы полнее', 'В наборы сервисов добавлены сотни доменов, адреса и программы. Google, Microsoft, Apple и страны работают сразу, без скачивания списков.'],
     ['globe', 'Голос ChatGPT в браузере', 'Голосовой режим идёт тем же путём, что и сам ChatGPT. Список его адресов программа обновляет сама.'],
@@ -120,6 +158,7 @@ function showWhatsNew(force = false) {
         h('span', { class: 'sec-ico' }, icon(ico, 20)), h('div', {}, h('div', { class: 'title' }, title), h('div', { class: 'sub' }, text))))),
       h('div', { class: 'flex sheet-foot' },
         h('button', { class: 'btn', onclick: () => { close(); go('set-look'); } }, icon('palette', 16), ' Настроить вид'),
+        h('button', { class: 'btn', onclick: () => { close(); go('learn'); } }, icon('help', 16), ' Обучение'),
         h('div', { class: 'grow' }),
         h('button', { class: 'btn primary big', onclick: (e) => { const r = e.currentTarget.getBoundingClientRect(); connectFx(r.left + r.width / 2, r.top, 'confetti'); close(); } }, 'Отлично', icon('arrow', 18)))));
   document.body.append(wrap);
@@ -144,7 +183,9 @@ function palCommands() {
     { g: 'Действия', ico: 'clip', title: 'Вставить серверы из буфера', kw: 'подписка ключ добавить', run: pasteAdd },
     { g: 'Действия', ico: 'globe', title: 'Открыть веб-панель', kw: 'браузер', run: () => openWebPanel() },
     { g: 'Действия', ico: 'sparkles', title: 'Что нового', kw: 'обновление', run: () => showWhatsNew(true) },
+    { g: 'Действия', ico: 'help', title: 'Обучение', kw: 'помощь справка вопросы как пользоваться', run: () => go('learn') },
   ];
+  const lessons = [['quick', LESSONS.quick], ...lessonsNow()].map(([id, x]) => ({ g: 'Уроки', ico: x.ico, title: x.title, kw: `как урок обучение ${x.kw ?? ''}`, hint: x.sub, run: () => learnStart(id) }));
   const tog = (title, on, run, ico = 'sliders') => ({ g: 'Переключатели', ico, title: `${title}: ${on ? 'выключить' : 'включить'}`, run });
   const toggles = [tog('TUN', s.tun, () => patchSettings({ tun: !s.tun })), tog('Системный прокси', s.systemProxy, () => patchSettings({ systemProxy: !s.systemProxy })),
     tog('LAN', s.lan, () => patchSettings({ lan: !s.lan })), tog('Zapret', !!S.zapret?.enabled, toggleZapretHome, 'bolt'),
@@ -156,7 +197,7 @@ function palCommands() {
   const bgs = BG_ANIMS.map(([v, l]) => ({ g: 'Живой фон', ico: 'sparkles', title: `Фон: ${l}`, run: () => { t.bgAnim = v; applyTheme(t); patchSettings({ theme: { ...t } }); } }));
   const levels = ANIM_LEVELS.map(([v, l]) => ({ g: 'Анимации', ico: 'wand', title: `Анимации: ${l}`, run: () => { t.anim = v; t.motion = v !== 'off'; applyTheme(t); patchSettings({ theme: { ...t } }); } }));
   const themes = Object.entries(PRESETS).map(([id, p]) => ({ g: 'Темы', ico: 'palette', title: `Тема: ${p.name}`, run: () => { t.preset = id; t.accent = null; applyTheme(t); patchSettings({ theme: { ...t } }); } }));
-  return [...nav, ...acts, ...toggles, ...servers, ...looks, ...bgs, ...levels, ...themes];
+  return [...nav, ...acts, ...lessons, ...toggles, ...servers, ...looks, ...bgs, ...levels, ...themes];
 }
 const norm = (x) => String(x ?? '').toLowerCase().replace(/ё/g, 'е');
 function palFilter() {

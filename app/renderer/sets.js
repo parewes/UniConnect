@@ -195,7 +195,7 @@ function whyCard() {
   });
   const files = PV.groups.filter((g) => !g.kind && !g.stray).flatMap((g) => g.products.filter((p) => p.main).map((p) => [p.main, p.name]));
   needGroups();
-  return h('div', { class: 'card stack' }, h('h2', {}, 'Куда пойдёт сайт'),
+  return h('div', { class: 'card stack', 'data-tour': 'why' }, h('h2', {}, 'Куда пойдёт сайт'),
     h('div', { class: 'flex wrap' },
       h('input', { type: 'text', class: 'grow', placeholder: 'Сайт или адрес, например claude.ai', value: whyDraft.host, oninput: (e) => { whyDraft.host = e.target.value; }, onkeydown: (e) => { if (e.key === 'Enter') ask1(); } }),
       h('select', { style: 'max-width:240px', onchange: (e) => { whyDraft.app = e.target.value; } }, h('option', { value: '' }, 'Из любой программы'), files.map(([v, l]) => h('option', { value: v, selected: whyDraft.app === v }, l))),
