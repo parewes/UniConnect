@@ -473,7 +473,7 @@ function drawer() {
   const presets = typeof PRESETS === 'object' ? Object.entries(PRESETS).filter(([, p]) => p.v) : [];
   const sel = (opts, val, on, w = 180) => h('select', { style: `width:${w}px`, onchange: (e) => on(e.target.value) }, opts.map(([v, l]) => h('option', { value: v, selected: String(val) === String(v) }, l)));
   const sw = (title, key) => Row(title, Switch(!!m[key], (v) => setTheme({ [key]: v })));
-  const curStyle = look.follow ? null : Object.entries(STYLES).find(([, st]) => st.v.preset === t.preset && (st.v.accent ?? null) === (t.accent || null) && st.v.bgAnim === m.bgAnim)?.[0];
+  const curStyle = look.follow ? null : currentStyle(t);
   const sec = (ico, title) => h('h3', {}, h('span', { class: 'wp-ico' }, icon(ico, 16)), title);
   const off = m.anim === 'off';
   return h('div', { class: 'drawer' },
@@ -485,9 +485,9 @@ function drawer() {
         h('div', { class: 'look-name' }, 'Как в приложении')),
       Object.entries(STYLES).map(([id, st]) => h('button', { class: 'look-card' + (curStyle === id ? ' on' : ''), onclick: (e) => {
         const r = e.currentTarget.getBoundingClientRect();
-        setLook({ ...(PANEL_EXTRA[id] ?? {}), follow: false, theme: { ...THEME_DEFAULTS, ...STYLES[id].v, font: STYLES[id].v.font ?? 'system' } });
+        setLook({ ...(PANEL_EXTRA[id] ?? {}), follow: false, theme: { ...THEME_DEFAULTS, ...styleValues(id) } });
         setTimeout(() => connectFx(r.left + r.width / 2, r.top + r.height / 2, 'burst', [STYLES[id].v.accent, '#ffffff']), 60);
-      } }, h('div', { class: 'look-pv', style: stylePreview(id), 'data-bg': st.v.bgAnim }, h('i', { class: 'lp-side' }), h('i', { class: 'lp-card' }), h('i', { class: 'lp-btn', style: `background:${st.v.accent}` })),
+      } }, h('div', { class: 'look-pv', style: stylePreview(id) }, styleThumb(id), h('i', { class: 'lp-side' }), h('i', { class: 'lp-card' }), h('i', { class: 'lp-btn', style: `background:${st.v.accent}` })),
         h('div', { class: 'look-name' }, st.name)))),
     sec('palette', 'Тема и цвет'),
     Row('Как в приложении', Switch(look.follow, (v) => setLook({ follow: v, theme: v ? null : { ...THEME_DEFAULTS, ...(S.settings.theme ?? {}) } }))),
@@ -498,7 +498,7 @@ function drawer() {
     ],
     sec('sparkles', 'Живой фон'),
     Row('Что движется', sel(BG_ANIMS, m.bgAnim, (v) => setTheme({ bgAnim: v }))),
-    !['aurora', 'none'].includes(m.bgAnim) && Row(`Плотность: ${Math.round(m.bgDensity * 100)}%`, range(m.bgDensity, .4, 2, .1, (v) => setTheme({ bgDensity: v }))),
+    BACKDROPS[m.bgAnim] && !BACKDROPS[m.bgAnim].free && Row(`Плотность: ${Math.round(m.bgDensity * 100)}%`, range(m.bgDensity, .4, 2, .1, (v) => setTheme({ bgDensity: v }))),
     Row('Фон: картинка или GIF', h('div', { class: 'flex', style: 'gap:6px' },
       h('button', { class: 'btn small', onclick: () => pickFile('webbg', 'image/png,image/jpeg,image/gif,image/webp', (u) => setTheme({ bg: u })) }, icon('image', 14), t.bg ? ' Заменить' : ' Выбрать'),
       t.bg && h('button', { class: 'btn small', onclick: () => setTheme({ bg: '' }) }, 'Убрать'))),
@@ -521,6 +521,8 @@ function drawer() {
     ],
     sec('star', 'Значки'),
     Row('Стиль', sel(ICON_STYLES, m.iconStyle, (v) => setTheme({ iconStyle: v }))),
+    Row('Карточки', sel(CARD_STYLES, m.cardStyle, (v) => setTheme({ cardStyle: v }))),
+    Row('Кнопки', sel(BTN_STYLES, m.btnStyle, (v) => setTheme({ btnStyle: v }))),
     sec('type', 'Текст и форма'),
     Row(`Прозрачность карточек: ${100 - t.cardAlpha}%`, range(t.cardAlpha, 40, 100, 2, (v) => setTheme({ cardAlpha: v }))),
     Row(`Скругление: ${t.radius}px`, range(t.radius, 0, 28, 1, (v) => setTheme({ radius: v }))),

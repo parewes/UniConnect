@@ -47,7 +47,7 @@ const tick = (ms = 40) => new Promise((r) => setTimeout(r, ms));
 const checkbox = (root) => all(root, (n) => n.tag === 'input' && n.attrs.type === 'checkbox')[0];
 const button = (root, text, exact = false) => all(root, (n) => n.tag === 'button' && (exact ? n.textContent.trim() === text : n.textContent.includes(text)))[0];
 
-const SCRIPTS = ['icons.js', 'dialog.js', 'motion.js', 'theme.js', 'i18n-data.js', 'i18n.js', 'apppicker.js', 'zapret.js', 'unblock.js', 'panel.js', 'brands.js', 'look.js', 'onboard.js', 'procs.js', 'sets.js', 'app.js']; // как в index.html
+const SCRIPTS = ['icons.js', 'dialog.js', 'backdrop.js', 'fx.js', 'motion.js', 'theme.js', 'i18n-data.js', 'i18n.js', 'apppicker.js', 'zapret.js', 'unblock.js', 'panel.js', 'brands.js', 'look.js', 'onboard.js', 'procs.js', 'sets.js', 'app.js']; // как в index.html
 
 async function boot() {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'vpn-ui-'));
@@ -131,7 +131,7 @@ async function boot() {
   ctx.window = Object.assign(ctx, { api });
   const src = (await Promise.all(SCRIPTS.map((f) => readFile(new URL(`../renderer/${f}`, import.meta.url), 'utf8')))).join('\n')
     + '\n;ask = async () => true;' // окна подтверждения (dialog.js) в тесте сразу отвечают «да»
-    + '\n;globalThis.__t = { PAGES, draw, applyTheme, PRESETS, setPage: (p) => { page = p; }, setTab: (v) => { pnTab = v; }, PN, CAT, PD, ZV, pnPaintConns, importAll, appsFrom, appsFile, saveIcons, stubIcon: (fn) => { iconData = fn; }, get S() { return S; } };';
+    + '\n;globalThis.__t = { PAGES, draw, applyTheme, PRESETS, setPage: (p) => { page = p; }, setTab: (v) => { pnTab = v; }, setLookTab: (v) => { lookTab = v; }, STYLES, LOOK_TABS, styleValues, ICONS, PN, CAT, PD, ZV, pnPaintConns, importAll, appsFrom, appsFile, saveIcons, stubIcon: (fn) => { iconData = fn; }, get S() { return S; } };';
   vm.runInContext(src, ctx);
   await tick(60); // дать отработать начальной загрузке
   ctx.__t.mock = (name, fn) => { mocks[name] = fn; };
@@ -157,6 +157,23 @@ test('все страницы рисуются без ошибок, темы п�
   }
   t.setPage('home');
   assert.doesNotThrow(() => t.draw());
+});
+
+test('Оформление: каждая вкладка рисуется, образ ставится целиком, вид карточек сохраняется', async () => {
+  const { b, t, main } = await boot(), theme = () => b.state.settings.theme;
+  for (const [id] of t.LOOK_TABS) { t.setLookTab(id); t.setPage('set-look'); assert.doesNotThrow(() => t.draw(), id); assert.ok(all(main, (n) => hasCls(n, 'card')).length > 0, `${id}: есть что настроить`); }
+  t.setLookTab('looks'); t.draw();
+  assert.equal(all(main, (n) => hasCls(n, 'look-card')).length, Object.keys(t.STYLES).length);
+  const card = (name) => all(main, (n) => hasCls(n, 'look-card') && n.textContent.includes(name))[0];
+  fire(card('Старый монитор'), 'click'); await tick(80);
+  assert.deepEqual([theme().preset, theme().scan, theme().font, theme().cardStyle], ['terminal', true, 'mono', 'outline']);
+  t.draw(); fire(card('Премиум'), 'click'); await tick(80);
+  assert.deepEqual([theme().preset, theme().scan, theme().font, theme().cardStyle], ['graphite', false, 'system', 'soft'], 'от прежнего образа ничего не осталось');
+  t.setLookTab('color'); t.draw();
+  fire(all(main, (n) => hasCls(n, 'tile') && n.textContent.includes('Градиент'))[0], 'click'); await tick(80);
+  assert.equal(theme().cardStyle, 'grad');
+  t.setLookTab('looks'); t.draw(); fire(button(main, 'Удивить меня'), 'click'); await tick(80);
+  assert.notEqual(theme().bgAnim, 'none', 'случайное сочетание — с живым фоном');
 });
 
 test('главная: чипы WARP и Zapret, кнопка автовыбора', async () => {
@@ -366,7 +383,7 @@ test('Оформление: своих иконок несколько, кажд
   assert.deepEqual(saved, [['icon', 'cat.ico'], ['icon', 'dog.svg']]);
   assert.deepEqual(plain(b.state.settings.ownIcons).map((x) => x.name), ['Своя', 'cat', 'dog'], 'прежняя своя иконка осталась в списке');
   assert.deepEqual([b.state.settings.appIcon, b.state.settings.theme.iconImg, b.state.settings.theme.preset], ['custom', '/user-assets/icon-cat.ico.png', 'dark']);
-  t.setPage('set-look'); t.draw();
+  t.setPage('set-look'); t.setLookTab('icons'); t.draw();
   const tiles = () => all(main, (n) => hasCls(n, 'iconown'));
   assert.equal(tiles().length, 3);
   assert.ok(button(main, 'Добавить…'));
@@ -581,7 +598,7 @@ test('вид главной настраивается только в Наст�
   t.setPage('home'); t.draw();
   assert.ok(all(main, (n) => hasCls(n, 'home-one')).length, 'по умолчанию — одна колонка, кнопка по центру');
   assert.equal(all(main, (n) => n.tag === 'button' && /Вид главной/.test(n.attrs?.title ?? '')).length, 0, 'на главной кнопки правки нет');
-  t.setPage('set-look'); t.draw();
+  t.setPage('set-look'); t.setLookTab('own'); t.draw();
   fire(button(main, 'Две колонки'), 'click'); await tick();
   assert.equal(JSON.parse(mem.homeLayout).mode, 'split');
   t.draw();

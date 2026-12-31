@@ -8,7 +8,7 @@
   const set = (k, v) => { if (root.dataset[k] !== v) root.dataset[k] = v; };
 
   // 1. окно не в фокусе или свёрнуто — анимации стоят, фон не рисуется
-  const idle = () => set('idle', document.hidden || !document.hasFocus() ? 'on' : 'off');
+  const idle = () => { set('idle', document.hidden || !document.hasFocus() ? 'on' : 'off'); if (typeof bgWake === 'function') bgWake(); if (typeof applyAppIcon === 'function' && S?.settings) applyAppIcon(); }; // фон сам засыпает, будить его надо
   document.addEventListener('visibilitychange', idle);
   addEventListener('blur', idle);
   addEventListener('focus', idle);

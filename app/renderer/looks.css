@@ -1,0 +1,220 @@
+/* =====================================================================
+   Виды оформления: стили значков, карточек, кнопок и меню, эффекты, переходы, анимации кнопки подключения и сама страница «Оформление».
+   Грузится после premium.css. Правило для всего, что движется без остановки: только transform и opacity — их двигает видеокарта,
+   страница при этом не перерисовывается.
+   ===================================================================== */
+
+/* ---- стили значков: слои — силуэт .ic-f, контур и детали поверх силуэта .i-in ---- */
+svg.ic { --ic-cut: var(--panel2); }
+svg.ic.nofill { stroke-width: calc(var(--icon-w, 1.75) + .15); }
+.btn.primary svg.ic, .look-on svg.ic { --ic-cut: var(--accent); }
+:root[data-icons=shift] { --ic-fill: .34; }
+:root[data-icons=shift] svg.ic .ic-f { transform: translate(1.8px, 1.8px); }
+:root[data-icons=thin] { --ic-fill: .1; }
+:root[data-icons=sharp] { --ic-fill: .12; }
+:root[data-icons=sharp] svg.ic { stroke-linejoin: miter; stroke-linecap: square; }
+:root[data-icons=solid] svg.ic .ic-f, :root[data-icons=solid] .nav.active svg.ic .ic-f { opacity: 1; }
+:root[data-icons=solid] svg.ic:not(.nofill) .i-in, :root[data-icons=solid] svg.ic:not(.nofill) :is(.i-wiggle, .i-blink) .i-in { stroke: var(--ic-cut); }
+:root[data-icons=solid] svg.ic:not(.nofill) .i-in[fill=currentColor] { fill: var(--ic-cut); }
+:root[data-icons=solid] .nav.active svg.ic { --ic-cut: color-mix(in srgb, var(--accent) 22%, var(--panel)); }
+:root[data-icons=grad] { --ic-fill: .2; }
+:root[data-icons=grad] svg.ic:not(:is(.btn.primary, .look-on, .perf-check, .fx-swatch, .btn.danger, .iconx) svg.ic) { stroke: url(#icgrad); }
+:root[data-icons=grad] svg.ic:not(:is(.btn.primary, .look-on, .perf-check, .fx-swatch, .btn.danger, .iconx) svg.ic) :is(.ic-f, [fill=currentColor]) { fill: url(#icgrad); }
+:root:is([data-icons=color], [data-icons=tile]) { --ic-fill: .24; }
+:root:is([data-icons=color], [data-icons=tile]) :is(.nav, .sec-ico, .setico, .hbtn, .btn:not(.primary):not(.danger), .look-tab, .pal-item, .fx-tile, .wp-ico, .tile, .card.setlink) svg.ic { color: var(--ih); }
+:root[data-icons=tile] :is(.nav, .sec-ico, .setico, .look-tab, .wp-ico) svg.ic { --ic-fill: .3; color: #fff !important; width: 27px; height: 27px; padding: 5px; border-radius: 31%;
+  background: linear-gradient(160deg, color-mix(in srgb, var(--ih) 80%, #fff), var(--ih) 55%, color-mix(in srgb, var(--ih) 84%, #000)); box-shadow: inset 0 1px 0 rgb(255 255 255 / .35), 0 3px 9px -4px var(--ih); }
+:root[data-icons=tile] :is(.sec-ico, .setico) { background: none; box-shadow: none; }
+:root[data-icons=tile] :is(.sec-ico, .setico) svg.ic { width: 100%; height: 100%; padding: 22%; }
+:root[data-icons=tile] :is(.sec-ico, .setico) .ico-svg { width: 100%; height: 100%; }
+/* новые движения под курсором */
+:root[data-iconanim=on] :is(.nav, .btn, .ibtn, .setlink, .chip, .link, .pal-item, .wp-ico, .look-tab, .sec-head, button):hover svg.ic {
+  & .i-b1 { animation: icGrow .6s var(--ease-out) both; } & .i-b2 { animation: icGrow .6s var(--ease-out) .08s both; } & .i-b3 { animation: icGrow .6s var(--ease-out) .16s both; }
+  & .i-turn90 { transform: rotate(90deg); }
+  & .i-zap { animation: icZap .6s var(--ease-out); }
+  & .i-link1 { transform: translate(1.4px, -1.4px); } & .i-link2 { transform: translate(-1.4px, 1.4px); }
+}
+svg.ic :is(.i-turn90, .i-link1, .i-link2) { transition: transform .55s var(--ease); }
+svg.ic :is(.i-b1, .i-b2, .i-b3) { transform-origin: 50% 100%; }
+@keyframes icGrow { from { transform: scaleY(.15); } }
+@keyframes icZap { 20% { transform: translateY(-1.5px) scale(1.08); opacity: 1; } 35% { opacity: .25; } 50% { opacity: 1; } 65% { opacity: .5; } }
+
+/* ---- вид карточек ---- */
+:root[data-card=flat] :is(.card, .panel, .subcard, .stat, .optbox) { border-color: transparent; box-shadow: none; background-color: color-mix(in srgb, var(--text) 5%, var(--surface)); }
+:root[data-card=flat] .card:hover { border-color: transparent; box-shadow: none; }
+:root[data-card=outline] :is(.card, .panel, .subcard, .stat, .optbox) { background-color: color-mix(in srgb, var(--bg) 72%, transparent); border: 1px solid color-mix(in srgb, var(--text) 24%, transparent); box-shadow: none; }
+:root[data-card=raised] :is(.card, .panel, .stat) { border-color: color-mix(in srgb, #000 30%, var(--hair)); box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 12%, transparent), inset 0 -10px 24px -18px rgb(0 0 0 / .5), 0 2px 0 color-mix(in srgb, #000 34%, var(--panel)), 0 16px 30px -18px rgb(0 0 0 / .7); }
+:root[data-card=raised][data-tone=light] :is(.card, .panel, .stat) { border-color: #fff; box-shadow: inset 0 1px 0 #fff, 0 2px 0 color-mix(in srgb, var(--accent) 12%, var(--border)), 0 16px 32px -20px color-mix(in srgb, var(--accent) 40%, rgb(16 24 40 / .5)); }
+:root[data-card=neon] :is(.card, .panel, .stat) { border-color: color-mix(in srgb, var(--accent) 48%, transparent); box-shadow: 0 0 24px -10px var(--accent), inset 0 0 26px -20px var(--accent); }
+:root[data-card=neon] .stat:nth-child(even), :root[data-card=neon] .panel { border-color: color-mix(in srgb, var(--accent2) 48%, transparent); box-shadow: 0 0 24px -10px var(--accent2), inset 0 0 26px -20px var(--accent2); }
+:root[data-card=grad] :is(.card, .panel, .stat) { border: 1px solid transparent; background-color: transparent; background-clip: padding-box, padding-box, border-box; background-origin: border-box;
+  background-image: radial-gradient(420px circle at var(--mx, -999px) var(--my, -999px), color-mix(in srgb, var(--accent) 11%, transparent), transparent 55%),
+    linear-gradient(var(--surface), var(--surface)), linear-gradient(135deg, color-mix(in srgb, var(--accent) 80%, transparent), color-mix(in srgb, var(--text) 9%, transparent) 38% 62%, color-mix(in srgb, var(--accent2) 80%, transparent)); }
+
+/* ---- вид кнопок ---- */
+:root[data-btn=flat] .btn { border-color: transparent; background: color-mix(in srgb, var(--text) 8%, transparent); box-shadow: none; }
+:root[data-btn=flat] .btn.primary { background: var(--accent); text-shadow: none; }
+:root[data-btn=flat] .btn:hover { transform: none; box-shadow: none; background: color-mix(in srgb, var(--text) 14%, transparent); }
+:root[data-btn=flat] .btn.primary:hover { background: color-mix(in srgb, #fff 12%, var(--accent)); }
+:root[data-btn=outline] .btn { background: transparent; border: 1px solid color-mix(in srgb, var(--text) 30%, transparent); box-shadow: none; }
+:root[data-btn=outline] .btn.primary { color: var(--accent); border-color: var(--accent); text-shadow: none; } :root[data-btn=outline] .btn.primary svg.ic { --ic-cut: var(--panel); }
+:root[data-btn=outline] .btn.primary:hover { color: var(--accent-text); background: var(--accent); }
+:root[data-btn=pill] :is(.btn, .seg, .seg button, .seg.glide::before, input[type=text], input[type=url], input[type=search], input[type=number], select) { border-radius: 999px; }
+:root[data-btn=pill] .btn.primary { background: linear-gradient(100deg, var(--accent), var(--accent2)); }
+:root[data-btn=block] :is(.btn, .hbtn) { border-radius: max(4px, calc(var(--radius) - 6px)); border: 0; box-shadow: inset 0 1px 0 rgb(255 255 255 / .16), 0 3px 0 color-mix(in srgb, #000 42%, var(--panel2)); transition: transform .12s, box-shadow .12s, background .25s; }
+:root[data-btn=block] .btn.primary { box-shadow: inset 0 1px 0 rgb(255 255 255 / .3), 0 3px 0 color-mix(in srgb, #000 38%, var(--accent)); }
+:root[data-btn=block] :is(.btn, .hbtn):hover { transform: translateY(-1px); } :root[data-btn=block] :is(.btn, .hbtn):active { transform: translateY(3px); box-shadow: inset 0 2px 4px rgb(0 0 0 / .3); }
+:root[data-btn=neon] :is(.btn, .hbtn) { background: color-mix(in srgb, var(--accent) 8%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); box-shadow: none; }
+:root[data-btn=neon] .btn.primary { color: color-mix(in srgb, var(--accent) 55%, var(--text)); background: color-mix(in srgb, var(--accent) 18%, transparent); border-color: var(--accent); box-shadow: 0 0 20px -5px var(--accent), inset 0 0 16px -9px var(--accent); text-shadow: 0 0 14px color-mix(in srgb, var(--accent) 70%, transparent); }
+:root[data-btn=neon] :is(.btn, .hbtn):hover { border-color: var(--accent2); box-shadow: 0 0 22px -5px var(--accent2); }
+
+/* ---- выделение в меню ---- */
+:root[data-nav=bar] #side > .pill { width: 4px; border-radius: 4px; box-shadow: 0 0 14px -1px var(--accent); background: linear-gradient(var(--accent), var(--accent2)); }
+:root[data-nav=solid] #side > .pill { background: linear-gradient(120deg, var(--accent), var(--accent2)); box-shadow: 0 8px 20px -10px var(--accent); }
+:root[data-nav=solid] :is(#side.open, #side) .nav.active, :root[data-nav=solid]:not([data-icons=tile]) :is(#side.open, #side) .nav.active :is(.ico-svg, svg.ic) { color: var(--accent-text); stroke: currentColor; }
+:root[data-nav=glow] #side > .pill { box-shadow: none; background: radial-gradient(70% 90% at 12% 50%, color-mix(in srgb, var(--accent) 50%, transparent), transparent); }
+:root[data-nav=none] #side > .pill { display: none; }
+
+/* ---- эффекты поверх окна ---- */
+:root[data-scan=on] #app::after { content: ''; position: fixed; inset: 0; z-index: 40; pointer-events: none; background: repeating-linear-gradient(0deg, rgb(0 0 0 / .2) 0 1px, transparent 1px 3px), radial-gradient(ellipse at center, color-mix(in srgb, var(--accent) 5%, transparent), transparent 70%); }
+:root[data-scan=on] :is(h1, .timer, .spdv, .srvname, .stat .big) { text-shadow: 0 0 9px color-mix(in srgb, var(--accent) 60%, transparent); }
+:root[data-frame=on] #app::before { content: ''; position: fixed; inset: 0; z-index: 41; pointer-events: none; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent), inset 0 0 calc(46px * var(--fx-glow, 1)) -14px var(--accent), inset 0 -60px 90px -80px var(--accent2); }
+#lamp { position: fixed; left: 0; top: 0; z-index: 0; width: 820px; height: 820px; margin: -410px 0 0 -410px; border-radius: 50%; pointer-events: none; transform: translate(50vw, 30vh); transition: transform .28s ease-out;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) 24%, transparent), color-mix(in srgb, var(--accent2) 8%, transparent) 55%, transparent); }
+#garland { position: fixed; left: 0; right: 0; top: -9px; z-index: 42; display: flex; pointer-events: none; }
+#garland span { position: relative; flex: 1; height: 24px; border-bottom: 1.5px solid color-mix(in srgb, var(--text) 30%, transparent); border-radius: 0 0 50% 50% / 0 0 100% 100%; }
+#garland b { position: absolute; left: 50%; bottom: -9px; width: 8px; height: 11px; margin-left: -4px; border-radius: 45% 45% 50% 50%; background: var(--gc); box-shadow: 0 0 12px 1px var(--gc); animation: bulb 3.2s steps(1) infinite; }
+#garland b:nth-child(1) { left: 16%; bottom: -1px; } #garland b:nth-child(3) { left: 84%; bottom: -1px; }
+.g0 { --gc: #ff5c6c; } .g1 { --gc: #ffc247; animation-delay: -.8s !important; } .g2 { --gc: #34d399; animation-delay: -1.6s !important; } .g3 { --gc: #5b9dff; animation-delay: -2.4s !important; }
+@keyframes bulb { 50% { opacity: .28; } }
+/* вспышки при подключении, которым хватает обычных элементов */
+.fx-sweep, .fx-shield { position: fixed; z-index: 90; pointer-events: none; }
+.fx-sweep { width: 220vmax; height: 220vmax; margin: -110vmax 0 0 -110vmax; border-radius: 50%; background: radial-gradient(closest-side, transparent 62%, color-mix(in srgb, currentColor 34%, transparent) 84%, transparent); animation: fxSweep 1.4s var(--ease-out) both; }
+@keyframes fxSweep { from { transform: scale(.02); opacity: 1; } to { transform: scale(1); opacity: 0; } }
+.fx-shield { width: 150px; height: 150px; margin: -75px 0 0 -75px; animation: fxShield 1.6s var(--ease) both; }
+.fx-shield svg.ic { --ic-fill: .3; stroke-width: 1; width: 150px; height: 150px; }
+.fx-shield .i-draw { animation: icDraw .5s .35s var(--ease-out) both; }
+@keyframes fxShield { from { transform: scale(2.4); opacity: 0; } 34% { transform: scale(1); opacity: 1; } 70% { transform: scale(1.04); opacity: 1; } to { transform: scale(1.35); opacity: 0; } }
+
+/* ---- переходы между разделами ---- */
+:root[data-pagefx=drop] :is(.page.enter > *, .page.enter .home-main > *, .page.enter .home-side > *, .page.enter .home-one > *) { animation-name: pfDrop; }
+:root[data-pagefx=stairs] :is(.page.enter > *, .page.enter .home-main > *, .page.enter .home-side > *, .page.enter .home-one > *) { animation-name: pfStairs; }
+:root[data-pagefx=stairs] .page.enter > *:nth-child(2) { animation-delay: .09s; } :root[data-pagefx=stairs] .page.enter > *:nth-child(3) { animation-delay: .18s; } :root[data-pagefx=stairs] .page.enter > *:nth-child(4) { animation-delay: .27s; } :root[data-pagefx=stairs] .page.enter > *:nth-child(n+5) { animation-delay: .36s; }
+:root[data-pagefx=swing] :is(.page.enter > *, .page.enter .home-main > *, .page.enter .home-side > *, .page.enter .home-one > *) { animation-name: pfSwing; transform-origin: 50% -60px; }
+:root[data-pagefx=curtain] :is(.page.enter > *, .page.enter .home-main > *, .page.enter .home-side > *, .page.enter .home-one > *) { animation-name: pfCurtain; animation-timing-function: var(--ease-out); }
+:root[data-pagefx=iris] :is(.page.enter > *, .page.enter .home-main > *, .page.enter .home-side > *, .page.enter .home-one > *) { animation-name: pfIris; animation-timing-function: var(--ease-out); }
+:root[data-pagefx=glitch] :is(.page.enter > *, .page.enter .home-main > *, .page.enter .home-side > *, .page.enter .home-one > *) { animation: pfGlitch .42s steps(1) both; }
+@keyframes pfDrop { from { opacity: 0; transform: translateY(-46px); } }
+@keyframes pfStairs { from { opacity: 0; transform: translate(-30px, 12px); } }
+@keyframes pfSwing { from { opacity: 0; transform: rotate(-3.2deg) translateY(-10px); } }
+@keyframes pfCurtain { from { clip-path: inset(0 0 100% 0 round 14px); } to { clip-path: inset(-2px -2px -2px -2px round 14px); } }
+@keyframes pfIris { from { opacity: .2; clip-path: circle(0 at 50% 50%); } to { clip-path: circle(120% at 50% 50%); } }
+@keyframes pfGlitch { from { opacity: 0; transform: translateX(-14px); } 18% { opacity: .8; transform: translateX(10px) skewX(-7deg); clip-path: inset(14% 0 48% 0); } 36% { transform: translateX(-7px); clip-path: inset(56% 0 8% 0); } 54% { transform: translateX(5px) skewX(4deg); clip-path: inset(0 0 32% 0); } 72% { opacity: .6; transform: none; clip-path: none; } 86% { opacity: 1; } }
+.tile:hover .pfx-demo[data-fx=drop] i { animation-name: pfDropMini; } .tile:hover .pfx-demo[data-fx=stairs] i { animation-name: pfStairs; } .tile:hover .pfx-demo[data-fx=swing] i { animation-name: pfSwingMini; }
+.tile:hover .pfx-demo[data-fx=curtain] i { animation-name: pfCurtain; } .tile:hover .pfx-demo[data-fx=iris] i { animation-name: pfIris; } .tile:hover .pfx-demo[data-fx=glitch] i { animation-name: pfGlitch; animation-timing-function: steps(1); }
+@keyframes pfDropMini { from { opacity: 0; transform: translateY(-9px); } }
+@keyframes pfSwingMini { from { opacity: 0; transform: rotate(-16deg); } }
+
+/* =====================================================================
+   Анимации кнопки подключения. Слой .pfx крутится целиком, рисунок в нём неподвижен
+   ===================================================================== */
+.orb:is(.on, .connecting) .pfx { opacity: 1; }
+/* комета: хвост по кругу */
+:is(html[data-pfx=comet] .orb:not(.pfx-mini), .pfx-mini[data-pfx=comet]) .pfx { inset: 5%; animation: spin 2.8s steps(84) infinite; }
+:is(html[data-pfx=comet] .orb:not(.pfx-mini), .pfx-mini[data-pfx=comet]) .pfx::before { content: ''; position: absolute; inset: 0; border-radius: 50%; background: conic-gradient(transparent 0 42%, color-mix(in srgb, var(--pc) 85%, transparent) 99%, transparent);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 7px), #000 calc(100% - 6px)); mask: radial-gradient(farthest-side, transparent calc(100% - 7px), #000 calc(100% - 6px)); }
+:is(html[data-pfx=comet] .orb:not(.pfx-mini), .pfx-mini[data-pfx=comet]) .pfx b:first-child { display: block; position: absolute; left: 50%; top: calc(var(--R) * -.03); width: calc(var(--R) * .12); height: calc(var(--R) * .12); margin: 0 0 0 calc(var(--R) * -.08); border-radius: 50%; background: #fff; box-shadow: 0 0 calc(var(--R) * .16) calc(var(--R) * .05) var(--pc); }
+/* затмение: тонкое кольцо и блик, который обходит его */
+:is(html[data-pfx=eclipse] .orb:not(.pfx-mini), .pfx-mini[data-pfx=eclipse]) .pfx { inset: 11%; box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--pc) 75%, transparent), 0 0 34px 0 color-mix(in srgb, var(--pc) 45%, transparent), inset 0 0 30px -6px color-mix(in srgb, var(--pc) 55%, transparent); animation: spin 9s steps(270) infinite; }
+:is(html[data-pfx=eclipse] .orb:not(.pfx-mini), .pfx-mini[data-pfx=eclipse]) .pfx b:first-child { display: block; position: absolute; left: 50%; top: -9%; width: 46%; height: 20%; margin: 0 0 0 -23%; border-radius: 50%; background: radial-gradient(closest-side, #fff, color-mix(in srgb, var(--pc) 75%, transparent) 26%, transparent); }
+/* корона: два слоя лучей навстречу друг другу */
+:is(html[data-pfx=corona] .orb:not(.pfx-mini), .pfx-mini[data-pfx=corona]) .pfx b:nth-child(-n+2) { display: block; position: absolute; inset: 0; width: auto; height: auto; margin: 0; border-radius: 50%; background: repeating-conic-gradient(var(--pc) 0 3deg, transparent 6deg 15deg);
+  -webkit-mask: radial-gradient(closest-side, transparent 60%, #000 62%, transparent 98%); mask: radial-gradient(closest-side, transparent 60%, #000 62%, transparent 98%); opacity: .75; animation: spin 26s steps(520) infinite; }
+:is(html[data-pfx=corona] .orb:not(.pfx-mini), .pfx-mini[data-pfx=corona]) .pfx b:nth-child(2) { background: repeating-conic-gradient(from 5deg, var(--accent2) 0 2deg, transparent 5deg 24deg); opacity: .6; animation: spin 19s steps(380) infinite reverse; }
+/* капля: две неровные фигуры крутятся навстречу, край плывёт */
+:is(html[data-pfx=blob] .orb:not(.pfx-mini), .pfx-mini[data-pfx=blob]) .pfx b:nth-child(-n+3) { display: block; position: absolute; inset: 9%; width: auto; height: auto; margin: 0; opacity: .38; background: linear-gradient(135deg, var(--pc), var(--accent2)); border-radius: 41% 59% 62% 38% / 46% 40% 60% 54%; animation: spin 9s steps(270) infinite; }
+:is(html[data-pfx=blob] .orb:not(.pfx-mini), .pfx-mini[data-pfx=blob]) .pfx b:nth-child(2) { inset: 12%; border-radius: 60% 40% 37% 63% / 55% 60% 40% 45%; opacity: .32; animation: spin 13s steps(260) infinite reverse; }
+:is(html[data-pfx=blob] .orb:not(.pfx-mini), .pfx-mini[data-pfx=blob]) .pfx b:nth-child(3) { inset: 5%; border-radius: 52% 48% 43% 57% / 39% 57% 43% 61%; opacity: .16; animation: spin 17s steps(340) infinite; }
+/* спирограф: три скруглённых квадрата */
+:is(html[data-pfx=spiro] .orb:not(.pfx-mini), .pfx-mini[data-pfx=spiro]) .pfx b:nth-child(-n+3) { display: block; position: absolute; inset: 13%; width: auto; height: auto; margin: 0; background: none; border: 1.5px solid var(--pc); border-radius: 33%; opacity: .75; animation: spin 16s steps(320) infinite; }
+:is(html[data-pfx=spiro] .orb:not(.pfx-mini), .pfx-mini[data-pfx=spiro]) .pfx b:nth-child(2) { border-color: var(--accent); animation: spin 22s steps(440) infinite reverse; } :is(html[data-pfx=spiro] .orb:not(.pfx-mini), .pfx-mini[data-pfx=spiro]) .pfx b:nth-child(3) { border-color: var(--accent2); animation: spin 11s steps(220) infinite; }
+/* эквалайзер: столбики вокруг кнопки */
+:is(html[data-pfx=eq] .orb:not(.pfx-mini), .pfx-mini[data-pfx=eq]) .pfx b { display: block; position: absolute; left: 50%; top: 50%; width: calc(var(--R) * .09); height: calc(var(--R) * .24); margin: calc(var(--R) * -.12) 0 0 calc(var(--R) * -.045); border-radius: 5px; background: linear-gradient(var(--accent2), var(--pc)); box-shadow: none; animation: eqBar .9s steps(27) infinite alternate; }
+.pfx b:nth-child(1) { --a: 0deg; } .pfx b:nth-child(2) { --a: 45deg; } .pfx b:nth-child(3) { --a: 90deg; } .pfx b:nth-child(4) { --a: 135deg; } .pfx b:nth-child(5) { --a: 180deg; } .pfx b:nth-child(6) { --a: 225deg; } .pfx b:nth-child(7) { --a: 270deg; } .pfx b:nth-child(8) { --a: 315deg; }
+@keyframes eqBar { from { transform: rotate(var(--a)) translateY(calc(var(--R) * -.84)) scaleY(.4); } to { transform: rotate(var(--a)) translateY(calc(var(--R) * -.84)) scaleY(1.35); } }
+/* портал: кольца падают внутрь */
+:is(html[data-pfx=gate] .orb.on:not(.pfx-mini), .pfx-mini[data-pfx=gate]) .wave { border-color: var(--pc); animation: gate 3s steps(45) infinite; }
+@keyframes gate { from { transform: scale(2.1) rotate(0deg); opacity: 0; } 30% { opacity: .85; } to { transform: scale(.96) rotate(60deg); opacity: 0; } }
+:is(html[data-pfx=gate] .orb:not(.pfx-mini), .pfx-mini[data-pfx=gate]) .wave { border-style: dashed; border-width: 2px; }
+/* сердцебиение: двойной удар */
+:is(html[data-pfx=beat] .orb.on:not(.pfx-mini), .pfx-mini[data-pfx=beat]) .wave { border: 0; background: radial-gradient(closest-side, transparent 66%, color-mix(in srgb, var(--pc) 62%, transparent) 96%, transparent); animation: beatWave 1.7s steps(28) infinite; }
+:is(html[data-pfx=beat] .orb.on, .pfx-mini[data-pfx=beat]) .wave.w2 { animation-delay: .22s; } html[data-pfx=beat] .orb.on .wave.w3 { display: none; }
+@keyframes beatWave { from { transform: scale(1); opacity: .9; } 28% { transform: scale(1.6); opacity: .3; } 60%, to { transform: scale(1.85); opacity: 0; } }
+/* «Максимум»: без шагов, с частотой монитора */
+:root[data-anim=rich] :is(.orb .orbit, .orb .wave, .pfx, .pfx b, .pfx::before, .orb.on::before, .orb.on::after) { animation-timing-function: linear !important; }
+html[data-pfx=beat] .orb.on .power img { animation: heartbeat 1.7s ease-in-out infinite; }
+@keyframes heartbeat { 0%, 42%, to { transform: scale(1); } 10% { transform: scale(1.09); } 20% { transform: scale(1); } 30% { transform: scale(1.06); } }
+
+/* =====================================================================
+   Страница «Оформление»
+   ===================================================================== */
+.look-tabs { position: sticky; top: -22px; z-index: 5; display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 14px; padding: 8px 0; }
+/* подложка под вкладками проявляется, когда страницу прокрутили: следит за этим сам браузер, без сценария */
+.look-tabs::before { content: ''; position: absolute; z-index: -1; inset: -2px -70px -14px; pointer-events: none; opacity: 0; background: linear-gradient(var(--bg) 72%, transparent); }
+@supports (animation-timeline: scroll()) { .look-tabs::before { animation: tabsBack linear both; animation-timeline: scroll(nearest); animation-range: 0 70px; } }
+@keyframes tabsBack { to { opacity: 1; } }
+.look-tab { display: inline-flex; align-items: center; gap: 8px; padding: 9px 14px; border: 1px solid var(--hair2); border-radius: 999px; background: color-mix(in srgb, var(--panel2) 96%, transparent); color: var(--muted); font: inherit; font-weight: 600; cursor: pointer; transition: transform .4s var(--ease), color .2s, background .25s, border-color .25s; }
+.look-tab:hover { color: var(--text); transform: translateY(-1px); } .look-tab:active { transform: scale(.96); }
+.look-tab.on { color: var(--accent-text); border-color: transparent; background: linear-gradient(120deg, var(--accent), var(--accent2)); } .look-tab.on svg.ic { --ic-cut: var(--accent); }
+:root[data-icons=grad] .look-tab.on svg.ic { stroke: currentColor; } :root[data-icons=color] .look-tab.on svg.ic { color: inherit; }
+.bg-thumb { display: block; width: 100%; height: 100%; }
+.look-pv .bg-thumb { position: absolute; inset: 0; }
+.bg-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 10px; }
+.bg-tile { position: relative; overflow: hidden; display: flex; flex-direction: column; padding: 0 0 9px; border-radius: var(--radius); border: 1px solid var(--hair2); background: color-mix(in srgb, var(--panel2) 75%, transparent); color: var(--muted); font: inherit; font-size: .9em; font-weight: 600; cursor: pointer; transition: transform .45s var(--ease), border-color .25s, color .25s, box-shadow .3s; }
+.bg-tile > div { position: relative; height: 74px; margin-bottom: 8px; background: linear-gradient(160deg, var(--panel), var(--bg)); overflow: hidden; }
+.bg-tile:hover { transform: translateY(-3px); color: var(--text); border-color: color-mix(in srgb, var(--accent) 45%, var(--hair2)); }
+.bg-tile.on { color: var(--accent); border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 12px 26px -14px var(--accent); }
+.bg-thumb[data-bg=aurora] { background: radial-gradient(60% 90% at 12% 0, color-mix(in srgb, var(--a, var(--accent)) 55%, transparent), transparent), radial-gradient(60% 90% at 92% 100%, color-mix(in srgb, var(--b, var(--accent2)) 55%, transparent), transparent); }
+.bg-thumb[data-bg=none] { background: linear-gradient(to top right, transparent 49.2%, color-mix(in srgb, var(--text) 16%, transparent) 49.6% 50.4%, transparent 50.8%); } .look-pv .bg-thumb[data-bg=none] { background: none; }
+.row > [style*="width:170px"] { flex: none; }
+/* образцы карточек, кнопок и меню */
+.demo { position: relative; display: block; width: 74px; height: 40px; }
+.demo-card::before { content: ''; position: absolute; inset: 0; border-radius: 9px; background: color-mix(in srgb, var(--text) 9%, transparent); border: 1px solid var(--hair2); }
+.demo-card::after { content: ''; position: absolute; left: 10px; top: 11px; width: 32px; height: 5px; border-radius: 3px; background: currentColor; opacity: .7; box-shadow: 0 11px 0 -.5px color-mix(in srgb, currentColor 45%, transparent); }
+.demo-card[data-v=flat]::before { border-color: transparent; } .demo-card[data-v=outline]::before { background: none; border: 1.5px solid currentColor; }
+.demo-card[data-v=raised]::before { box-shadow: inset 0 1px 0 rgb(255 255 255 / .25), 0 3px 0 rgb(0 0 0 / .35), 0 10px 16px -6px rgb(0 0 0 / .6); } .demo-card[data-v=neon]::before { border-color: var(--accent); box-shadow: 0 0 16px -3px var(--accent); }
+.demo-card[data-v=grad]::before { border: 1.5px solid transparent; background: linear-gradient(var(--panel2), var(--panel2)) padding-box, linear-gradient(135deg, var(--accent), var(--hair2) 40% 60%, var(--accent2)) border-box; }
+.demo-btn::before { content: ''; position: absolute; inset: 8px 3px; border-radius: 8px; background: linear-gradient(color-mix(in srgb, #fff 24%, var(--accent)), var(--accent)); box-shadow: 0 5px 12px -5px var(--accent); }
+.demo-btn[data-v=flat]::before { background: var(--accent); box-shadow: none; } .demo-btn[data-v=outline]::before { background: none; border: 1.5px solid var(--accent); box-shadow: none; } .demo-btn[data-v=pill]::before { border-radius: 99px; background: linear-gradient(100deg, var(--accent), var(--accent2)); box-shadow: none; }
+.demo-btn[data-v=block]::before { border-radius: 5px; box-shadow: 0 4px 0 color-mix(in srgb, #000 40%, var(--accent)); } .demo-btn[data-v=neon]::before { background: color-mix(in srgb, var(--accent) 20%, transparent); border: 1px solid var(--accent); box-shadow: 0 0 14px -2px var(--accent); }
+.demo-nav::before { content: ''; position: absolute; inset: 9px 2px; border-radius: 8px; background: color-mix(in srgb, var(--accent) 24%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent); }
+.demo-nav::after { content: ''; position: absolute; left: 14px; top: 17px; width: 40px; height: 6px; border-radius: 3px; background: currentColor; }
+.demo-nav[data-v=bar]::before { right: auto; width: 4px; background: linear-gradient(var(--accent), var(--accent2)); box-shadow: none; } .demo-nav[data-v=solid]::before { background: linear-gradient(120deg, var(--accent), var(--accent2)); box-shadow: none; } .demo-nav[data-v=solid]::after { background: var(--accent-text); }
+.demo-nav[data-v=glow]::before { box-shadow: none; background: radial-gradient(70% 90% at 12% 50%, color-mix(in srgb, var(--accent) 65%, transparent), transparent); } .demo-nav[data-v=none]::before { display: none; } .demo-nav[data-v=none]::after { background: var(--accent); }
+/* стили значков показаны сами на себе: у образца свой data-icons */
+.icon-style .is-row { gap: 9px; }
+.icon-style svg.ic { filter: none; }
+.icon-style svg.ic .ic-f { opacity: var(--sf, .22); transform: none; }
+.icon-style[data-v=line] svg.ic .ic-f { opacity: 0; } .icon-style[data-v=thin] svg.ic { stroke-width: 1.2; } .icon-style[data-v=thin] svg.ic .ic-f { opacity: .1; }
+.icon-style[data-v] svg.ic { stroke: currentColor; stroke-width: 1.75; } .icon-style[data-v=bold] svg.ic { stroke-width: 2.4; --sf: .34; } .icon-style[data-v=thin] svg.ic { stroke-width: 1.2; }
+.icon-style[data-v=sharp] svg.ic { stroke-linejoin: miter; stroke-linecap: square; stroke-width: 1.9; --sf: .12; } .icon-style:not([data-v=sharp]) svg.ic { stroke-linejoin: round; stroke-linecap: round; }
+.icon-style[data-v=shift] svg.ic .ic-f { opacity: .34; transform: translate(1.8px, 1.8px); }
+.icon-style[data-v=solid] svg.ic .ic-f { opacity: 1; } .icon-style[data-v=solid] svg.ic:not(.nofill) .i-in { stroke: var(--panel2); } .icon-style[data-v=solid] svg.ic:not(.nofill) .i-in[fill=currentColor] { fill: var(--panel2); }
+.icon-style:not([data-v=solid]) svg.ic .i-in { stroke: inherit; } .icon-style:not([data-v=solid]):not([data-v=grad]) svg.ic [fill=currentColor] { fill: currentColor; }
+.icon-style[data-v=grad] svg.ic { stroke: url(#icgrad) !important; } .icon-style[data-v=grad] svg.ic :is(.ic-f, [fill=currentColor]) { fill: url(#icgrad); }
+.icon-style[data-v=color] svg.ic { color: var(--ih); } .icon-style[data-v=glow] svg.ic { filter: drop-shadow(0 0 5px currentColor); }
+.icon-style[data-v=tile] .is-row { gap: 6px; } .icon-style[data-v=tile] svg.ic { width: 25px; height: 25px; padding: 5px; color: #fff; border-radius: 31%; background: linear-gradient(160deg, color-mix(in srgb, var(--ih) 80%, #fff), var(--ih) 60%); }
+.icon-wall { display: flex; flex-wrap: wrap; gap: 6px; color: var(--muted); }
+.icon-wall button { display: grid; place-items: center; width: 42px; height: 42px; border: 0; border-radius: 11px; background: color-mix(in srgb, var(--text) 5%, transparent); color: inherit; }
+.icon-wall button:hover { color: var(--accent); background: var(--accent-soft); }
+/* эффекты плитками */
+.fx-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 9px; }
+.fx-tile { display: flex; align-items: center; gap: 12px; padding: 11px 13px; border-radius: calc(var(--radius) - 2px); border: 1px solid var(--hair2); background: color-mix(in srgb, var(--panel2) 70%, transparent); cursor: pointer; }
+.fx-tile > .ico-svg { color: var(--muted); } .fx-tile.on { border-color: color-mix(in srgb, var(--accent) 60%, transparent); } .fx-tile.on > .ico-svg { color: var(--accent); }
+.fx-tile .grow { font-weight: 600; } .fx-tile .sub { font-weight: 400; line-height: 1.3; }
+.p-soft .fx-swatch { background: radial-gradient(circle at 40% 35%, #ffe9c4, #b98a4e 45%, #33261a 80%); } .p-crt .fx-swatch { background: repeating-linear-gradient(0deg, rgb(0 0 0 / .4) 0 1px, transparent 1px 3px), radial-gradient(circle, #3fae62, #0b2413 78%); } .p-party .fx-swatch { background: conic-gradient(#ff5c6c, #ffc247, #34d399, #5b9dff, #ff5c6c); }
+.fx-presets { grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); }
+.load-line { display: flex; align-items: center; gap: 10px; padding: 10px 13px; border-radius: calc(var(--radius) - 2px); background: color-mix(in srgb, var(--ok) 10%, transparent); color: var(--text); font-size: .92em; }
+.load-line svg.ic { color: var(--ok); }
+.iconopt.live::after { content: 'живая'; position: absolute; right: 5px; top: 5px; padding: 1px 6px; border-radius: 99px; background: var(--accent); color: var(--accent-text); font-size: 9px; font-weight: 700; }
+.iconopt { position: relative; }

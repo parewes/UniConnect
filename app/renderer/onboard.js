@@ -54,7 +54,7 @@ function pageWelcome() {
     const accentNow = t.accent || (PRESETS[t.preset]?.v?.accent ?? '#5b8cff');
     body = [h('div', { class: 'ob-kicker' }, icon('palette', 16), 'Шаг 2 из 5'), h('h2', { class: 'ob-h' }, 'Выберите свой образ'),
       h('div', { class: 'ob-sub' }, 'Меняется всё сразу: цвета, живой фон, движение и значки. Попробуйте несколько — потом всё можно донастроить в «Оформлении».'),
-      styleCards(t, setTheme),
+      styleGrid(t, setTheme),
       h('div', { class: 'ob-accent' }, h('span', { class: 'sub' }, 'Акцент'), h('div', { class: 'swatches' }, ACCENTS.map((c) => h('div', { class: 'swatch' + (accentNow === c ? ' on' : ''), style: `background:${c}`, onclick: () => setTheme({ accent: c }, true) })))),
       nav(() => obGo(3))];
   } else if (wiz.step === 3) {
@@ -132,7 +132,7 @@ const PAL = { open: false, q: '', sel: 0, items: [] };
 function palCommands() {
   const s = S.settings, st = S.status.state;
   const nav = [['home', 'shield', 'Главная'], ['panel', 'chart', 'Панель: трафик и соединения'], ['servers', 'servers', 'Серверы'], ['apps', 'apps', 'Приложения'], ['zapret', 'bolt', 'Zapret'],
-    ['routing', 'routing', 'Маршрутизация'], ['bridges', 'chain', 'Мосты и WARP'], ['logs', 'logs', 'Логи'], ['settings', 'gear', 'Настройки'], ['set-look', 'palette', 'Оформление'], ['set-conn', 'wifi', 'Соединение']]
+    ['routing', 'routing', 'Маршрутизация'], ['bridges', 'bridge', 'Мосты и WARP'], ['logs', 'logs', 'Логи'], ['settings', 'gear', 'Настройки'], ['set-look', 'palette', 'Оформление'], ['set-conn', 'wifi', 'Соединение']]
     .filter(([id]) => id !== 'zapret' || !S.platform || S.platform === 'win32')
     .map(([id, ico, name], i) => ({ g: 'Разделы', ico, title: name, hint: i < 9 ? `Ctrl ${i + 1}` : '', run: () => go(id) }));
   const acts = [
@@ -152,7 +152,7 @@ function palCommands() {
   const servers = S.servers.slice(0, 200).map((x) => ({ g: 'Серверы', ico: 'servers', title: plainName(x.name), hint: x.id === S.selectedServerId ? 'выбран' : String(x.protocol ?? '').toUpperCase(),
     run: async () => { await call('selectServer', x.id); if (S.status.state !== 'on') await call('connect'); } }));
   const t = s.theme;
-  const looks = Object.entries(STYLES).map(([id, st2]) => ({ g: 'Образы', ico: 'layers', title: `Образ: ${st2.name}`, hint: st2.desc, run: () => { Object.assign(t, STYLES[id].v); if (!STYLES[id].v.font) t.font = 'system'; applyTheme(t); patchSettings({ theme: { ...t } }); draw(); } }));
+  const looks = Object.entries(STYLES).map(([id, st2]) => ({ g: 'Образы', ico: 'layers', title: `Образ: ${st2.name}`, hint: st2.desc, run: () => { Object.assign(t, styleValues(id)); applyTheme(t); patchSettings({ theme: { ...t } }); draw(); } }));
   const bgs = BG_ANIMS.map(([v, l]) => ({ g: 'Живой фон', ico: 'sparkles', title: `Фон: ${l}`, run: () => { t.bgAnim = v; applyTheme(t); patchSettings({ theme: { ...t } }); } }));
   const levels = ANIM_LEVELS.map(([v, l]) => ({ g: 'Анимации', ico: 'wand', title: `Анимации: ${l}`, run: () => { t.anim = v; t.motion = v !== 'off'; applyTheme(t); patchSettings({ theme: { ...t } }); } }));
   const themes = Object.entries(PRESETS).map(([id, p]) => ({ g: 'Темы', ico: 'palette', title: `Тема: ${p.name}`, run: () => { t.preset = id; t.accent = null; applyTheme(t); patchSettings({ theme: { ...t } }); } }));

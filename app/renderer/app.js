@@ -160,7 +160,7 @@ function qualityTag(x) {
 }
 
 /* ================= боковая панель ================= */
-const NAV = [['home', 'shield', 'Главная'], ['panel', 'chart', 'Панель: трафик и серверы'], ['servers', 'servers', 'Серверы'], ['apps', 'apps', 'Приложения'], ['zapret', 'bolt', 'Zapret'], ['routing', 'routing', 'Маршрутизация'], ['bridges', 'chain', 'Мосты и WARP'], ['logs', 'logs', 'Логи']];
+const NAV = [['home', 'shield', 'Главная'], ['panel', 'chart', 'Панель: трафик и серверы'], ['servers', 'servers', 'Серверы'], ['apps', 'apps', 'Приложения'], ['zapret', 'bolt', 'Zapret'], ['routing', 'routing', 'Маршрутизация'], ['bridges', 'bridge', 'Мосты и WARP'], ['logs', 'logs', 'Логи']];
 /* ---- права для TUN на macOS / Linux ---- */
 let tunGranting = false;
 async function grantTunRun() {
@@ -173,15 +173,23 @@ const grantTun = () => safe(grantTunRun)();
 /* ---- иконка приложения: окно, трей, кнопка подключения ---- */
 const APP_ICONS = [['classic', 'Классика', '/icon.png'], ['aurora', 'Аврора', 'icons/aurora.svg'], ['glass', 'Стекло', 'icons/glass.svg'], ['neon', 'Неон', 'icons/neon.svg'],
   ['mono', 'Графит', 'icons/mono.svg'], ['nova', 'Нова', 'icons/nova.svg'], ['shield', 'Щит', 'icons/shield.svg'], ['orbit', 'Орбита', 'icons/orbit.svg'],
-  ['prism', 'Призма', 'icons/prism.svg'], ['pulse', 'Пульс', 'icons/pulse.svg'], ['sunset', 'Закат', 'icons/sunset.svg'], ['wave', 'Волна', 'icons/wave.svg'], ['key', 'Замок', 'icons/key.svg']];
+  ['prism', 'Призма', 'icons/prism.svg'], ['pulse', 'Пульс', 'icons/pulse.svg'], ['sunset', 'Закат', 'icons/sunset.svg'], ['wave', 'Волна', 'icons/wave.svg'], ['key', 'Замок', 'icons/key.svg'],
+  ['flame', 'Пламя', 'icons/flame.svg'], ['gold', 'Золото', 'icons/gold.svg'], ['ice', 'Лёд', 'icons/ice.svg'], ['sakura', 'Сакура', 'icons/sakura.svg'], ['planet', 'Планета', 'icons/planet.svg'], ['cyber', 'Кибер', 'icons/cyber.svg'], ['pixel', 'Пиксель', 'icons/pixel.svg'],
+  ['retro', 'Ретро', 'icons/retro.svg'], ['plane', 'Самолётик', 'icons/plane.svg'], ['chrome', 'Хром', 'icons/chrome.svg'], ['holo', 'Голограмма', 'icons/holo.svg'], ['bolt', 'Молния', 'icons/bolt.svg'], ['tunnel', 'Туннель', 'icons/tunnel.svg'], ['earth', 'Глобус', 'icons/earth.svg'],
+  ['cat', 'Кот', 'icons/cat.svg'], ['ghost', 'Призрак', 'icons/ghost.svg'], ['ninja', 'Ниндзя', 'icons/ninja.svg'], ['fox', 'Лис', 'icons/fox.svg'], ['tree', 'Ёлка', 'icons/tree.svg'], ['white', 'Белая', 'icons/white.svg'],
+  // живые: анимация внутри файла, #still её останавливает
+  ['live-orbit', 'Орбиты', 'icons/live-orbit.svg'], ['live-aurora', 'Сияние', 'icons/live-aurora.svg'], ['live-ghost', 'Призрак', 'icons/live-ghost.svg'], ['live-cat', 'Кот', 'icons/live-cat.svg'], ['live-radar', 'Радар', 'icons/live-radar.svg']];
 const themeImg = (k) => S?.settings?.theme?.[k] || '';
 const iconSrc = (id) => (id === 'custom' && themeImg('iconImg')) || (APP_ICONS.find((x) => x[0] === id) ?? APP_ICONS[0])[2];
+// живая иконка стоит на месте, пока окно без фокуса, при экономии и когда анимации выключены
+const iconCalm = () => { const d = document.documentElement.dataset; return ['off', 'calm'].includes(d.anim) || d.perf === 'low' || d.saver === 'on' || d.idle === 'on'; };
+const iconMoving = (src) => (src.startsWith('icons/live-') && iconCalm() ? src + '#still' : src);
 // кнопка подключения: своя картинка или GIF, иначе значок приложения
-const powerSrc = () => themeImg('powerImg') || iconSrc(S?.settings?.appIcon);
+const powerSrc = () => themeImg('powerImg') || iconMoving(iconSrc(S?.settings?.appIcon));
 let iconSent = null;
 function applyAppIcon() {
   const src = iconSrc(S?.settings?.appIcon);
-  for (const img of document.querySelectorAll?.('img.appicon') ?? []) if (img.getAttribute('src') !== src) img.setAttribute('src', src);
+  for (const img of document.querySelectorAll?.('img.appicon') ?? []) if (img.getAttribute('src') !== iconMoving(src)) img.setAttribute('src', iconMoving(src));
   const ps = powerSrc();
   for (const img of document.querySelectorAll?.('img.powerimg') ?? []) {
     if (img.getAttribute('src') !== ps) img.setAttribute('src', ps);
@@ -310,7 +318,7 @@ function customLookCard() {
     Row('Кнопка подключения', t.powerImg ? 'Своя картинка вместо значка' : 'Значок приложения или своя картинка, GIF тоже можно',
       h('div', { class: 'flex' }, img(t.powerImg), pickBtn('power', 'powerImg', t.powerImg ? 'Заменить…' : 'Выбрать…'), clearBtn('powerImg', 'power'))),
     Row('Форма кнопки', null, Seg([['circle', 'Круг'], ['squircle', 'Капля'], ['square', 'Квадрат'], ['bare', 'Без рамки']], t.powerShape || 'circle', (v) => setTheme({ powerShape: v }, true))),
-    Row('Анимация вокруг кнопки', 'Выбирается в «Анимации → Кнопка подключения»', h('button', { class: 'btn small', onclick: () => document.querySelector('.pfx-tiles')?.scrollIntoView({ behavior: 'smooth', block: 'center' }) }, 'Выбрать')),
+    Row('Анимация вокруг кнопки', 'Выбирается во вкладке «Движение»', h('button', { class: 'btn small', onclick: () => { lookGo('move'); document.querySelector('.pfx-tiles')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); } }, 'Выбрать')),
     Row('Значок в трее', t.trayImg ? 'Своя картинка (с цветной точкой состояния)' : 'Как значок приложения',
       h('div', { class: 'flex' }, img(t.trayImg), pickBtn('tray', 'trayImg', t.trayImg ? 'Заменить…' : 'Своя картинка…'), clearBtn('trayImg', 'tray'))),
     Row('Шрифт', 'Для всего интерфейса: меню, кнопки, списки', h('select', { style: 'width:220px', onchange: (e) => setTheme({ font: e.target.value }, true) },
@@ -322,21 +330,20 @@ function customLookCard() {
         t.fontUrl && h('button', { class: 'btn small', onclick: () => { call('removeAsset', 'font').catch(() => {}); setTheme({ fontUrl: '', fontName: '', font: t.font === 'custom' ? 'system' : t.font }, true); } }, 'Убрать'))));
 }
 
-function langIconRows(s) {
-  const cur = s.appIcon ?? 'classic';
-  return [
+const langRows = (s) => [
     Row('Режим интерфейса', simpleUI() ? 'Простой: выбрал страну — подключился; лишние разделы скрыты' : 'Расширенный: все разделы, правила, мосты, логи', uiModeSeg()),
     Row('Язык', 'Язык интерфейса программы', h('select', { class: 'notr', style: 'width:200px', onchange: (e) => patchSettings({ lang: e.target.value }) },
       [['system', tr('Как в системе')], ...LANGS].map(([v, l]) => h('option', { value: v, selected: (s.lang ?? 'system') === v }, l)))),
-    h('div', { class: 'row', style: 'align-items:flex-start' }, h('div', { class: 'grow' }, h('div', { class: 'title' }, 'Иконка приложения'),
-      h('div', { class: 'sub' }, 'Значок окна, трея и кнопки подключения'),
-      h('div', { class: 'iconpick' }, APP_ICONS.map(([id, name, src]) => h('button', { class: 'iconopt' + (cur === id ? ' on' : ''), title: name, onclick: () => patchSettings({ appIcon: id }) },
-        h('img', { src, alt: '' }), h('span', {}, name))),
+];
+function appIconCard(s) {
+  const cur = s.appIcon ?? 'classic';
+  return h('div', { class: 'card stack look-sec' }, secHead('image', 'Иконка приложения', 'Значок окна, трея и кнопки подключения. Живые двигаются на кнопке и в меню, в трее и на панели задач они неподвижны'),
+      h('div', { class: 'iconpick' }, APP_ICONS.map(([id, name, src]) => h('button', { class: 'iconopt' + (cur === id ? ' on' : '') + (id.startsWith('live-') ? ' live' : ''), title: name, onclick: () => patchSettings({ appIcon: id }) },
+        h('img', { src: iconMoving(src), alt: '', loading: 'lazy', decoding: 'async' }), h('span', {}, name))),
         ownIcons().map((it) => ownIconTile(it, cur)),
         h('button', { class: 'iconopt add', title: 'Свои картинки: PNG, JPG, GIF, WebP, ICO, SVG или BMP. Можно выбрать сразу несколько', onclick: addIcons },
           h('i', { class: 'iconadd' }, '+'), h('span', {}, 'Добавить…'))),
-      h('div', { class: 'sub', style: 'margin-top:8px' }, 'Свои иконки: PNG, JPG, GIF, WebP, ICO, SVG или BMP до 20 МБ. Чтобы удалить свою, наведите на неё и нажмите крестик'))),
-  ];
+      h('div', { class: 'sub' }, 'Свои иконки: PNG, JPG, GIF, WebP, ICO, SVG или BMP до 20 МБ. Чтобы удалить свою, наведите на неё и нажмите крестик'));
 }
 
 /* ---- веб-панель в браузере, как в Karing ---- */
@@ -515,7 +522,7 @@ function drawSide() {
   side.className = open ? 'open' : '';
   side.replaceChildren(
     h('div', { class: 'side-head' },
-      h('div', { class: 'logo' }, h('img', { class: 'appicon', src: iconSrc(S.settings.appIcon), alt: 'UniConnect' })),
+      h('div', { class: 'logo' }, h('img', { class: 'appicon', src: iconMoving(iconSrc(S.settings.appIcon)), alt: 'UniConnect' })),
       open && h('span', { class: 'side-title' }, 'UniConnect'),
       h('button', { class: 'side-toggle', title: open ? 'Свернуть панель' : 'Развернуть панель: названия разделов', onclick: toggleSide }, icon('chevron', 16))),
     h('button', { class: 'nav search', title: 'Быстрый поиск: разделы, серверы, действия (Ctrl+K)', onclick: () => palOpen() }, icon('search', 22), label('Поиск'), open && h('span', { class: 'kbd' }, 'Ctrl K')),
@@ -2032,15 +2039,15 @@ function settingsCtx() {
   const range = (label, key, min, max, step, fmt) => h('div', { class: 'row' }, h('div', { style: 'width:170px' }, label),
     h('div', { class: 'grow' }, h('input', { type: 'range', min, max, step, value: t[key], oninput: (e) => { setTheme({ [key]: Number(e.target.value) }); e.target.nextSibling.textContent = fmt(t[key]); } }), h('span', { class: 'sub' }, fmt(t[key]))));
 
-  const themeCards = Object.entries(PRESETS).map(([id, p]) => {
-    const v = p.v ?? { ...PRESETS.dark.v, panel: '#ffffff', panel2: '#20232b' };
+  const themeCard = (id) => {
+    const p = PRESETS[id], v = p.v ?? { ...PRESETS.dark.v, panel: '#ffffff', panel2: '#20232b' };
     return h('div', { class: 'theme' + (t.preset === id ? ' on' : ''), onclick: () => setTheme({ preset: id, accent: null }, true) },
       h('div', { class: 'pv' }, h('i', { style: `background:${v.bg}` }), h('i', { style: `background:${v.panel}` }), h('i', { style: `background:${v.panel2}` }), h('i', { style: `background:${v.accent}` })), p.name);
-  });
+  };
 
   const accentNow = t.accent || (PRESETS[t.preset]?.v?.accent ?? '#5b8cff');
   const cs = core;
-  return { s, t, setTheme, range, themeCards, accentNow, cs };
+  return { s, t, setTheme, range, themeCard, accentNow, cs };
 }
 
 const BACK = (title) => h('div', { class: 'backhead' }, h('button', { class: 'ibtn round back', title: 'Назад', onclick: () => go('settings') }, icon('chevron', 18)), h('h1', {}, title));
