@@ -100,7 +100,7 @@ function applyMotion(t) {
   Object.assign(root.dataset, { anim: m.anim, perf: t?.perf || '', // профиль «Слабый / Средний / Мощный»: по нему perf.css убирает размытие и бесконечные украшения
     motion: moving ? 'on' : 'off', pagefx: m.pageFx, icons: m.iconStyle, card: m.cardStyle, btn: m.btnStyle, nav: m.navStyle });
   flag('spot', m.spot && moving); flag('iconanim', m.iconAnim && moving); flag('glass', m.glass); flag('shine', m.shine && moving); flag('edges', m.edges);
-  flag('grain', m.grain); flag('vignette', m.vignette); flag('scan', m.scan); flag('frame', m.frame);
+  flag('grain', m.grain); flag('vignette', m.vignette); flag('scan', m.scan); flag('frame', m.frame); flag('garland', m.garland);
   root.style.setProperty('--fx-glow', String(Math.max(0, Math.min(2.5, Number(m.glow) || 0))));
   root.style.setProperty('--fx-blur', `${Math.max(0, Math.min(40, Number(m.blur) || 0))}px`);
   root.style.setProperty('--orb-scale', String(Math.max(0.75, Math.min(1.35, Number(m.orbScale) || 1))));

@@ -257,6 +257,9 @@ func (b *Backend) SaveTextFile(o M) (any, error) {
 // SetTitleBar — цвет заголовка окна под тему (Windows 11; в Windows 10 — тёмный или светлый).
 func (b *Backend) SetTitleBar(o M, apply func(M)) {
 	tb := M{"bg": Str(o["bg"]), "text": Str(o["text"]), "dark": Truthy(o["dark"])}
+	if menu := menuLook(Obj(o["menu"])); len(menu) > 0 {
+		tb["menu"] = menu
+	}
 	b.mu.Lock()
 	same := jsonEqual(b.state["titleBar"], tb)
 	b.state["titleBar"] = tb
@@ -267,6 +270,25 @@ func (b *Backend) SetTitleBar(o M, apply func(M)) {
 	if apply != nil {
 		apply(tb)
 	}
+}
+
+var reHexColor = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+
+// menuLook — цвета темы для меню трея (desktop/traymenu): меню рисуется и тогда, когда окно закрыто, поэтому они хранятся в настройках.
+func menuLook(m M) M {
+	out := M{}
+	for _, k := range []string{"panel", "panel2", "text", "muted", "border", "accent", "accent2", "ok", "warn", "bad"} {
+		if s := Str(m[k]); reHexColor.MatchString(s) {
+			out[k] = s
+		}
+	}
+	if r, ok := Num(m["radius"]); ok && r >= 0 && r <= 40 {
+		out["radius"] = r
+	}
+	if f := Str(m["font"]); f != "" && len(f) <= 20 {
+		out["font"] = f
+	}
+	return out
 }
 
 func (b *Backend) TitleBar() M {

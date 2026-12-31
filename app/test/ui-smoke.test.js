@@ -47,7 +47,7 @@ const tick = (ms = 40) => new Promise((r) => setTimeout(r, ms));
 const checkbox = (root) => all(root, (n) => n.tag === 'input' && n.attrs.type === 'checkbox')[0];
 const button = (root, text, exact = false) => all(root, (n) => n.tag === 'button' && (exact ? n.textContent.trim() === text : n.textContent.includes(text)))[0];
 
-const SCRIPTS = ['icons.js', 'dialog.js', 'backdrop.js', 'fx.js', 'motion.js', 'theme.js', 'i18n-data.js', 'i18n.js', 'apppicker.js', 'zapret.js', 'unblock.js', 'panel.js', 'brands.js', 'look.js', 'onboard.js', 'procs.js', 'sets.js', 'app.js']; // как в index.html
+const SCRIPTS = ['titlebar.js', 'icons.js', 'dialog.js', 'backdrop.js', 'fx.js', 'motion.js', 'theme.js', 'i18n-data.js', 'i18n.js', 'apppicker.js', 'zapret.js', 'unblock.js', 'panel.js', 'brands.js', 'look.js', 'onboard.js', 'procs.js', 'sets.js', 'app.js']; // как в index.html
 
 async function boot() {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'vpn-ui-'));

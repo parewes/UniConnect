@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"runtime/debug"
 	"strconv"
@@ -111,6 +110,9 @@ var (
 			if c, ok := colorRef(Str(paintTheme["bg"])); ok {
 				brush, _, _ := solidBrush.Call(uintptr(c))
 				setClassLong.Call(wp, ^uintptr(9), brush) // GCLP_HBRBACKGROUND = -10
+			}
+			if frameOwn.Load() {
+				ownFrame(wp)
 			}
 			applyTitleBar(wp, paintTheme)
 		}
@@ -220,6 +222,7 @@ func openWindow() {
 		return
 	}
 	runtime.LockOSThread() // окно и его цикл сообщений — в одном потоке
+	frameOwn.Store(!Truthy(Path(backend.PublicState(), "settings", "theme", "nativeFrame")))
 	darkFromStart(backend.TitleBar())
 	w := webview2.NewWithOptions(webview2.WebViewOptions{
 		DataPath:      filepath.Join(dataDir, "webview2"),
@@ -237,8 +240,10 @@ func openWindow() {
 	setWindowIcon(uintptr(w.Window()))
 	applyTitleBar(uintptr(w.Window()), backend.TitleBar()) // цвет заголовка — сразу, до загрузки интерфейса
 	w.SetSize(900, 600, webview2.HintMin)
+	bindFrame(w)
 	w.Navigate(appURL)
 	w.Run() // до закрытия окна
+	frameView = nil
 	winMu.Lock()
 	win = nil
 	winMu.Unlock()
@@ -331,6 +336,7 @@ func runUI(url, data string, minimized bool) {
 		systray.SetTooltip("UniConnect — отключено")
 		systray.SetOnTapped(showWindow)
 		buildTrayMenu(backend.PublicState())
+		styleTray()
 		server.OnTitleBar = func(tb M) {
 			winMu.Lock()
 			w := win
@@ -371,138 +377,4 @@ func runUI(url, data string, minimized bool) {
 			buildTrayMenu(st)
 		}
 	}, quit)
-}
-
-/* ---------- меню трея: как в прежней версии ---------- */
-
-var (
-	trayMu   sync.Mutex
-	traySig  string
-	trayDone chan struct{}
-)
-
-var reFlag = regexp.MustCompile(`^\s*[\x{1F1E6}-\x{1F1FF}]{2}\s*`)
-
-func trayObjs(v any) []M {
-	var out []M
-	for _, x := range Arr(v) {
-		if m := Obj(x); m != nil {
-			out = append(out, m)
-		}
-	}
-	return out
-}
-
-func flagless(name string) string { return OrS(reFlag.ReplaceAllString(name, ""), name) }
-
-// onClick — обработчик пункта меню; при перестройке меню старые обработчики завершаются.
-func onClick(it *systray.MenuItem, done chan struct{}, fn func()) {
-	go func() {
-		for {
-			select {
-			case <-it.ClickedCh:
-				go func() {
-					defer func() { _ = recover() }()
-					fn()
-				}()
-			case <-done:
-				return
-			}
-		}
-	}()
-}
-
-func buildTrayMenu(st M) {
-	state := Str(Path(st, "status", "state"))
-	mainOff := state == "on" && Truthy(Path(st, "status", "mainOff"))
-	servers := trayObjs(st["servers"])
-	sel := Str(st["selectedServerId"])
-	selName := ""
-	ids := []string{}
-	for _, x := range servers {
-		if Truthy(x["supported"]) {
-			ids = append(ids, Str(x["id"])+"="+Str(x["name"]))
-		}
-		if Str(x["id"]) == sel {
-			selName = flagless(Str(x["name"]))
-		}
-	}
-	warpOn, zapOn := Truthy(Path(st, "warp", "on")), Truthy(Path(st, "zapret", "enabled"))
-	routes := Int(Path(st, "status", "routes"))
-	sig := fmt.Sprint(state, mainOff, sel, routes, warpOn, zapOn, strings.Join(ids, "|"))
-	trayMu.Lock()
-	defer trayMu.Unlock()
-	if sig == traySig {
-		return
-	}
-	traySig = sig
-	if trayDone != nil {
-		close(trayDone)
-	}
-	done := make(chan struct{})
-	trayDone = done
-	systray.ResetMenu()
-
-	label := map[string]string{"on": "подключено", "connecting": "подключение…", "error": "ошибка", "off": "отключено"}[state]
-	if mainOff {
-		label = fmt.Sprintf("VPN выключен · маршрутов: %d", routes)
-	}
-	head := "UniConnect: " + OrS(label, "отключено")
-	if selName != "" && !mainOff {
-		head += " · " + selName
-	}
-	h := systray.AddMenuItem(head, "")
-	h.Disable()
-	systray.AddSeparator()
-	onClick(systray.AddMenuItem("Открыть UniConnect", ""), done, showWindow)
-	on := state == "on" || state == "connecting"
-	toggle := "Подключить"
-	if on && !mainOff {
-		toggle = "Отключить VPN"
-		if routes > 0 {
-			toggle = "Отключить VPN (маршруты останутся)"
-		}
-	} else if mainOff {
-		toggle = "Включить VPN"
-	}
-	onClick(systray.AddMenuItem(toggle, ""), done, func() { _ = backend.Toggle() })
-	if on {
-		onClick(systray.AddMenuItem("Выключить всё", "VPN и маршруты сервисов"), done, func() { backend.Disconnect() })
-	}
-	auto := systray.AddMenuItem("Авто-выбор сервера", "")
-	if len(ids) == 0 {
-		auto.Disable()
-	}
-	onClick(auto, done, func() {
-		backend.Log("Подключаюсь: «Авто-выбор сервера» в трее.")
-		_, _ = backend.AutoConnect(M{})
-	})
-	if len(servers) > 0 {
-		srv := systray.AddMenuItem("Сервер", "")
-		n := 0
-		for _, x := range servers {
-			if !Truthy(x["supported"]) {
-				continue
-			}
-			if n++; n > 40 {
-				break
-			}
-			id := Str(x["id"])
-			it := srv.AddSubMenuItemCheckbox(flagless(Str(x["name"])), "", id == sel)
-			onClick(it, done, func() { _ = backend.SelectServer(id) })
-		}
-	}
-	systray.AddSeparator()
-	onClick(systray.AddMenuItemCheckbox("WARP", "", warpOn), done, func() { _, _ = backend.SetWarp(!warpOn, nil) })
-	onClick(systray.AddMenuItemCheckbox("Zapret", "", zapOn), done, func() {
-		if err := backend.ZapretToggle(!zapOn); err != nil {
-			backend.Log("Zapret: " + err.Error())
-		}
-	})
-	systray.AddSeparator()
-	quitLabel := "Выход"
-	if on {
-		quitLabel = "Выход (VPN отключится)"
-	}
-	onClick(systray.AddMenuItem(quitLabel, ""), done, systray.Quit)
 }

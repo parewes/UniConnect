@@ -110,15 +110,16 @@ function applyBg(t) {
 }
 
 let titleSent = '';
-function sendTitleBar(bg, text) {
+// цвет заголовка окна и цвета для меню в трее (desktop/traymenu): меню рисуется и тогда, когда окна нет
+function sendTitleBar(bg, text, menu) {
   let shell = '';
   try { shell = S?.shell ?? ''; } catch { return; } // тема применяется и до первого состояния
   if (shell !== 'go' || !/^#[0-9a-f]{6}$/i.test(bg ?? '')) return;
-  const key = bg + text;
+  const key = bg + text + JSON.stringify(menu);
   if (key === titleSent) return;
   titleSent = key;
   const n = parseInt(bg.slice(1), 16), l = (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
-  call('setTitleBar', { bg, text, dark: l < 0.5 }).catch(() => { titleSent = ''; });
+  call('setTitleBar', { bg, text, dark: l < 0.5, menu }).catch(() => { titleSent = ''; });
 }
 
 function applyTheme(t) {
@@ -143,7 +144,7 @@ function applyTheme(t) {
   root.dataset.waves = t.powerWaves === false ? 'off' : 'on';
   applyBg(t);
   if (typeof applyMotion === 'function') applyMotion(t);
-  sendTitleBar(p.panel, p.text);
+  sendTitleBar(p.panel, p.text, { panel: p.panel, panel2: p.panel2, text: p.text, muted: p.muted, border: p.border, accent, accent2, ok: cssColor('--ok', '#34d399'), warn: cssColor('--warn', '#fbbf24'), bad: cssColor('--bad', '#fb7185'), radius: Number(t.radius) || 0, font: t.font || 'system' });
   try { localStorage.setItem('theme', JSON.stringify(t)); } catch { /* ignore */ }
 }
 try { const c = localStorage.getItem('theme'); if (c) applyTheme(JSON.parse(c)); } catch { /* ignore */ }

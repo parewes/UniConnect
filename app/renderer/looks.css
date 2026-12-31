@@ -75,6 +75,24 @@ svg.ic :is(.i-b1, .i-b2, .i-b3) { transform-origin: 50% 100%; }
 :root[data-nav=glow] #side > .pill { box-shadow: none; background: radial-gradient(70% 90% at 12% 50%, color-mix(in srgb, var(--accent) 50%, transparent), transparent); }
 :root[data-nav=none] #side > .pill { display: none; }
 
+/* ---- окно без полосы заголовка: кнопки — часть страницы (titlebar.js) ---- */
+#winbar { position: fixed; top: 8px; right: 14px; z-index: 99; display: flex; gap: 2px; padding: 3px; border-radius: 999px; background: color-mix(in srgb, var(--panel) 62%, transparent); box-shadow: inset 0 0 0 1px var(--hair); transition: opacity .25s; }
+.winbtn { display: grid; place-items: center; width: 36px; height: 26px; padding: 0; border: 0; border-radius: 999px; background: none; color: var(--muted); cursor: default; transition: background .18s, color .18s, transform .35s var(--ease); }
+.winbtn:hover { color: var(--text); background: color-mix(in srgb, var(--text) 12%, transparent); }
+.winbtn:active { transform: scale(.88); transition-duration: .06s; }
+.winbtn.w-close:hover { color: #fff; background: #e5484d; }
+.w-two, :root[data-max=on] .w-one { display: none; } :root[data-max=on] .w-two { display: inline; }
+:root[data-idle=on] #winbar { opacity: .6; }
+.winedge { position: fixed; top: 0; z-index: 100; height: 4px; } .e-top { left: 12px; right: 12px; cursor: n-resize; } .e-topleft { left: 0; width: 12px; height: 8px; cursor: nw-resize; } .e-topright { right: 0; width: 12px; height: 8px; cursor: ne-resize; }
+:root[data-max=on] .winedge { display: none; }
+/* под кнопками и за верхний край окна тащат, поэтому страница начинается чуть ниже, а прокрученное под ними тает */
+:root[data-titlebar=own] #main { padding-top: 38px; }
+#main { overflow-x: hidden; } /* подложки шире страницы не должны заводить полосу прокрутки */
+:root[data-titlebar=own] #main::before { content: ''; display: block; position: sticky; top: -38px; z-index: 6; height: 54px; margin: -38px -28px -16px; pointer-events: none; opacity: 0; background: linear-gradient(var(--bg) 50%, transparent); }
+@supports (animation-timeline: scroll()) { :root[data-titlebar=own] #main::before { animation: tabsBack linear both; animation-timeline: scroll(nearest); animation-range: 0 60px; } }
+:root[data-titlebar=own] .look-tabs { top: 4px; z-index: 7; } :root[data-titlebar=own] .look-tabs::before { inset-block-start: -44px; }
+:root[data-titlebar=own][data-garland=on] #winbar { top: 14px; }
+
 /* ---- эффекты поверх окна ---- */
 :root[data-scan=on] #app::after { content: ''; position: fixed; inset: 0; z-index: 40; pointer-events: none; background: repeating-linear-gradient(0deg, rgb(0 0 0 / .2) 0 1px, transparent 1px 3px), radial-gradient(ellipse at center, color-mix(in srgb, var(--accent) 5%, transparent), transparent 70%); }
 :root[data-scan=on] :is(h1, .timer, .spdv, .srvname, .stat .big) { text-shadow: 0 0 9px color-mix(in srgb, var(--accent) 60%, transparent); }

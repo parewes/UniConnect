@@ -331,6 +331,8 @@ function customLookCard() {
 }
 
 const langRows = (s) => [
+    S.shell === 'go' && S.platform === 'win32' && Row('Обычный заголовок Windows', s.theme?.nativeFrame ? 'Над окном — полоса Windows с названием. Сменится, когда вы откроете окно заново' : 'Выключено: кнопки окна — часть программы, тащить окно можно за верхний край. Сменится, когда вы откроете окно заново',
+      Switch(!!s.theme?.nativeFrame, (v) => patchSettings({ theme: { nativeFrame: v } }))),
     Row('Режим интерфейса', simpleUI() ? 'Простой: выбрал страну — подключился; лишние разделы скрыты' : 'Расширенный: все разделы, правила, мосты, логи', uiModeSeg()),
     Row('Язык', 'Язык интерфейса программы', h('select', { class: 'notr', style: 'width:200px', onchange: (e) => patchSettings({ lang: e.target.value }) },
       [['system', tr('Как в системе')], ...LANGS].map(([v, l]) => h('option', { value: v, selected: (s.lang ?? 'system') === v }, l)))),
