@@ -32,15 +32,39 @@ func fatal(f string, a ...any) { fmt.Fprintf(os.Stderr, f+"\n", a...); os.Exit(1
 
 var appURL string
 
+// showWindow — окно без вкладок и строки адреса, если в системе есть браузер на Chromium, иначе вкладка в обычном браузере.
 func showWindow() {
-	cmd := "xdg-open"
-	if runtime.GOOS == "darwin" {
-		cmd = "open"
+	if runtime.GOOS == "darwin" { // в UniConnect.app окно своё (packaging/macos/App.swift), сюда попадают из Терминала
+		_ = exec.Command("open", appURL).Start()
+		return
 	}
-	_ = exec.Command(cmd, appURL).Start()
+	for _, name := range []string{"google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge", "brave-browser", "vivaldi-stable"} {
+		if path, err := exec.LookPath(name); err == nil && asUser(path, "--app="+appURL, "--class=UniConnect").Start() == nil {
+			return
+		}
+	}
+	_ = asUser("xdg-open", appURL).Start()
 }
 
-// Пока окно на Go есть только для Windows: здесь интерфейс открывается в браузере.
+// asUser — программу запустили через sudo: браузеру права root не нужны, и открыться он должен у того, кто сидит за компьютером.
+func asUser(name string, args ...string) *exec.Cmd {
+	user := os.Getenv("SUDO_USER")
+	if os.Geteuid() != 0 || user == "" || user == "root" {
+		return exec.Command(name, args...)
+	}
+	all := []string{"-u", user, "-H", "env"}
+	for _, k := range []string{"DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"} {
+		if v := os.Getenv(k); v != "" {
+			all = append(all, k+"="+v)
+		}
+	}
+	if id := os.Getenv("SUDO_UID"); id != "" && os.Getenv("XDG_RUNTIME_DIR") == "" {
+		all = append(all, "XDG_RUNTIME_DIR=/run/user/"+id, "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/"+id+"/bus")
+	}
+	return exec.Command("sudo", append(append(all, name), args...)...)
+}
+
+// Своего окна на Go здесь нет: интерфейс показывает браузер, а на macOS — UniConnect.app.
 func runUI(url, _ string, minimized bool) {
 	appURL = url
 	fmt.Println("UniConnect:", url)

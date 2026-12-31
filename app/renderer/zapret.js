@@ -47,6 +47,8 @@ function zapMaster(z) {
   if (r.running && r.note) banners.push(h('div', { class: 'banner warn small' }, r.note));
   if (r.error) banners.push(h('div', { class: 'banner err' }, r.error,
     h('div', { class: 'flex', style: 'margin-top:8px' }, h('button', { class: 'btn small', onclick: () => { call('copy', r.error); toast('Скопировано'); } }, 'Копировать'))));
+  if (zapOthers.length) banners.push(h('div', { class: 'banner warn zap-other' }, h('div', { class: 'grow' }, h('div', { class: 'title' }, `На компьютере работает другой обход: ${zapOthers.join(', ')}`), h('div', { class: 'sub' }, 'Два обхода мешают друг другу. UniConnect остановит его и выключит автозапуск, сами файлы останутся на месте.')),
+    h('button', { class: 'btn small primary', onclick: safe(async () => { zapOthers = await call('zapretStopOthers') ?? []; toast(zapOthers.length ? 'Выключить не удалось: закройте его вручную' : 'Другой обход выключен', zapOthers.length > 0); draw(); }) }, 'Выключить его')));
   return [h('div', { class: 'card zap-master' },
     h('div', { class: 'row' },
       h('div', { class: 'zap-ico ' + cls }, icon('bolt', 26)),
@@ -386,7 +388,15 @@ function zapLog(z) {
   return h('div', { class: 'card stack' }, h('h2', {}, 'Журнал Zapret'), pre);
 }
 
+// чужой обход ищется, когда страницу открыли: просмотр всех служб Windows при каждой перерисовке был бы лишним
+let zapOthers = [], zapLooked = 0;
+function zapLook() {
+  if (Date.now() - zapLooked < 15000 || S.platform && S.platform !== 'win32') return;
+  zapLooked = Date.now();
+  call('zapretOthers').then((list) => { const was = zapOthers.join(); zapOthers = Array.isArray(list) ? list : []; if (page === 'zapret' && was !== zapOthers.join()) draw(); }, () => {});
+}
 function pageZapret() {
+  zapLook();
   const z = S.zapret;
   if (!z) return [h('h1', {}, 'Zapret'), h('div', { class: 'sub' }, 'Загрузка…')];
   if (zapOwn(z)) return [h('h1', {}, 'Zapret'), ...zapMaster(z), zapOwnServices(z), zapPresets(z), zapPicker(z), zapOwnMade(z), zapOwnMode(z), zapLists(z), zapEngine(z), zapLog(z)];

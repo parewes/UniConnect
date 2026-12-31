@@ -203,8 +203,8 @@ func (b *Backend) CheckUpdate() (M, error) {
 
 func trimNotes(s string) string {
 	s = strings.TrimSpace(strings.ReplaceAll(s, "\r", ""))
-	if r := []rune(s); len(r) > 1500 {
-		s = string(r[:1500]) + "…"
+	if r := []rune(s); len(r) > 6000 {
+		s = string(r[:6000]) + "…"
 	}
 	return s
 }

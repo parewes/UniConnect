@@ -47,7 +47,7 @@ const tick = (ms = 40) => new Promise((r) => setTimeout(r, ms));
 const checkbox = (root) => all(root, (n) => n.tag === 'input' && n.attrs.type === 'checkbox')[0];
 const button = (root, text, exact = false) => all(root, (n) => n.tag === 'button' && (exact ? n.textContent.trim() === text : n.textContent.includes(text)))[0];
 
-const SCRIPTS = ['titlebar.js', 'icons.js', 'dialog.js', 'backdrop.js', 'fx.js', 'motion.js', 'theme.js', 'i18n-data.js', 'i18n.js', 'apppicker.js', 'zapret.js', 'unblock.js', 'panel.js', 'brands.js', 'look.js', 'onboard.js', 'lessons.js', 'learn.js', 'procs.js', 'sets.js', 'app.js']; // как в index.html
+const SCRIPTS = ['titlebar.js', 'icons.js', 'dialog.js', 'backdrop.js', 'fx.js', 'motion.js', 'theme.js', 'i18n-data.js', 'i18n.js', 'apppicker.js', 'zapret.js', 'unblock.js', 'panel.js', 'brands.js', 'look.js', 'onboard.js', 'lessons.js', 'learn.js', 'news.js', 'update.js', 'procs.js', 'sets.js', 'app.js']; // как в index.html
 
 async function boot() {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'vpn-ui-'));
@@ -131,7 +131,7 @@ async function boot() {
   ctx.window = Object.assign(ctx, { api });
   const src = (await Promise.all(SCRIPTS.map((f) => readFile(new URL(`../renderer/${f}`, import.meta.url), 'utf8')))).join('\n')
     + '\n;ask = async () => true;' // окна подтверждения (dialog.js) в тесте сразу отвечают «да»
-    + '\n;globalThis.__t = { PAGES, draw, applyTheme, PRESETS, setPage: (p) => { page = p; }, setTab: (v) => { pnTab = v; }, setLookTab: (v) => { lookTab = v; }, STYLES, LOOK_TABS, styleValues, ICONS, LESSONS, LEARN_PAGE, LEARN_TIPS, tourSpot, tourSteps, go: (p) => go(p), PN, CAT, PD, ZV, pnPaintConns, importAll, appsFrom, appsFile, saveIcons, stubIcon: (fn) => { iconData = fn; }, get S() { return S; } };';
+    + '\n;globalThis.__t = { PAGES, draw, applyTheme, PRESETS, setPage: (p) => { page = p; }, setTab: (v) => { pnTab = v; }, setLookTab: (v) => { lookTab = v; }, STYLES, LOOK_TABS, styleValues, ICONS, LESSONS, LEARN_PAGE, LEARN_TIPS, tourSpot, tourSteps, WHATS_NEW, showWhatsNew, mdNotes, updShow, updPaint, go: (p) => go(p), PN, CAT, PD, ZV, pnPaintConns, importAll, appsFrom, appsFile, saveIcons, stubIcon: (fn) => { iconData = fn; }, get S() { return S; } };';
   vm.runInContext(src, ctx);
   await tick(60); // дать отработать начальной загрузке
   ctx.__t.mock = (name, fn) => { mocks[name] = fn; };
@@ -686,7 +686,7 @@ test('обучение: всё, что подсвечивают уроки, ес
   for (const [p, id] of Object.entries(t.LEARN_PAGE)) { assert.ok(t.LESSONS[id], id); t.setPage(p); t.draw(); assert.equal(all(main, (n) => hasCls(n, 'learn-q')).length, 1, `«?» на странице ${p}`); }
   for (const p of Object.keys(t.LEARN_TIPS)) assert.ok(t.PAGES[p], p);
   t.setPage('learn'); t.draw();
-  assert.equal(all(main, (n) => hasCls(n, 'learn-card')).length, Object.keys(t.LESSONS).length - 1);
+  assert.equal(all(main, (n) => hasCls(n, 'learn-card')).length, Object.values(t.LESSONS).filter((x) => !x.win || t.S.platform === 'win32').length - 1); // урок про Zapret есть только в Windows
   // подсказка: только если включена, один раз на раздел
   const tip = () => all(main, (n) => hasCls(n, 'learn-tip')).length;
   t.go('routing'); assert.equal(tip(), 0, 'у тех, кто давно пользуется, подсказок нет');
@@ -704,4 +704,30 @@ test('обучение: карточка встаёт рядом с целью �
     assert.ok(c && free(r, c) && c.x >= 0 && c.y >= 0 && c.x + w <= W && c.y + h <= H, JSON.stringify([r, c]));
   }
   assert.equal(t.tourSpot({ x: 10, y: 10, w: 980, h: 700 }, w, h, W, H), null, 'места рядом нет — цель подсвечивается не целиком');
+});
+
+test('«Что нового»: карточки и вкладки рисуются, после закрытия само больше не открывается', async () => {
+  const { b, t, doc } = await boot(), sheet = () => all(doc.body, (n) => hasCls(n, 'news'))[0];
+  for (const [ico] of [...t.WHATS_NEW.main, ...t.WHATS_NEW.tabs.flatMap(([, items]) => items)]) assert.ok(t.ICONS[ico], `значок ${ico}`);
+  t.S.settings.onboarded = true; t.S.settings.seenNew = '2.0.0'; t.showWhatsNew();
+  assert.equal(all(sheet(), (n) => hasCls(n, 'news-card')).length, 3);
+  for (const [name] of t.WHATS_NEW.tabs) { fire(button(sheet(), name), 'click'); assert.ok(all(sheet(), (n) => hasCls(n, 'sheet-item')).length > 2, name); }
+  fire(button(sheet(), 'Отлично'), 'click', { currentTarget: button(sheet(), 'Отлично') }); await tick(500);
+  assert.equal(b.state.settings.seenNew, t.WHATS_NEW.id);
+  doc.body.children = []; t.showWhatsNew(); assert.equal(sheet(), undefined);
+});
+
+test('обновление: описание выпуска — пункты без чужой разметки, экран показывает ход', async () => {
+  const { t, main, doc } = await boot();
+  t.S.platform = 'win32';
+  t.S.update = { current: '2.1.0', latest: '2.2.0', available: true, assetName: 'uniconnect-windows-setup.exe', size: 9e7, url: 'https://github.com/x', date: '2027-01-02T00:00:00Z', notes: '## Новое\n\n- **Быстрее** в `2` раза\n- [ссылка](https://x) <img src=x onerror=alert(1)>\n\n| a | b |\n|---|---|\n\nАбзац' };
+  t.setPage('settings'); t.draw();
+  const box = all(main, (n) => hasCls(n, 'upd-notes'))[0];
+  assert.deepEqual(box.children.map((x) => [x.className, x.textContent.trim()]), [['upd-h', 'Новое'], ['upd-li', 'Быстрее в 2 раза'], ['upd-li', 'ссылка'], ['upd-p', 'Абзац']]);
+  assert.ok(button(main, 'Обновить'));
+  t.S.update = { ...t.S.update, busy: true, progress: .4 }; t.updShow();
+  const screen = all(doc.body, (n) => hasCls(n, 'upd-screen'))[0];
+  assert.match(screen.textContent, /Обновляюсь до 2\.2\.0[\s\S]*40%/);
+  t.S.update = { ...t.S.update, busy: false, ready: true }; t.updPaint();
+  assert.equal(all(screen, (n) => hasCls(n, 'done')).length, 1);
 });

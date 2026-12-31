@@ -1,5 +1,5 @@
 'use strict';
-/* Первый запуск, «Что нового» после обновления и быстрый поиск (Ctrl+K). */
+/* Первый запуск и быстрый поиск (Ctrl+K). «Что нового» — в news.js. */
 
 /* ================= мастер первого запуска ================= */
 const OB_STEPS = ['Привет', 'Компьютер', 'Оформление', 'Страна', 'Правила', 'Серверы', 'Готово'];
@@ -122,48 +122,6 @@ function pageWelcome() {
   }
   const dots = h('div', { class: 'ob-dots' }, OB_STEPS.map((name, i) => h('button', { class: 'ob-dot' + (i === wiz.step ? ' on' : i < wiz.step ? ' done' : ''), title: name, onclick: () => i < wiz.step && obGo(i) }, h('i'))));
   return [h('div', { class: 'ob' }, dots, h('div', { class: 'ob-stage s' + wiz.step + (wiz.dir < 0 ? ' back' : ''), key: wiz.step }, body))];
-}
-
-/* ================= «Что нового» после обновления ================= */
-const WHATS_NEW = {
-  id: '2.1.0',
-  title: 'UniConnect 2.1',
-  items: [
-    ['palette', 'Оформление под себя', 'Готовые образы, живой фон, значки, эффекты и свои иконки. Меню у часов и кнопки окна — в цветах темы.'],
-    ['help', 'Обучение и подсказки', 'Показ главных кнопок за минуту, уроки по темам и ответы на частые вопросы. Кнопка внизу меню слева.'],
-    ['shield', 'Правки без обрыва VPN', 'Zapret, приложения и маршруты меняются на ходу: VPN при этом продолжает работать, и настоящий IP не показывается.'],
-    ['routing', 'Наборы полнее', 'В наборы сервисов добавлены сотни доменов, адреса и программы. Google, Microsoft, Apple и страны работают сразу, без скачивания списков.'],
-    ['globe', 'Голос ChatGPT в браузере', 'Голосовой режим идёт тем же путём, что и сам ChatGPT. Список его адресов программа обновляет сама.'],
-    ['lock', 'Защита от утечек', 'Выбранные программы, сервисы и сайты не выйдут в интернет мимо VPN. Настройки → Соединение.'],
-    ['bolt', 'Zapret берёт и программу', 'Выбранный сервис обходится целиком: сайт, адреса серверов и сама программа со всеми процессами.'],
-    ['send', 'Telegram без прокси', 'Включите в Zapret сервис Telegram и просто откройте программу. Прокси в самом Telegram не нужен: UniConnect ведёт его через WebSocket.'],
-    ['servers', 'Выбор сервера не теряется', 'Сервер пропал из подписки — маршрут временно идёт через общий VPN, а ваш выбор вернётся вместе с сервером.'],
-    ['sliders', 'Простой режим', 'В меню простого режима появилась «Маршрутизация».'],
-  ],
-};
-function showWhatsNew(force = false) {
-  if (document.querySelector('.sheet-wrap')) return;
-  if (!force && (S.settings.seenNew === WHATS_NEW.id || !S.settings.onboarded)) return;
-  const close = () => {
-    wrap.classList.add('out');
-    setTimeout(() => wrap.remove(), 380);
-    if (S.settings.seenNew !== WHATS_NEW.id) { S.settings.seenNew = WHATS_NEW.id; patchSettings({ seenNew: WHATS_NEW.id }); }
-  };
-  const wrap = h('div', { class: 'sheet-wrap', onclick: (e) => { if (e.target === wrap) close(); } },
-    h('div', { class: 'sheet' },
-      h('div', { class: 'sheet-glow' }),
-      h('div', { class: 'sheet-head' }, h('span', { class: 'sheet-badge' }, icon('sparkles', 26)),
-        h('div', {}, h('div', { class: 'label', style: 'margin:0 0 4px' }, `Обновление · v${S.version ?? ''}`), h('h1', { style: 'margin:0' }, WHATS_NEW.title))),
-      h('div', { class: 'sheet-list' }, WHATS_NEW.items.map(([ico, title, text], i) => h('div', { class: 'sheet-item', style: `--i:${i}` },
-        h('span', { class: 'sec-ico' }, icon(ico, 20)), h('div', {}, h('div', { class: 'title' }, title), h('div', { class: 'sub' }, text))))),
-      h('div', { class: 'flex sheet-foot' },
-        h('button', { class: 'btn', onclick: () => { close(); go('set-look'); } }, icon('palette', 16), ' Настроить вид'),
-        h('button', { class: 'btn', onclick: () => { close(); go('learn'); } }, icon('help', 16), ' Обучение'),
-        h('div', { class: 'grow' }),
-        h('button', { class: 'btn primary big', onclick: (e) => { const r = e.currentTarget.getBoundingClientRect(); connectFx(r.left + r.width / 2, r.top, 'confetti'); close(); } }, 'Отлично', icon('arrow', 18)))));
-  document.body.append(wrap);
-  const onKey = (e) => { if (e.key === 'Escape') { close(); removeEventListener('keydown', onKey); } };
-  addEventListener('keydown', onKey);
 }
 
 /* ================= быстрый поиск: Ctrl+K ================= */

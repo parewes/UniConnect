@@ -130,6 +130,13 @@ type uiState struct {
 	busy, done, failed          bool
 	showChecks                  bool
 	auto                        bool // тихое обновление из программы: начать сразу, по окончании запустить UniConnect
+
+	// новое окно (look.go)
+	head, sub string
+	steps     []string    // что делает установка, по порядку
+	step      int         // какой шаг идёт
+	news      [][3]string // значок, название, пояснение
+	others    []string    // найденные чужие обходы блокировок
 }
 
 type ui struct {
@@ -327,7 +334,11 @@ func (u *ui) update(f func(s *uiState)) {
 	u.st.Lock()
 	f(u.st)
 	u.st.Unlock()
-	pPostMessage.Call(u.hwnd, wmApp, 0, 0)
+	if u.hwnd != 0 {
+		pPostMessage.Call(u.hwnd, wmApp, 0, 0)
+	} else if l := theLook; l != nil {
+		l.w.Do(func() { l.dirty = true })
+	}
 }
 
 func checked(h uintptr) bool { return send(h, bmGetCheck, 0, 0) == 1 }
@@ -410,8 +421,8 @@ func runUI(st *uiState, onInstall func(), onFinish func(bool), title string) {
 	big, _, _ := pLoadImage.Call(hInst, 1, 1, 64, 64, 0)   // крупный значок в шапке
 	cursor, _, _ := pLoadCursor.Call(0, 32512)
 	white, _, _ := pGetStockObject.Call(0)
-	u := &ui{st: st, onInstall: onInstall, onFinish: onFinish, white: white}
-	theUI = u
+	u := theUI
+	u.onInstall, u.onFinish, u.white = onInstall, onFinish, white
 	cls := win.U("UniConnectSetup")
 	wc := wndClassEx{WndProc: syscall.NewCallback(wndProc), Instance: hInst, Icon: icon, IconSm: icon, Cursor: cursor, Background: 6, ClassName: cls}
 	wc.Size = uint32(unsafe.Sizeof(wc))

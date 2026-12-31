@@ -498,7 +498,7 @@ func run(dir string) error {
 		return err
 	}
 	defer stop()
-	p, err := startProgram(dir, tmp, nil)
+	p, err := startProgram(dir, tmp, map[string]any{"antiCheatDirect": true}) // сама программа этого не навязывает: выбирает человек
 	if err != nil {
 		return err
 	}

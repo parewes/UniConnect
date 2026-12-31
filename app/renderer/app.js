@@ -1141,10 +1141,7 @@ function refreshHome() {
       h('span', { class: 'sec-ico' }, icon('download', 20)),
       h('div', { class: 'grow' }, h('div', { class: 'title' }, `Вышел UniConnect ${u.latest}`),
         h('div', { class: 'sub' }, u.busy ? `Скачиваю… ${Math.round((u.progress ?? 0) * 100)}%` : u.ready ? 'Обновление скачано и готово к установке. Серверы и настройки сохранятся' : 'Новая версия на GitHub. Обновление займёт минуту, серверы и настройки сохранятся')),
-      !u.busy && h('button', { class: 'btn primary small', onclick: safe(async () => {
-        if (S.status.state === 'on' && !(await ask('Обновление закроет программу и VPN на минуту, потом UniConnect откроется уже новой версией. Продолжить?', { ok: 'Обновить' }))) return;
-        const r = await call('installUpdate'); toast(r?.started ? 'Устанавливаю… UniConnect перезапустится сам' : 'Открыл страницу выпуска');
-      }) }, u.ready ? 'Установить' : 'Обновить'),
+      !u.busy && h('button', { class: 'btn primary small', onclick: updInstall }, u.ready ? 'Установить' : 'Обновить'),
       h('button', { class: 'btn small', onclick: () => { page = 'settings'; enter = true; draw(); } }, 'Что нового'),
       h('button', { class: 'chip-x', title: 'Скрыть до следующей версии', onclick: () => { try { localStorage.setItem('updDismiss', u.latest); } catch { /* ignore */ } HM.sig.banners = null; refreshHome(); } }, '×')));
     if (S.guardFw && st.state !== 'connecting') kids.push(h('div', { class: 'banner warn' },
@@ -2306,42 +2303,7 @@ function aboutCard() {
     h('div', { class: 'sub', style: 'margin-top:8px' }, 'Программа для личного некоммерческого использования. UniConnect не продаёт серверы и не собирает ваши данные: всё хранится только на этом компьютере.'));
 }
 
-let updBusy = false;
-let updNotes = true; // свёрнутое «Что нового» не должно раскрываться от каждой перерисовки
-// описание выпуска с GitHub (markdown) → простой текст: без звёздочек, решёток и обратных кавычек
-const mdPlain = (t) => String(t ?? '').split('\n').filter((l) => !/^\s*\|?\s*:?-{3,}/.test(l))
-  .map((l) => l.replace(/^#{1,6}\s*/, '').replace(/\*\*|__|`/g, '').replace(/^\s*[-*]\s+/, '• ').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/^\s*\|(.*)\|\s*$/, (m, x) => x.split('|').map((c) => c.trim()).join('  ·  ')))
-  .join('\n').replace(/\n{3,}/g, '\n\n').trim();
-function updateCard() {
-  const u = S.update ?? {};
-  const uc = { auto: true, autoInstall: false, ...(S.settings.updates ?? {}) };
-  const setU = (patch) => patchSettings({ updates: { ...uc, ...patch } });
-  const run = (fn) => safe(async () => { updBusy = true; draw(); try { await fn(); } finally { updBusy = false; draw(); } });
-  const pct = Math.round((u.progress ?? 0) * 100);
-  const when = u.checkedAt ? `проверено в ${new Date(u.checkedAt).toLocaleTimeString().slice(0, 5)}` : '';
-  const install = run(async () => {
-    if (S.status.state === 'on' && !(await ask('Обновление закроет программу и VPN на минуту, потом UniConnect откроется уже новой версией. Продолжить?', { ok: 'Обновить' }))) return;
-    const r = await call('installUpdate'); toast(r?.started ? 'Устанавливаю… UniConnect перезапустится сам' : 'Открыл страницу выпуска');
-  });
-  return h('div', { class: 'card stack upd-card' + (u.available ? ' has' : '') },
-    h('div', { class: 'sec-head' }, h('span', { class: 'sec-ico' }, icon(u.available ? 'download' : 'refresh', 20)),
-      h('div', { class: 'grow' }, h('h2', {}, 'Обновления'),
-        h('div', { class: 'sub' }, u.available ? `Вышла версия ${u.latest} · у вас ${u.current}` : u.error ? `Не удалось проверить: ${u.error}` : u.none ? `UniConnect ${u.current} · на GitHub пока нет выпусков` : u.latest ? `UniConnect ${u.current} — последняя версия${when ? ` · ${when}` : ''}` : `UniConnect ${u.current ?? ''}`)),
-      h('button', { class: 'btn small', disabled: updBusy || u.busy, onclick: run(async () => { const r = await call('checkUpdate'); toast(r.available ? `Доступна версия ${r.latest}` : r.error ? `GitHub: ${r.error}` : r.none ? 'На GitHub пока нет выпусков' : 'Стоит последняя версия', !!r.error); }) }, icon('refresh', 14), ' Проверить')),
-    u.available && h('div', { class: 'upd-box' },
-      h('div', { class: 'upd-ver' }, h('b', {}, `UniConnect ${u.latest}`), u.title && u.title !== u.latest && u.title !== `v${u.latest}` && h('span', { class: 'sub' }, ` · ${u.title}`)),
-      u.busy ? h('div', { class: 'upd-prog' }, h('i', { style: `width:${pct}%` }), h('span', {}, `Скачиваю… ${pct}%`))
-        : h('div', { class: 'flex', style: 'flex-wrap:wrap' },
-          S.platform === 'win32' && !u.assetName ? h('span', { class: 'sub' }, 'В этом выпуске нет установщика для Windows')
-            : h('button', { class: 'btn primary', disabled: updBusy, onclick: install }, icon('download', 16), u.ready ? ' Установить' : ' Скачать и установить'),
-          !u.ready && u.assetName && h('button', { class: 'btn', disabled: updBusy, onclick: run(async () => { await call('downloadUpdate'); toast('Скачано. Нажмите «Установить», когда удобно'); }) }, 'Только скачать'),
-          u.url && h('button', { class: 'btn small', onclick: () => openLink(u.url) }, 'Открыть на GitHub'),
-          u.size > 0 && h('span', { class: 'sub' }, `${(u.size / 2 ** 20).toFixed(1)} МБ`)),
-      u.notes && h('details', { open: updNotes, ontoggle: (e) => { updNotes = e.target.open; } }, h('summary', { class: 'sub' }, 'Что нового'), h('pre', { class: 'log upd-notes' }, mdPlain(u.notes)))),
-    Row('Проверять GitHub автоматически', 'При запуске и каждые 6 часов. Когда выйдет новая версия, придёт уведомление', Switch(uc.auto !== false, (v) => setU({ auto: v }))),
-    Row('Устанавливать обновления автоматически', uc.autoInstall ? 'Новая версия скачается и установится автоматически, когда VPN выключен (или сразу после отключения). Серверы и настройки сохраняются' : 'Новая версия скачается и установится автоматически, без кнопки', Switch(!!uc.autoInstall, (v) => setU({ autoInstall: v, auto: v ? true : uc.auto }))),
-    h('div', { class: 'flex' }, h('button', { class: 'btn small', onclick: () => openLink('https://github.com/parewes/UniConnect/releases') }, 'Все версии на GitHub')));
-}
+/* обновления — в update.js */
 const s0 = () => S.settings;
 
 let resetDownloads = false;
@@ -2614,7 +2576,7 @@ window.api.onEvent((name, payload) => {
       render();
     }
   }
-  else if (name === 'update') { if (S) { const was = S.update?.available; S.update = payload; if (page === 'settings' || page === 'home' || (payload?.available && !was)) render(); } }
+  else if (name === 'update') { if (S) { const was = S.update?.available; S.update = payload; updPaint(); if (page === 'settings' || page === 'home' || (payload?.available && !was)) render(); } }
   else if (name === 'ping') {
     if (S) {
       S.pings[payload.id] = payload.ms; (S.pingAt ??= {})[payload.id] = payload.at ?? Date.now(); (S.pingHow ??= {})[payload.id] = payload.how;

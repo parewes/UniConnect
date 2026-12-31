@@ -93,6 +93,9 @@ svg.ic :is(.i-b1, .i-b2, .i-b3) { transform-origin: 50% 100%; }
 :root[data-titlebar=own] .look-tabs { top: 4px; z-index: 7; } :root[data-titlebar=own] .look-tabs::before { inset-block-start: -44px; }
 :root[data-titlebar=own][data-garland=on] #winbar { top: 14px; }
 
+/* macOS: кнопки окна рисует система слева вверху (packaging/macos/App.swift) */
+:root[data-titlebar=mac] #side { padding-top: 40px; } :root[data-titlebar=mac] #main { padding-top: 34px; } :root[data-titlebar=mac] body.onboarding .ob { min-height: calc(100vh - 34px); }
+
 /* ---- эффекты поверх окна ---- */
 :root[data-scan=on] #app::after { content: ''; position: fixed; inset: 0; z-index: 40; pointer-events: none; background: repeating-linear-gradient(0deg, rgb(0 0 0 / .2) 0 1px, transparent 1px 3px), radial-gradient(ellipse at center, color-mix(in srgb, var(--accent) 5%, transparent), transparent 70%); }
 :root[data-scan=on] :is(h1, .timer, .spdv, .srvname, .stat .big) { text-shadow: 0 0 9px color-mix(in srgb, var(--accent) 60%, transparent); }

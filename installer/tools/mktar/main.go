@@ -49,7 +49,7 @@ func main() {
 			return nil
 		}
 		h.Typeflag, h.Size, h.Mode = tar.TypeReg, info.Size(), 0o644
-		if base := filepath.Base(rel); base == "UniConnect" || base == "uniconnect-core" || strings.HasSuffix(base, ".sh") {
+		if base := filepath.Base(rel); base == "UniConnect" || strings.HasPrefix(base, "uniconnect-core") || strings.HasSuffix(base, ".sh") {
 			h.Mode = 0o755
 		}
 		must(tw.WriteHeader(h))

@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -194,6 +195,18 @@ func (s *Server) api() map[string]apiFn {
 		"routeWhy":        func(a L) (any, error) { return b.Explain(marg(a, 0)) },
 		"logReport":       func(L) (any, error) { return b.LogReport(), nil },
 		"zapretCommand":   func(L) (any, error) { return b.zapret.Describe() },
+		"zapretOthers":    func(L) (any, error) { return ToL(otherZapret(b.core.RootDir)), nil },
+		"zapretStopOthers": func(L) (any, error) {
+			if !isAdmin() {
+				return nil, errors.New("Нужны права администратора: закройте UniConnect и запустите его заново.")
+			}
+			err := stopOtherZapret(b.core.RootDir)
+			if err == nil {
+				b.Log("Сторонний обход блокировок выключен: его служба больше не запускается сама.")
+				b.zapret.SyncWatch() // теперь наш модуль может занять драйвер
+			}
+			return ToL(otherZapret(b.core.RootDir)), err
+		},
 	}
 }
 

@@ -1,85 +1,216 @@
-# Установщик Windows (версия на Go) с ядром UniConnect Core внутри. Запуск вручную: Actions → release → Run workflow.
-# Релизы выпускаются из проверенной на Windows сборки, поэтому тег сам по себе ничего не пересобирает и не заменяет.
-# Поле tag — приложить собранный установщик и SHA256SUMS к существующему релизу (файлы с теми же именами заменятся).
-# Windows (x64, ARM64), Linux и macOS (x64, ARM64) собираются из одного кода (desktop/build-all.sh). Android — отдельно (android.yml).
+# Сборка выпуска: Windows, Linux и macOS (x64 и ARM64) с тремя профилями собственного ядра.
+# Каждый пакет запускается на настоящей машине своей системы, установщик ставится поверх выпущенной 2.0.0.
+# Тег v* выкладывает выпуск, и только если прошло всё. Отправка в ветку native-2.1 делает то же самое, но ничего не выкладывает.
+# Ядро берётся по тому же тегу из parewes/uniconnect-core, для ветки — из native-2.1. Android — отдельно (android.yml).
 name: release
 on:
+  push:
+    tags: ['v*']
+    branches: [native-2.1]
+    paths-ignore: ['**.md']
   workflow_dispatch:
-    inputs:
-      tag:
-        description: 'Приложить к релизу (тег, например v2.1.0). Пусто — только артефакт сборки'
-        required: false
-        default: ''
-      core_ref:
-        description: 'Ветка или тег parewes/uniconnect-core'
-        required: false
-        default: 'main'
 permissions:
-  contents: write
+  contents: read
+env:
+  CORE_REF: ${{ github.ref_type == 'tag' && github.ref_name || 'native-2.1' }}
+  # вывод для пометок: их видно без входа в GitHub
+  TELL: |
+    esc() { cut -c1-900 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}'; }
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:
           repository: parewes/uniconnect-core
-          ref: ${{ inputs.core_ref }}
+          ref: ${{ env.CORE_REF }}
           path: core-src
       - uses: actions/setup-go@v5
         with:
-          go-version-file: core-src/go.mod
+          go-version: '1.27.5'
           cache-dependency-path: |
             core-src/go.sum
             desktop/go.sum
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Tests
+      - name: No personal data
+        run: python3 scripts/clean.py
+      - name: Build all systems
         run: |
-          (cd app && node --test)
-          node desktop/logic/testdata/gen-fixtures.mjs > desktop/logic/testdata/fixtures.json
-          (cd desktop && go test ./...)
-      # Zapret 2 (winws2 + WinDivert, сборка v1.0.8) лежит в репозитории, в zapret/: заменять её свежей загрузкой нельзя —
-      # прежний шаг с Flowseal затирал её старой версией (winws). Обновлять сборку — отдельным коммитом.
-      - name: Build all platforms
-        run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq zip python3
-          cd desktop && CORE_SRC="$GITHUB_WORKSPACE/core-src" bash build-all.sh
+          eval "$TELL"
+          cd desktop
+          CORE_SRC="$GITHUB_WORKSPACE/core-src" bash build-all.sh > ../build.log 2>&1 || { cat ../build.log; echo "::error title=build::$(tail -n 25 ../build.log | esc)"; exit 1; }
+          cat ../build.log
+          echo "::notice title=files::$(cd dist/release && for f in *; do echo "$(stat -c %s "$f") $f"; done | awk '{printf "%.1f MiB %s%%0A", $1/1048576, $2}')"
       - uses: actions/upload-artifact@v4
         with:
-          name: release
+          name: packages
           path: desktop/dist/release/*
-      - name: Attach to release
-        if: inputs.tag != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          cd desktop/dist/release
-          # x64-установщик первым: старые версии программы берут первый подходящий файл
-          gh release upload "${{ inputs.tag }}" uniconnect-windows-setup.exe --clobber --repo "$GITHUB_REPOSITORY"
-          gh release upload "${{ inputs.tag }}" uniconnect-windows-arm64-setup.exe UniConnect-*.zip UniConnect-*.tar.gz SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
 
-  macos-dmg:
+  run:
     needs: build
-    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, pkg: linux-x64 }
+          - { os: ubuntu-24.04-arm, pkg: linux-arm64 }
+          - { os: macos-15-intel, pkg: macos-x64 }
+          - { os: macos-15, pkg: macos-arm64 }
+          - { os: windows-2025, pkg: windows-x64 }
+          - { os: windows-11-arm, pkg: windows-arm64 }
+    name: run ${{ matrix.pkg }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      # сервер в проверках — прежнее ядро: клиент проверяется с чужой реализацией протокола, а не сам с собой
+      - uses: actions/checkout@v4
+        with:
+          repository: parewes/uniconnect-core
+          ref: own-engine
+          path: server
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.5'
+          cache-dependency-path: |
+            desktop/go.sum
+            server/go.sum
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: packages
+      - name: Prepare
+        run: |
+          mkdir pkg
+          case "${{ matrix.pkg }}" in
+            windows-*) unzip -q packages/UniConnect-*-${{ matrix.pkg }}.zip -d pkg ;;
+            *) tar -xzf packages/UniConnect-*-${{ matrix.pkg }}.tar.gz -C pkg ;;
+          esac
+          ext=; [ "$RUNNER_OS" = Windows ] && ext=.exe
+          (cd server && CGO_ENABLED=0 go build -trimpath -tags "$(cat BUILD_TAGS)" -ldflags "$(cat BUILD_LDFLAGS)" -o "../smoke-server$ext" .)
+          s="$PWD/smoke-server$ext"; [ "$RUNNER_OS" = Windows ] && s=$(cygpath -w "$s")
+          echo "SMOKE_SERVER=$s" >> "$GITHUB_ENV"
+          (cd desktop && CGO_ENABLED=0 go build -o "../smoke$ext" ./tools/smoke)
+      - name: A site opens through the VPN
+        run: |
+          eval "$TELL"; bad=0
+          ./smoke -dir pkg/UniConnect > s.log 2>&1 || bad=1
+          cat s.log
+          kind=notice; [ $bad = 0 ] || kind=error
+          echo "::$kind title=${{ matrix.pkg }}::$(tail -n 30 s.log | esc)"
+          exit $bad
+      # Туннель: через него идёт машина целиком, правки на ходу не должны его рвать, а выключение — оставлять следы.
+      - name: The tunnel and changes on the fly
+        if: success() || failure()
+        run: |
+          eval "$TELL"; bad=0
+          if [ "$RUNNER_OS" = Windows ]; then ./smoke -dir pkg/UniConnect -live > l.log 2>&1 || bad=1
+          else sudo -E ./smoke -dir pkg/UniConnect -live > l.log 2>&1 < /dev/null || bad=1; fi
+          set +e
+          kind=notice; [ $bad = 0 ] || kind=error
+          echo "::$kind title=tunnel ${{ matrix.pkg }}::$(tail -n 45 l.log | esc)"
+          sleep 1; cat l.log
+          exit $bad
+      - name: The .deb package
+        if: (success() || failure()) && runner.os == 'Linux'
+        run: |
+          eval "$TELL"; bad=0
+          { sudo apt-get install -y ./packages/uniconnect-*-${{ matrix.pkg }}.deb && getcap /opt/UniConnect/bin/* && ls -l /usr/bin/uniconnect && ./smoke -dir /opt/UniConnect && sudo apt-get remove -y uniconnect && [ ! -e /opt/UniConnect/UniConnect ]; } > d.log 2>&1 || bad=1
+          cat d.log
+          kind=notice; [ $bad = 0 ] || kind=error
+          echo "::$kind title=deb ${{ matrix.pkg }}::$(tail -n 20 d.log | esc)"
+          exit $bad
+
+  # Так обновляются люди: стоит выпущенная 2.0.0 с настройками и работающим Zapret, поверх ставится новая.
+  update:
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: release
-          path: desktop/dist/release
-      - name: Package Apple Silicon app as DMG
-        run: bash packaging/macos/build-dmg.sh desktop/dist/release/UniConnect-2.1.0-macos-arm64.tar.gz desktop/dist/release
+          name: packages
+          path: packages
+      - name: From 2.0.0
+        shell: pwsh
+        run: ./installer/test-update.ps1 -New packages/uniconnect-windows-setup.exe
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: UniConnect-2.1.0-macos-arm64-dmg
+          name: update-pictures
+          path: update-*.png
+
+  mac-app:
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: packages
+      - name: UniConnect.app and the images
+        run: |
+          eval "$TELL"
+          for a in arm64 x64; do bash packaging/macos/build-dmg.sh packages/UniConnect-*-macos-$a.tar.gz dmg > "$a.log" 2>&1 || { cat "$a.log"; echo "::error title=app $a::$(tail -n 30 "$a.log" | esc)"; exit 1; }; done
+          ls -l dmg
+      - name: The app opens
+        run: |
+          eval "$TELL"; bad=0
+          hdiutil attach -quiet -mountpoint /tmp/uc dmg/UniConnect-*-macos-arm64.dmg
+          cp -R /tmp/uc/UniConnect.app /Applications/
+          codesign --verify --strict /Applications/UniConnect.app || bad=1
+          UNICONNECT_SHOT="$PWD/app.png" /Applications/UniConnect.app/Contents/MacOS/UniConnect > app.log 2>&1 &
+          for i in $(seq 60); do curl -fs http://127.0.0.1:17890/ping && break; sleep 1; done
+          sleep 12
+          curl -fs http://127.0.0.1:17890/ping > /dev/null || bad=1
+          [ -s app.png ] || bad=1
+          osascript -e 'tell application "UniConnect" to quit' || pkill -f MacOS/UniConnect
+          sleep 6
+          if pgrep -fl Resources/UniConnect; then echo "the program is still running"; bad=1; fi
+          set +e; cat app.log
+          [ $bad = 0 ] && echo "::notice title=app::opens, answers and quits" || echo "::error title=app::$(tail -n 30 app.log | esc)"
+          exit $bad
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac-app
           path: |
-            desktop/dist/release/UniConnect-2.1.0-macos-arm64.dmg
-            desktop/dist/release/UniConnect-2.1.0-macos-arm64.dmg.sha256
-      - name: Attach DMG to release
-        if: inputs.tag != ''
+            dmg/*
+            app.png
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: [run, update, mac-app]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: out
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac-app
+          path: mac
+      - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ inputs.tag }}" desktop/dist/release/UniConnect-2.1.0-macos-arm64.dmg desktop/dist/release/UniConnect-2.1.0-macos-arm64.dmg.sha256 --clobber --repo "$GITHUB_REPOSITORY"
-
+        run: |
+          mv mac/dmg/*.dmg out/
+          (cd out && sha256sum uniconnect-windows-setup.exe $(ls | grep -v -e '^uniconnect-windows-setup.exe$' -e '^SHA256SUMS$') > SHA256SUMS && cat SHA256SUMS)
+          notes="docs/releases/$GITHUB_REF_NAME.md"
+          [ -s "$notes" ]
+          gh release create "$GITHUB_REF_NAME" --draft --title "UniConnect ${GITHUB_REF_NAME#v}" --notes-file "$notes" --verify-tag
+          # x64-установщик первым: старые версии программы берут первый подходящий файл
+          gh release upload "$GITHUB_REF_NAME" out/uniconnect-windows-setup.exe
+          gh release upload "$GITHUB_REF_NAME" $(ls out/* | grep -v '/uniconnect-windows-setup.exe$')
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest

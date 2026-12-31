@@ -9,11 +9,15 @@ import (
 	"archive/zip"
 	"bytes"
 	_ "embed"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/parewes/UniConnect/desktop/otherzapret"
+	draw "github.com/parewes/UniConnect/desktop/traymenu"
 
 	"uniconnect/installer/win"
 )
@@ -63,44 +67,86 @@ func install(auto bool) {
 	_, statErr := os.Stat(filepath.Join(dir, "app", "server.js"))
 	_, goErr := os.Stat(filepath.Join(dir, "UniConnect.exe"))
 	update := statErr == nil || goErr == nil
+	others := otherzapret.Find(dir)
 	st := &uiState{progress: -1, showChecks: true, button: win.L("Установить", "Install"), title: win.L("Установка UniConnect ", "Install UniConnect ") + version,
-		text: win.L("VPN-клиент для Windows: своё ядро в трёх вариантах, Zapret, WARP, веб-панель.\n\nПапка установки:\n", "VPN client for Windows: a core of its own in three editions, Zapret, WARP, web panel.\n\nInstall folder:\n") + dir}
+		text: win.L("VPN-клиент для Windows: своё ядро в трёх вариантах, Zapret, WARP, веб-панель.\n\nПапка установки:\n", "VPN client for Windows: a core of its own in three editions, Zapret, WARP, web panel.\n\nInstall folder:\n") + dir,
+		head: win.L("Установка UniConnect", "Install UniConnect"), sub: dir}
 	if update {
 		st.title = win.L("Обновление UniConnect до ", "Update UniConnect to ") + version
 		st.text = win.L("UniConnect уже установлен. Программа обновится, ваши серверы и настройки останутся на месте.\n\nПапка:\n", "UniConnect is already installed. It will be updated, your servers and settings stay in place.\n\nFolder:\n") + dir
 		st.button = win.L("Обновить", "Update")
+		st.head, st.sub = win.L("Обновление до ", "Update to ")+version, win.L("Серверы, подписки и настройки останутся на месте", "Your servers, subscriptions and settings stay in place")
+	}
+	st.news = [][3]string{
+		{"palette", win.L("Оформление под себя", "A look of your own"), win.L("Готовые образы, живой фон, значки и эффекты", "Ready styles, live backgrounds, icons and effects")},
+		{"help", win.L("Обучение за минуту", "A one-minute tour"), win.L("Программа сама покажет, что где находится", "The app shows where everything is")},
+		{"chip", win.L("Собственное ядро", "A core of its own"), win.L("Три варианта на выбор вместо трёх чужих движков", "Three editions instead of three engines of others")},
+		{"bolt", win.L("Новый Zapret", "New Zapret"), win.L("Сам подбирает способ, без winws и файлов BAT", "Finds the way by itself, without winws and BAT files")},
+	}
+	for _, f := range others {
+		st.others = append(st.others, f.Name)
 	}
 	st.auto = auto
-	var u *ui
+	u := &ui{st: st}
+	theUI = u
+	options := func() (desktop, zapret bool) {
+		if l := theLook; l != nil {
+			return l.desktop, l.zapret
+		}
+		return checked(u.desktop), true
+	}
 	onInstall := func() {
-		u = theUI
-		desktop := checked(u.desktop)
+		desktop, zapret := options()
+		if auto { // обновление из программы: ярлыков не добавляем, а чужой обход трогаем, только если Zapret включён и в UniConnect
+			_, err := os.Stat(desktopLink())
+			desktop, zapret = err == nil, ownZapretOn(dir)
+		}
+		off := others
+		if !zapret {
+			off = nil
+		}
 		u.update(func(s *uiState) {
 			s.busy, s.showChecks, s.progress, s.status, s.failed = true, false, 0, win.L("Подготовка…", "Preparing…"), false
+			s.step, s.steps = 0, stepNames(len(off) > 0)
+			if update {
+				s.head = win.L("Обновляю UniConnect", "Updating UniConnect")
+			} else {
+				s.head = win.L("Устанавливаю UniConnect", "Installing UniConnect")
+			}
 		})
 		go func() {
-			err := doInstall(dir, desktop, func(stage string, p float64) {
-				u.update(func(s *uiState) { s.status = stage; s.progress = int(p * 1000) })
+			err := doInstall(dir, desktop, off, func(step int, stage string, p float64) {
+				u.update(func(s *uiState) { s.step, s.status, s.progress = step, stage, int(p*1000) })
 			})
 			u.update(func(s *uiState) {
 				s.busy = false
 				if err != nil {
 					s.failed, s.progress, s.showChecks = true, -1, true
-					s.status = win.L("Не получилось. Проверьте интернет и нажмите «Повторить».", "Failed. Check your internet connection and press “Retry”.")
+					s.head, s.sub = win.L("Не получилось", "It did not work"), win.L("Прежняя версия и настройки не пострадали", "The previous version and settings are intact")
+					s.status = err.Error()
 					s.button = win.L("Повторить", "Retry")
 					return
 				}
 				s.done, s.progress = true, 1000
 				s.title = win.L("UniConnect установлен", "UniConnect is installed")
 				s.text = win.L("Готово. UniConnect есть в меню «Пуск»"+map[bool]string{true: " и на рабочем столе", false: ""}[desktop]+".\n\nПри запуске Windows попросит права администратора: они нужны для TUN, Zapret и аварийного отключения.", "Done. UniConnect is in the Start menu"+map[bool]string{true: " and on the desktop", false: ""}[desktop]+".\n\nWhen it starts, Windows asks for administrator rights: they are needed for TUN, Zapret and the kill switch.")
+				s.head, s.sub = win.L("Готово!", "Done!"), win.L("UniConnect "+version+" установлен. Приятного пользования", "UniConnect "+version+" is installed. Enjoy")
 				s.status = ""
 				s.button = win.L("Готово", "Finish")
+				if theLook != nil && theLook.launch {
+					s.button = win.L("Открыть UniConnect", "Open UniConnect")
+				}
 			})
 			if err == nil && auto {
-				time.Sleep(700 * time.Millisecond)
-				pPostMessage.Call(u.hwnd, wmCommand, idInstall, 0) // «Готово»: запустить UniConnect и закрыть окно
+				if l := theLook; l != nil {
+					time.Sleep(1100 * time.Millisecond)
+					l.w.Do(l.press)
+				} else {
+					time.Sleep(700 * time.Millisecond)
+					pPostMessage.Call(u.hwnd, wmCommand, idInstall, 0) // «Готово»: запустить UniConnect и закрыть окно
+				}
 			}
-			if err != nil {
+			if err != nil && theLook == nil {
 				win.MessageBox(u.hwnd, win.L("Установка не завершена:\n\n", "Installation did not finish:\n\n")+err.Error(), "UniConnect", win.MB_OK|win.MB_ICONERROR)
 			}
 		}()
@@ -112,17 +158,57 @@ func install(auto bool) {
 			}
 		}
 	}
-	runUI(st, onInstall, onFinish, win.L("Установка UniConnect", "UniConnect Setup"))
+	title := win.L("Установка UniConnect", "UniConnect Setup")
+	if !draw.Plain() && openLook(st, title, onInstall, onFinish) == nil {
+		return
+	}
+	runUI(st, onInstall, onFinish, title)
 }
 
-func doInstall(dir string, desktop bool, progress func(string, float64)) error {
-	step := func(from, to float64) func(string, float64) {
-		return func(s string, p float64) { progress(s, from+(to-from)*p) }
-	}
-	progress(win.L("Закрываю запущенный UniConnect…", "Closing running UniConnect…"), 0.01)
-	stopRunning(dir)
+func desktopLink() string {
+	return filepath.Join(os.Getenv("USERPROFILE"), "Desktop", "UniConnect.lnk")
+}
 
-	progress(win.L("Копирую файлы…", "Copying files…"), 0.03)
+// ownZapretOn — включён ли Zapret в самом UniConnect: работать вместе с другим он не сможет.
+func ownZapretOn(dir string) bool {
+	b, err := os.ReadFile(filepath.Join(dir, "config", "state.json"))
+	if err != nil {
+		return false
+	}
+	var s struct {
+		Zapret struct {
+			Enabled bool `json:"enabled"`
+		} `json:"zapret"`
+	}
+	return json.Unmarshal(b, &s) == nil && s.Zapret.Enabled
+}
+
+// шаги установки, как их видит человек
+const (
+	stepClose = iota
+	stepZapret
+	stepFiles
+	stepLinks
+)
+
+func stepNames(other bool) []string {
+	zapret := win.L("Выключаю прежний Zapret", "Switching the previous Zapret off")
+	if other {
+		zapret = win.L("Выключаю прежний и сторонний Zapret", "Switching every other Zapret off")
+	}
+	return []string{win.L("Закрываю UniConnect", "Closing UniConnect"), zapret, win.L("Копирую файлы", "Copying files"), win.L("Ярлыки и список программ", "Shortcuts and the list of apps")}
+}
+
+func doInstall(dir string, desktop bool, others []otherzapret.Found, progress func(int, string, float64)) error {
+	step := func(from, to float64) func(string, float64) {
+		return func(s string, p float64) { progress(stepFiles, s, from+(to-from)*p) }
+	}
+	progress(stepClose, win.L("Закрываю запущенный UniConnect…", "Closing running UniConnect…"), 0.03)
+	stopRunning(dir)
+	progress(stepZapret, win.L("Освобождаю драйвер…", "Releasing the driver…"), 0.12)
+	stopZapret(dir, others)
+
+	progress(stepFiles, win.L("Копирую файлы…", "Copying files…"), 0.2)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf(win.L("не могу создать папку %s: %w", "cannot create folder %s: %w"), dir, err)
 	}
@@ -138,7 +224,11 @@ func doInstall(dir string, desktop bool, progress func(string, float64)) error {
 		}
 		return false
 	}
-	if err := win.Unzip(zr, dir, true, keep, func(p float64) { step(0.03, 0.12)(win.L("Копирую файлы…", "Copying files…"), p) }); err != nil {
+	last := 0.9
+	if !goPayload() {
+		last = 0.3
+	}
+	if err := win.Unzip(zr, dir, true, keep, func(p float64) { step(0.2, last)(win.L("Копирую файлы…", "Copying files…"), p) }); err != nil {
 		return fmt.Errorf(win.L("не удалось скопировать файлы: %w", "could not copy files: %w"), err)
 	}
 	self, _ := os.Executable()
@@ -156,23 +246,21 @@ func doInstall(dir string, desktop bool, progress func(string, float64)) error {
 			os.Remove(filepath.Join(dir, "bin", "uniconnect-core.exe"))
 		}
 	} else if win.ElectronReady(dir) {
-		progress(win.L("Окно приложения уже скачано", "App window already downloaded"), 0.9)
 		if err := win.RefreshStub(dir); err != nil {
 			return err
 		}
-	} else if err := win.InstallElectron(dir, step(0.12, 0.92)); err != nil {
+	} else if err := win.InstallElectron(dir, step(0.3, 0.92)); err != nil {
 		return err
 	}
 
-	progress(win.L("Создаю ярлыки…", "Creating shortcuts…"), 0.95)
+	progress(stepLinks, win.L("Создаю ярлыки…", "Creating shortcuts…"), 0.95)
 	if err := shortcuts(dir, desktop); err != nil {
 		return fmt.Errorf(win.L("ярлыки: %w", "shortcuts: %w"), err)
 	}
-	progress(win.L("Готово", "Done"), 1)
+	progress(stepLinks, win.L("Готово", "Done"), 1)
 	return nil
 }
 
-// Закрыть UniConnect из этой папки (окно, ядра, winws), иначе файлы заняты
 // goPayload — внутри установщика версия на Go (нет app/server.js).
 func goPayload() bool {
 	zr, err := zip.NewReader(bytes.NewReader(payload), int64(len(payload)))
@@ -187,16 +275,28 @@ func goPayload() bool {
 	return true
 }
 
-// Заодно выключаем Zapret (winws и драйвер WinDivert держат файлы в zapret\bin); после запуска новой версии
-// программа включит его снова, если он был включён в настройках.
+// stopRunning закрывает UniConnect из этой папки (окно и ядра), иначе файлы заняты.
 func stopRunning(dir string) {
 	win.PowerShell(`schtasks /End /TN "UniConnect Service" 2>$null | Out-Null`)
 	win.PowerShell(`$d = ` + win.PSQuote(dir) + `
 Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($d, [StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force -ErrorAction SilentlyContinue
-Get-Process UniConnect, uniconnect-core, winws, winws2 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-sc.exe stop WinDivert 2>$null | Out-Null
+Get-Process UniConnect, uniconnect-core -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 ` + win.ProxyBack(dir))
-	time.Sleep(1500 * time.Millisecond)
+}
+
+// stopZapret выключает прежний Zapret из папки UniConnect (winws и драйвер WinDivert держат там файлы) и, если это выбрано, поставленный
+// отдельно. После запуска новой версии обходом занимается её собственный модуль.
+func stopZapret(dir string, others []otherzapret.Found) {
+	win.PowerShell(`$d = ` + win.PSQuote(dir) + `
+Get-Process winws, winws2 -ErrorAction SilentlyContinue | Where-Object { -not $_.Path -or $_.Path.StartsWith($d, [StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force -ErrorAction SilentlyContinue`)
+	if len(others) > 0 {
+		_ = otherzapret.Stop(dir, others)
+	}
+	if len(otherzapret.Find(dir)) == 0 { // драйвер больше никому не нужен
+		win.PowerShell(`sc.exe stop WinDivert 2>$null | Out-Null
+sc.exe stop WinDivert14 2>$null | Out-Null`)
+	}
+	time.Sleep(1200 * time.Millisecond)
 }
 
 func dirSizeKB(dir string) int64 {
@@ -268,7 +368,7 @@ if (Test-Path $st) {
 netsh advfirewall firewall delete rule name=UniConnect-KillSwitch | Out-Null
 netsh advfirewall firewall delete rule name=UniConnect-Guard | Out-Null
 # Zapret: драйвер WinDivert, который запускал winws.exe
-Get-Process winws, winws2 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+Get-Process winws, winws2 -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($d, [StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force -ErrorAction SilentlyContinue
 sc.exe stop WinDivert 2>$null | Out-Null
 sc.exe delete WinDivert 2>$null | Out-Null
 # кэш и данные окна приложения (Electron)

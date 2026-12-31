@@ -71,7 +71,7 @@ test('значки: каждый вызванный есть в наборе, и
 });
 
 test('постоянные анимации меняют только положение и прозрачность: страница из-за них не перерисовывается', async () => {
-  const css = (await Promise.all(['style.css', 'premium.css', 'looks.css'].map(read))).join('\n').replace(/\/\*[\s\S]*?\*\//g, '');
+  const css = (await Promise.all(['style.css', 'premium.css', 'looks.css', 'learn.css', 'news.css'].map(read))).join('\n').replace(/\/\*[\s\S]*?\*\//g, '');
   const frames = Object.fromEntries([...css.matchAll(/@keyframes ([\w-]+) \{((?:[^{}]|\{[^{}]*\})*)\}/g)].map((m) => [m[1], m[2]]));
   const endless = new Set([...css.matchAll(/animation: ([^;}]+)/g)].flatMap((m) => m[1].split(/,(?![^(]*\))/)).filter((a) => a.includes('infinite')).map((a) => a.trim().split(' ')[0]));
   assert.ok(endless.size > 10, plain([...endless]).join());

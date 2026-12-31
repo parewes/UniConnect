@@ -1,0 +1,36 @@
+/* «Что нового» (news.js) и обновление (update.js) */
+.sheet.news { width: min(820px, 100%); display: flex; flex-direction: column; overflow: hidden; padding-bottom: 16px; }
+.sheet.news .sheet-head { flex: none; }
+.news-main { position: relative; flex: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.news-card { position: relative; overflow: hidden; display: flex; flex-direction: column; align-items: flex-start; gap: 5px; padding: 15px 15px 13px; text-align: left; font: inherit; color: var(--text); cursor: pointer; border-radius: calc(var(--radius) + 4px); border: 1px solid var(--hair2);
+  background: linear-gradient(150deg, color-mix(in srgb, var(--accent) 20%, var(--panel)), var(--panel) 65%); box-shadow: inset 0 1px 0 var(--hi), var(--sh-1); transition: transform .45s var(--ease), border-color .25s; animation: rise .7s var(--ease) both; animation-delay: calc(.1s + var(--i) * .07s); }
+.news-card.c1 { background: linear-gradient(150deg, color-mix(in srgb, var(--accent2) 22%, var(--panel)), var(--panel) 65%); } .news-card.c2 { background: linear-gradient(150deg, color-mix(in srgb, var(--ok) 18%, var(--panel)), var(--panel) 65%); }
+.news-card:hover { transform: translateY(-3px); border-color: color-mix(in srgb, var(--accent) 55%, var(--hair2)); }
+.news-ico { display: grid; place-items: center; width: 42px; height: 42px; margin-bottom: 4px; border-radius: 13px; color: var(--accent-text); background: linear-gradient(135deg, var(--accent), var(--accent2)); }
+.news-card .title { font-weight: 700; } .news-card .sub { flex: 1; line-height: 1.4; }
+.news-go { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; font-weight: 650; font-size: .92em; color: var(--accent); }
+.news-tabs { position: relative; flex: none; display: flex; flex-wrap: wrap; gap: 6px; margin: 16px 0 8px; } .news-tabs .look-tab { padding: 7px 13px; }
+.news-n { font-size: .82em; opacity: .7; font-variant-numeric: tabular-nums; }
+.news-list { position: relative; flex: 1 1 auto; min-height: 150px; overflow-y: auto; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 8px; align-content: start; padding-right: 4px; }
+.news-list .sheet-item { animation-delay: calc(var(--i) * .035s); }
+.news-list.t2 .sec-ico { color: var(--ok); } .news-list.t3 .sec-ico { color: var(--muted); background: color-mix(in srgb, var(--text) 7%, transparent); }
+.sheet.news .sheet-foot { flex: none; align-items: center; margin-top: 10px; padding-top: 12px; }
+@media (max-width: 760px) { .news-main, .news-list { grid-template-columns: 1fr; } .sheet.news { overflow-y: auto; } .news-list { overflow: visible; } }
+
+.upd-top { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; } .upd-top .appicon { width: 52px; height: 52px; border-radius: 15px; } .upd-top .btn { flex: none; }
+.upd-ver { font-size: 1.25em; font-weight: 750; letter-spacing: -.02em; }
+.upd-more summary { display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 600; list-style: none; } .upd-more summary::-webkit-details-marker { display: none; } .upd-more summary svg { transition: transform .3s var(--ease-out); } .upd-more[open] summary svg { transform: rotate(180deg); }
+.upd-notes { max-height: 300px; overflow-y: auto; margin-top: 8px; padding-right: 6px; line-height: 1.5; }
+.upd-h { margin: 12px 0 4px; font-weight: 700; } .upd-h:first-child { margin-top: 0; } .upd-p { margin: 4px 0; color: var(--muted); }
+.upd-li { position: relative; margin: 4px 0; padding-left: 18px; } .upd-li::before { content: ''; position: absolute; left: 4px; top: .62em; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.upd-notes code { padding: 1px 5px; border-radius: 5px; font-size: .92em; background: color-mix(in srgb, var(--text) 8%, transparent); }
+
+.upd-screen { position: fixed; inset: 0; z-index: 94; display: grid; place-items: center; background: var(--bg); animation: fadeIn .35s var(--ease-out); } .upd-screen.out { animation: fadeOut .28s forwards; }
+.upd-in { display: flex; flex-direction: column; align-items: center; gap: 10px; width: min(440px, calc(100vw - 48px)); text-align: center; } .upd-in h1 { margin: 6px 0 0; } .upd-in .sub { line-height: 1.5; }
+.upd-line { width: 100%; height: 8px; margin: 10px 0 6px; border-radius: 8px; overflow: hidden; background: color-mix(in srgb, var(--text) 9%, transparent); }
+.upd-line i { display: block; height: 100%; border-radius: inherit; transform: scaleX(0); transform-origin: left; background: linear-gradient(90deg, var(--accent), var(--accent2)); transition: transform .4s var(--ease-out); }
+.upd-steps { display: grid; gap: 9px; justify-items: start; } .upd-step { display: flex; align-items: center; gap: 11px; color: var(--muted); opacity: .6; transition: opacity .3s, color .3s; }
+.upd-step i { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid var(--hair2); } .upd-step i svg { opacity: 0; }
+.upd-step.now { opacity: 1; color: var(--text); font-weight: 650; } .upd-step.now i { border-color: var(--accent); border-right-color: transparent; animation: spin 1s steps(30) infinite; }
+.upd-step.done { opacity: 1; } .upd-step.done i { border-color: transparent; color: var(--accent-text); background: var(--ok); } .upd-step.done i svg { opacity: 1; }
+.zap-other { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }

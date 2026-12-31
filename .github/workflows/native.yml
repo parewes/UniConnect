@@ -1,10 +1,12 @@
-# Проверка UniConnect с собственным ядром: ветка native-2.1. Релизов не делает; проверенный комплект для Windows (программа и три
+# Проверка UniConnect с собственным ядром. Выпусков не делает (это release.yml); проверенный комплект для Windows (программа и три
 # профиля ядра) 30 дней лежит в файлах запуска (artifacts).
 # Конец вывода каждого шага попадает в пометку: её видно без входа в GitHub.
-name: native
+name: checks
 on:
   push:
-    branches: [native-2.1]
+    branches: [main, native-2.1]
+    paths-ignore: ['**.md', 'docs/**', 'android/**']
+  pull_request:
   workflow_dispatch:
 permissions:
   contents: read
@@ -88,7 +90,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        core: [native-2.1]
+        core: ["${{ github.ref_name == 'main' && 'main' || 'native-2.1' }}"]
     name: program ${{ matrix.os }}, core ${{ matrix.core }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
@@ -205,7 +207,7 @@ jobs:
           exit $bad
       # Около десяти минут, поэтому с одним ядром: оно здесь только выполняет команды программы.
       - name: Smart switching
-        if: (success() || failure()) && matrix.core == 'native-2.1'
+        if: success() || failure()
         run: |
           bad=0; top="$PWD"
           (cd app/desktop && go run ./tools/smoke -dir "$top/pkg/UniConnect" -smart) > m.log 2>&1 || bad=1
@@ -236,7 +238,7 @@ jobs:
       # Только если прошли все проверки выше: сохраняется тот самый файл, который они запускали.
       - name: Keep the program
         id: keep
-        if: runner.os == 'Windows' && matrix.core == 'native-2.1' && github.ref_name == 'native-2.1'
+        if: runner.os == 'Windows'
         uses: actions/upload-artifact@v4
         with:
           name: program-windows-x64
@@ -244,7 +246,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
       - name: Where the program is
-        if: runner.os == 'Windows' && matrix.core == 'native-2.1' && github.ref_name == 'native-2.1'
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $f = Get-Item pkg/UniConnect/UniConnect.exe

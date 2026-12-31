@@ -21,7 +21,7 @@ import (
 )
 
 // Правки во время работы VPN: Zapret, программы, маршруты. Долгое соединение не должно рваться, ядро — перезапускаться, а
-// настоящий IP — показываться даже на миг. В Windows проверяется с настоящим адаптером, в Linux — через локальный прокси.
+// настоящий IP — показываться даже на миг. В Windows, а от имени root в Linux и macOS тоже, — с настоящим адаптером, иначе — через локальный прокси.
 //
 // Как видно утечку: через адаптер идут всего два адреса, 1.0.0.1 (сайт) и 162.159.200.1 (часы, UDP: так же ходят звонки и QUIC).
 // Тестовый сервер отвечает за них сам, а если пакет ушёл мимо VPN, ответит настоящий. Всё остальное у машины идёт как обычно.
@@ -197,8 +197,38 @@ func corePIDs() []int {
 	return slices.DeleteFunc(out, func(n int) bool { return n == serverPID })
 }
 
+// afterAll — VPN выключен: машина снова ходит напрямую, от туннеля ничего не осталось.
+func afterAll(p *program, page string) error {
+	if _, err := p.call("setSettings", map[string]any{"warmCore": false, "routesKeep": false}); err != nil {
+		return p.fail("настройки", err)
+	}
+	if _, err := p.call("disconnect"); err != nil {
+		return p.fail("VPN не выключился", err)
+	}
+	straight := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	if err := wait(30*time.Second, func() error {
+		res, err := straight.Get(page)
+		if err != nil {
+			return err
+		}
+		defer res.Body.Close()
+		if b, _ := io.ReadAll(io.LimitReader(res.Body, 200)); string(b) == answer {
+			return errors.New("всё ещё через VPN")
+		}
+		_, err = net.DefaultResolver.LookupHost(context.Background(), "www.example.com")
+		return err
+	}); err != nil {
+		return p.fail("после выключения VPN", err)
+	}
+	if left := corePIDs(); len(left) > 0 {
+		return p.fail("после выключения VPN", fmt.Errorf("ядро всё ещё работает: %v", left))
+	}
+	fmt.Println("OK VPN выключен: сайты и имена снова открываются напрямую")
+	return nil
+}
+
 func checkLive(dir string) error {
-	tun := runtime.GOOS == "windows"
+	tun := runtime.GOOS == "windows" || os.Geteuid() == 0
 	if tun && os.Getenv("GITHUB_ACTIONS") == "" {
 		return errors.New("эта проверка ставит адаптер VPN и фильтры Windows и запускается только на тестовой машине GitHub")
 	}
@@ -386,6 +416,9 @@ func checkLive(dir string) error {
 	}
 	if !tun {
 		return nil
+	}
+	if runtime.GOOS != "windows" { // закрыть прямой выход на время перезапуска умеет только брандмауэр Windows
+		return afterAll(p, page)
 	}
 
 	// Меняется сам адаптер: без перезапуска нельзя, но и мимо VPN в это время ничего не выходит
